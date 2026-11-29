@@ -51,7 +51,10 @@ Write your verdict file in UTF-8 with your edit tool, as one Markdown table:
 `| Item | Verdict | Evidence |`, then one row per item in spec order and then
 screen order: `| R<n> <requirement name> | <verdict> | <path:line - evidence> |`
 (screens as `S<n> <screen name>`), using the numbers and names exactly as the
-task gives them. Write a `|` inside a cell as `\|`. Never write any other file.
+task gives them. When the task gives each item a code, write it after the
+name in the Item cell (`| R3 Total <!-- item 1a2b3c4d --> | ...`): merge.mjs
+then refuses the row if the text changed while you read it. Write a `|`
+inside a cell as `\|`. Never write any other file.
 
 Then return a short report and nothing else: the verdict file's path, the
 number of rows per verdict, every row that is not `confirmed` (copied from the

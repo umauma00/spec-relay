@@ -162,7 +162,10 @@ test('review writes the amend and finish checklists', () => {
 test('items numbers the requirements and screens as the review and the crosscheck do', () => {
   const dir = extract();
   const listed = items(dir, 'extract-calc');
-  assert.deepEqual({ ...listed, entryPoints: undefined }, { ok: true, change: 'extract-calc', requirements: ['R1 Add two numbers', 'R2 Reject `text`'], screens: ['S1 Calculator'], entryPoints: undefined, problems: [] });
+  assert.deepEqual({ ...listed, entryPoints: undefined, codes: undefined }, { ok: true, change: 'extract-calc', requirements: ['R1 Add two numbers', 'R2 Reject `text`'], screens: ['S1 Calculator'], entryPoints: undefined, codes: undefined, problems: [] });
+  // Each item with the code of its text, as merge.mjs stamps the crosscheck rows.
+  assert.deepEqual(Object.keys(listed.codes), ['R1 Add two numbers', 'R2 Reject `text`', 'S1 Calculator']);
+  assert.ok(Object.values(listed.codes).every((c) => /^[0-9a-f]{8}$/.test(c)));
   // The walkthrough's checkers get the entry points of the source map.
   write(dir, 'openspec/changes/extract-calc/source-map.md', '# Source map\n\n## Entry points\n- `src/calc.py:add` - callers add\n- src/calc.py:check - validation\n- `src/calc.py:add` - again\n');
   assert.deepEqual(items(dir, 'extract-calc').entryPoints, ['src/calc.py:add', 'src/calc.py:check']);

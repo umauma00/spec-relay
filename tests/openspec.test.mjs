@@ -151,6 +151,9 @@ test('survey -> target design -> extract -> review gate -> archive -> port -> am
     'questions.md': '﻿# Questions\r\n',
     'review.md': review(' '),
   });
+  // The checker's row goes through merge.mjs, which stamps it with the code of the text it judged.
+  write(dir, 'openspec/spec-relay/work/extract-calc-add/crosscheck/01.md', '| Item | Verdict | Evidence |\n|---|---|---|\n| R1 Add two numbers | confirmed | src/calc.py:2 |\n');
+  assert.equal(merge(dir, { into: 'openspec/changes/extract-calc-add/crosscheck.md', parts: ['openspec/spec-relay/work/extract-calc-add/crosscheck'], clean: true }).ok, true);
   assert.equal(checkReview(dir, 'extract-calc-add').ok, false);
   assert.equal(checkPortReady(dir, 'calc/add').ok, false);
   write(dir, 'openspec/changes/extract-calc-add/review.md', review('x'));
@@ -236,6 +239,9 @@ test('survey -> target design -> extract -> review gate -> archive -> port -> am
   });
   assert.equal(progress(dir, { capability: 'calc/add' }).todoList[2].status, 'not-started');
   assert.equal(checkPortReady(dir, 'calc/add').ok, false);
+  assert.match(checkReview(dir, 'amend-calc-add').problems.join('\n'), /carries no code of the text it checked/);
+  write(dir, 'openspec/spec-relay/work/amend-calc-add/crosscheck/01.md', '| Item | Verdict | Evidence |\n|---|---|---|\n| R1 Add two numbers | confirmed | src/calc.py:2 |\n');
+  assert.equal(merge(dir, { into: 'openspec/changes/amend-calc-add/crosscheck.md', parts: ['openspec/spec-relay/work/amend-calc-add/crosscheck'], clean: true }).ok, true);
   assert.deepEqual(checkReview(dir, 'amend-calc-add'), { ok: true, problems: [] });
   openspec(dir, 'archive', 'amend-calc-add', '--yes');
   assert.match(fs.readFileSync(path.join(dir, 'openspec/specs/calc/add/spec.md'), 'utf8'), /truncated/);

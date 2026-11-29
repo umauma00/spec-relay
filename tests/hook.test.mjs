@@ -132,6 +132,10 @@ test('agents may not write the source, baselines, archives, schemas, settings or
   assert.match(edit(dir, 'openspec/spec-relay/guide/qa/billing.md', { agentId: 'g1', agentType: 'spec-relay-guide-writer' }), /questions and answers are the person's/);
   assert.equal(edit(dir, 'openspec/spec-relay/guide/code/billing.md', { agentId: 'g1', agentType: 'spec-relay-guide-writer' }), null);
   assert.equal(edit(dir, 'openspec/spec-relay/guide/qa/billing.md'), null, 'the orchestrator saves one on the person\'s word');
+  // A subagent that rewrote a guard snapshot could hide its own change.
+  assert.match(edit(dir, 'openspec/spec-relay/work/guard/wave-1.json', { agentId: 'a1', agentType: 'spec-relay-analyst' }), /guard snapshots/);
+  assert.match(edit(dir, 'openspec/spec-relay/work/guard/wave-1.git.json', { agentId: 'a1', agentType: 'spec-relay-checker' }), /guard snapshots/);
+  assert.equal(edit(dir, 'openspec/spec-relay/work/extract-a/crosscheck/01.md', { agentId: 'a1', agentType: 'spec-relay-checker' }), null);
   assert.equal(edit(dir, 'openspec/spec-relay/plan.md', { agentId: 'o1', agentType: 'spec-relay:spec-relay-orchestrator' }), null);
   assert.equal(edit(dir, 'openspec/spec-relay/lessons.md'), null, 'the orchestrator writes the lessons');
   // Viewing is not writing.
@@ -211,10 +215,11 @@ test('hooks.json runs the hook for shell and edit tools and never exits non-zero
 test('only the orchestrator runs the scripts that write review.md, a port design and the finish checks', () => {
   const dir = project();
   const sub = { agentId: 'i1', agentType: 'spec-relay-implementer' };
-  for (const command of ['node "C:/kit/scripts/draft.mjs" review --change extract-billing-invoice --update', 'node draft.mjs port-design --change port-billing-invoice', 'node "C:/kit/scripts/finish.mjs" run --change finish']) {
+  for (const command of ['node "C:/kit/scripts/draft.mjs" review --change extract-billing-invoice --update', 'node draft.mjs port-design --change port-billing-invoice', 'node "C:/kit/scripts/finish.mjs" run --change finish', 'node "C:/kit/scripts/wave.mjs" merge wave-3 --into openspec/changes/extract-billing-invoice/crosscheck.md --parts x.md', 'node wave.mjs accept wave-3 openspec/spec-relay/plan.md', 'node wave.mjs keep wave-3 src/a.php', 'node "C:/kit/scripts/gate.mjs" guard --save wave-3']) {
     assert.match(shell(dir, command, sub), /only the orchestrator runs draft\.mjs/, command);
     assert.equal(shell(dir, command), null, command);
   }
   assert.equal(shell(dir, 'node draft.mjs items --change extract-billing-invoice', sub), null);
   assert.equal(shell(dir, 'node finish.mjs collect', sub), null);
+  assert.equal(shell(dir, 'node wave.mjs check wave-3', sub), null, 'a check writes nothing');
 });

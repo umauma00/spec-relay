@@ -354,6 +354,10 @@ test('parallel work: one line per other active capability, and what may be analy
   const config = fs.readFileSync(path.join(dir, 'openspec/config.yaml'), 'utf8');
   write(dir, 'openspec/config.yaml', `${config}\ncontext: |\n  Parallel subagents (at once, whole session): 16\n  Analyses ahead of review: 3\n  Analyst model: claude-sonnet-5.5\n  Checker model: Claude Opus 5.5  # a second opinion\n  Implementer model: session\n`);
   assert.deepEqual(status(dir).parallel, { subagents: 16, ahead: 3, models: { analyst: 'claude-sonnet-5.5', checker: 'Claude Opus 5.5', implementer: 'session' }, analyzing: ['billing/payment'], inReview: ['billing/invoice'], nextToAnalyze: ['billing/tax'] });
+  // A wave still open (a compaction, a resumed session) shows, so it is ended rather than started over.
+  write(dir, 'openspec/spec-relay/work/guard/wave-4.json', '{}\n');
+  assert.deepEqual(status(dir).parallel.openWaves, ['wave-4']);
+  fs.rmSync(path.join(dir, 'openspec/spec-relay/work/guard'), { recursive: true });
   for (const bad of ['99', '"16"', '1e1', '8.0']) {
     write(dir, 'openspec/config.yaml', `${config}\ncontext: |\n  Parallel subagents (at once, whole session): ${bad}\n`);
     const report = status(dir);

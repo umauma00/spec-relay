@@ -38,7 +38,7 @@ import { fileURLToPath } from 'node:url';
 import {
   readIf, tableRows, headedRows, column, section, plain, norm, contextIds, archivedChange, changeSchema,
   requirementNames, screenNames, noScreens, NO_SCREENS_ITEM, inventoryRows, portLevels, questionIds, scenarioList, capabilitySegments, portCapability,
-  PLACEHOLDER, DB_KINDS, REMARK,
+  PLACEHOLDER, DB_KINDS, REMARK, itemCodes,
 } from './gate.mjs';
 import { assignment, traceSources, checkSurveyCrosscheck, surveyRowStamp } from './coverage.mjs';
 import { checkLedger } from './sites.mjs';
@@ -122,7 +122,15 @@ export function items(root, change) {
     if (!extract) problems.push(`no archived extract change of ${capability}`);
     else screens = screenNames(readIf(path.join(extract, 'screens.md'), problems) ?? '');
   } else return { ok: false, problems: [`${change} has schema ${schema}; items lists the requirements and screens of an extract, amend or port change, or the inventory rows of a survey`] };
-  return { ok: problems.length === 0, change, requirements: numbered('R', requirements), screens: numbered('S', screens), ...(entries ? { entryPoints: entries } : {}), problems };
+  // An extract's or an amendment's crosscheck rows carry the code of the text the
+  // checker read (`<!-- item <code> -->` after the name in the Item cell):
+  // merge.mjs writes it, and refuses a copied code that no longer matches.
+  let codes = null;
+  if (schema === 'spec-relay-extract' || schema === 'spec-relay-amend') {
+    const all = itemCodes(dir);
+    codes = Object.fromEntries([...numbered('R', requirements).map((n, i) => [n, all.get(`R|${norm(requirements[i])}`)]), ...numbered('S', screens).map((n, i) => [n, all.get(`S|${norm(screens[i])}`)])]);
+  }
+  return { ok: problems.length === 0, change, requirements: numbered('R', requirements), screens: numbered('S', screens), ...(codes ? { codes } : {}), ...(entries ? { entryPoints: entries } : {}), problems };
 }
 
 // ---------------------------------------------------------------- review.md

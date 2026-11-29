@@ -45,6 +45,53 @@ test('a complete, ticked review passes', () => {
   assert.deepEqual(checkReview(repo(GOOD), 'extract-calc'), { ok: true, problems: [] });
 });
 
+test('a crosscheck row holds only for the text it judged: a changed requirement needs a check again', async () => {
+  const { merge } = await import('../scripts/merge.mjs');
+  const { findings } = await import('../scripts/findings.mjs');
+  const { items } = await import('../scripts/draft.mjs');
+  const dir = repo(GOOD);
+  // Rows typed by hand carry no code.
+  fs.writeFileSync(path.join(dir, CHANGE, 'crosscheck.md'), CROSSCHECK);
+  assert.match(checkReview(dir, 'extract-calc').problems.join('\n'), /crosscheck row of requirement "Add two numbers" carries no code/);
+  assert.deepEqual(findings(dir, 'extract-calc').recheck.map((r) => `${r.item} ${r.status}`), ['R1 Add two numbers no code', 'R2 Reject text no code']);
+  // merge.mjs writes the code of each item's text as it is.
+  const work = 'openspec/spec-relay/work/extract-calc/crosscheck';
+  fs.mkdirSync(path.join(dir, work), { recursive: true });
+  fs.writeFileSync(path.join(dir, work, '01.md'), CROSSCHECK);
+  assert.equal(merge(dir, { into: `${CHANGE}/crosscheck.md`, parts: [work], clean: true }).ok, true);
+  const codes = items(dir, 'extract-calc').codes;
+  assert.match(fs.readFileSync(path.join(dir, CHANGE, 'crosscheck.md'), 'utf8'), new RegExp(`\\| R2 Reject text <!-- item ${codes['R2 Reject text']} --> \\| confirmed`));
+  assert.deepEqual(checkReview(dir, 'extract-calc'), { ok: true, problems: [] });
+  assert.equal(findings(dir, 'extract-calc').done, true);
+  // A fix changes R2 (a scenario line): whatever the analyst reports, R2 needs a checker again, R1 does not.
+  const spec = path.join(dir, CHANGE, 'specs/calc/spec.md');
+  fs.writeFileSync(spec, SPEC.replace('#### Scenario: t\n- **WHEN** x', '#### Scenario: t\n- **WHEN** a letter'));
+  assert.deepEqual(checkReview(dir, 'extract-calc').problems, ['requirement "Reject text" changed after its crosscheck; have a checker check it again and merge its part (findings.mjs lists it under recheck)']);
+  let result = findings(dir, 'extract-calc');
+  assert.deepEqual(result.recheck.map((r) => `${r.item} ${r.status}`), ['R2 Reject text changed']);
+  assert.equal(result.done, false);
+  // Only trailing spaces or a comment: the same text.
+  fs.writeFileSync(spec, `${SPEC.replace('The system SHALL add.', 'The system SHALL add.   <!-- note -->')}`);
+  assert.deepEqual(checkReview(dir, 'extract-calc'), { ok: true, problems: [] });
+  fs.writeFileSync(spec, SPEC.replace('#### Scenario: t\n- **WHEN** x', '#### Scenario: t\n- **WHEN** a letter'));
+  // A checker that copied the code of the old text read it before the change: refused.
+  fs.mkdirSync(path.join(dir, work), { recursive: true });
+  fs.writeFileSync(path.join(dir, work, '02.md'), `| Item | Verdict | Evidence |\n|---|---|---|\n| R2 Reject text <!-- item ${codes['R2 Reject text']} --> | confirmed | src/calc.php:9 |\n`);
+  assert.match(merge(dir, { into: `${CHANGE}/crosscheck.md`, parts: [work], clean: true }).problems.join(), /read R2 Reject text as it was before it changed/);
+  fs.writeFileSync(path.join(dir, work, '02.md'), '| Item | Verdict | Evidence |\n|---|---|---|\n| R2 Reject text | confirmed | src/calc.php:9 refuses letters |\n');
+  assert.equal(merge(dir, { into: `${CHANGE}/crosscheck.md`, parts: [work], clean: true }).ok, true);
+  assert.deepEqual(checkReview(dir, 'extract-calc'), { ok: true, problems: [] });
+  // The orchestrator turns a verdict into a question by hand: the code in the Item cell stays.
+  const file = path.join(dir, CHANGE, 'crosscheck.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/(\| R1 Add two numbers <!-- item [0-9a-f]{8} --> \|) confirmed/, '$1 question Q1'));
+  assert.deepEqual(checkReview(dir, 'extract-calc'), { ok: true, problems: [] });
+  // A new screen with no row is listed too.
+  fs.writeFileSync(path.join(dir, CHANGE, 'screens.md'), '# Screens\n\n### Screen: Calculator\n- the form\n');
+  result = findings(dir, 'extract-calc');
+  assert.deepEqual(result.recheck.filter((r) => r.from === 'crosscheck').map((r) => `${r.item} ${r.status}`), ['S1 Calculator missing']);
+  assert.ok(result.gate.length > 0, 'what the gate still finds keeps done false');
+});
+
 test('review gate failures', () => {
   const cases = {
     'review.md is missing': null,
@@ -555,7 +602,9 @@ test('guard --save and --compare list only the protected files that changed', as
     added: ['src/c.php'],
     removed: ['src/b.php'],
   });
-  assert.match(guardCompare(dir, 'wave-2').problems.join(), /no snapshot .*wave-2\.json; run gate\.mjs guard --save wave-2/);
+  // A wrong name after a compaction: it points to the open wave, never to a new start.
+  assert.match(guardCompare(dir, 'wave-2').problems.join(), /no snapshot .*wave-2\.json; the open wave is wave-1: use that name/);
+  assert.doesNotMatch(guardCompare(dir, 'wave-2').problems.join(), /run wave\.mjs start/);
   // The lessons file appears with the first lesson; a subagent creating or deleting it shows too.
   fs.rmSync(path.join(dir, 'openspec/spec-relay/lessons.md'));
   guardSave(dir, 'wave-3');

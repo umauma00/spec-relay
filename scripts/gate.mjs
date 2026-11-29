@@ -98,7 +98,7 @@ const ITEM_ID = /^([A-Za-z])(\d+)\b/;
 
 // Each review item that has an id, with its notes in file order:
 // [{ id, done, remarks: [{ kind, text }], openFix }]. A fix is open until a
-// fixed line follows it.
+// fixed line answers it (see openFixes).
 export function reviewRemarks(text) {
   const lines = String(text ?? '').replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\r\n]/g, ' ')).split(/\r?\n/);
   const items = [];
@@ -153,11 +153,23 @@ export function reviewProgress(text) {
   return { ready, total, left, reviewer: left.reviewer ? '' : reviewer[1].trim() };
 }
 
-// A fix is open until a fixed line follows it.
+// The indexes of the fix notes no fixed line answers yet. Each fixed line
+// answers one fix, the oldest one above it still open: "fix A, fix B, fixed"
+// leaves B open (the person's notes are added at the end of the item, so a
+// fixed line written under A lands after B). A fixed line too many is a false
+// alarm the agent settles, never a lost request.
+export function openFixes(remarks) {
+  const open = [];
+  (remarks ?? []).forEach((r, i) => {
+    if (r.kind === 'fix') open.push(i);
+    else if (r.kind === 'fixed') open.shift();
+  });
+  return open;
+}
+
+// A fix is open until a fixed line answers it.
 export function openFix(remarks) {
-  const kinds = (remarks ?? []).map((r) => r.kind);
-  const last = kinds.lastIndexOf('fix');
-  return last >= 0 && !kinds.slice(last + 1).includes('fixed');
+  return openFixes(remarks).length > 0;
 }
 
 // Where an item stands, the same for the gate, the page and the canvas:
@@ -355,7 +367,7 @@ function commonReview(dir, problems) {
   // A change the reviewer asked for under an item ("  - fix: ...") that has no
   // "  - fixed: ..." after it yet: the agent still owes it.
   for (const item of reviewRemarks(review).filter((i) => i.openFix)) {
-    problems.push(`fix requested and not answered: ${item.id} — ${item.remarks.filter((r) => r.kind === 'fix').pop().text}`);
+    for (const i of openFixes(item.remarks)) problems.push(`fix requested and not answered: ${item.id} — ${item.remarks[i].text}`);
   }
   // An open item the reviewer put on hold ("  - hold: ...") waits for the reviewer, not the agent.
   for (const item of reviewRemarks(review).filter((i) => i.state === 'hold')) {
@@ -407,15 +419,68 @@ export function capabilityScreens(root, capability, problems = []) {
   return { extract: extract ? path.relative(root, extract).split(path.sep).join('/') : null, screens: screenNames(text ?? ''), none: noScreens(text) && reviewed() };
 }
 
+// The code of each requirement and screen of a change as its text is now:
+// Map<"R|<name>" or "S|<name>", 8 hex digits>, from the whole block under its
+// heading (scenarios included, comments and trailing spaces left out; a name in
+// two spec files is one item, both blocks counted). merge.mjs writes it into
+// the Item cell of each crosscheck row it merges (`<!-- item <code> -->`), so a
+// requirement changed after its check needs a new check: the gate refuses the
+// row, and findings.mjs lists it under `recheck`. Rechecks then follow the
+// text, not what an analyst says it changed.
+export const ITEM_STAMP = /<!--\s*item\s+([0-9a-f]{8})\s*-->/i;
+const SCREEN = /^###\s*Screen:\s*(.+?)\s*$/i;
+function headedBlocks(text, heading) {
+  const out = [];
+  let fenced = false;
+  let current = null;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (FENCE.test(line)) fenced = !fenced;
+    const h = !fenced && line.match(heading);
+    if (h || (!fenced && /^#{1,3}\s/.test(line))) { if (current) out.push(current); current = h ? { name: h[1], lines: [line] } : null; continue; }
+    if (current) current.lines.push(line);
+  }
+  if (current) out.push(current);
+  return out.map(({ name, lines }) => [name, stripComments(lines.join('\n')).split('\n').map((l) => l.replace(/\s+$/, '')).join('\n').trim()]);
+}
+export function itemCodes(dir) {
+  const blocks = new Map();
+  const add = (key, block) => blocks.set(key, [...(blocks.get(key) ?? []), block]);
+  const specs = walk(path.join(dir, 'specs')).filter((f) => f.endsWith('.md')).sort();
+  for (const file of specs) for (const [name, block] of headedBlocks(readIf(file, []) ?? '', REQUIREMENT)) add(`R|${norm(name)}`, block);
+  for (const [name, block] of headedBlocks(readIf(path.join(dir, 'screens.md'), []) ?? '', SCREEN)) add(`S|${norm(name)}`, block);
+  return new Map([...blocks].map(([key, list]) => [key, crypto.createHash('sha256').update(list.join('\n\0\n')).digest('hex').slice(0, 8)]));
+}
+// The item key of a crosscheck Item cell ("R3 Total", comments allowed), or null.
+export function itemKey(cell) {
+  const id = plain(stripComments(String(cell ?? ''))).match(/^([RS])\d+\b/i);
+  return id ? `${id[1].toUpperCase()}|${withoutId(stripComments(cell), id[1])}` : null;
+}
+// The codes the crosscheck rows carry, read from the raw lines (tableRows drops comments).
+export function crosscheckStamps(text) {
+  const stamps = new Map();
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (!/^\s*\|/.test(line)) continue;
+    const first = line.trim().replace(/^\|/, '').split(/(?<!\\)\|/)[0] ?? '';
+    const key = itemKey(first);
+    const code = first.match(ITEM_STAMP);
+    if (key && code) stamps.set(key, code[1].toLowerCase());
+  }
+  return stamps;
+}
+
 // Every requirement and screen needs a crosscheck row whose verdict is
 // `confirmed` or `question Q<n>`.
 // `questions` is the set of question ids with a review item, or null when the
 // change has no questions (an amendment), where only `confirmed` passes. The
 // whole verdict cell must be the verdict, and an item may have one row only.
-function checkCrosscheck(dir, requirements, screens, problems, questions = null) {
+// With `stamped` (an extract or an amendment), each row must carry the code of
+// the item's text as it is now (see itemCodes).
+function checkCrosscheck(dir, requirements, screens, problems, questions = null, stamped = false) {
   const text = readIf(path.join(dir, 'crosscheck.md'), problems);
   if (text === null) { problems.push('crosscheck.md is missing'); return; }
   const rows = tableRows(text).map(([item = '', verdict = '']) => ({ item: plain(item), verdict: norm(verdict).replace(/[.。]$/, '') }));
+  const codes = stamped ? itemCodes(dir) : null;
+  const stamps = stamped ? crosscheckStamps(text) : null;
   const fix = questions ? 'fix and check again, or move it to questions.md as "question Q<n>"' : 'fix and check again';
   for (const [letter, names, what] of [['R', requirements, 'requirement'], ['S', screens, 'screen']]) {
     for (const name of names) {
@@ -423,6 +488,12 @@ function checkCrosscheck(dir, requirements, screens, problems, questions = null)
       if (found.length === 0) { problems.push(`${what} has no crosscheck row: "${name}"`); continue; }
       if (found.length > 1) { problems.push(`${what} has more than one crosscheck row: "${name}"; keep only the current verdict`); continue; }
       const { verdict } = found[0];
+      if (codes) {
+        const key = `${letter}|${norm(name)}`;
+        const stamp = stamps.get(key);
+        if (!stamp) problems.push(`crosscheck row of ${what} "${name}" carries no code of the text it checked (<!-- item ... -->, which merge.mjs writes): a row merged before 0.32.0 or typed by hand; have a checker check it again and merge its part`);
+        else if (stamp !== codes.get(key)) problems.push(`${what} "${name}" changed after its crosscheck; have a checker check it again and merge its part (findings.mjs lists it under recheck)`);
+      }
       const q = verdict.match(/^question (q\d+)$/);
       if (q && questions) {
         const id = `Q${Number(q[1].slice(1))}`;
@@ -473,7 +544,7 @@ function checkExtract(root, dir, boxes, problems) {
     if (m) qItems.set(`Q${Number(m[1])}`, box.plain);
   }
   const asked = new Set((questions === null ? [] : questionIds(questions)).filter((id) => qItems.has(id)));
-  checkCrosscheck(dir, requirements.map((r) => r.name), screens, problems, asked);
+  checkCrosscheck(dir, requirements.map((r) => r.name), screens, problems, asked, true);
   const plan = assignment(root).map;
   checkLedger(root, dir, { requirements: requirements.map((r) => r.name), screens, asked, assignment: plan, own: specCapabilities(dir)[0] ?? '', boxes }, problems);
   checkWalkthrough(root, dir, { requirements: requirements.map((r) => r.name), screens, asked, assignment: plan, own: specCapabilities(dir)[0] ?? '' }, problems);
@@ -517,7 +588,7 @@ function checkAmend(root, dir, boxes, problems) {
   const kept = requirements.map((r) => r.name).filter((n) => !removed.has(n));
   checkTrace(root, dir, kept, problems);
   checkAmendSourceMap(root, dir, kept, problems);
-  checkCrosscheck(dir, kept, [], problems);
+  checkCrosscheck(dir, kept, [], problems, null, true);
   // A source map the amendment carries meets the others like an extract's.
   const own = specCapabilities(dir)[0];
   if (own && fs.existsSync(path.join(dir, 'source-map.md'))) checkDependencies(root, dir, own, problems);
@@ -1113,14 +1184,28 @@ export function guardSave(root, name) {
   return { ok: true, snapshot: `${GUARD_DIR}/${name}.json`, files: Object.keys(files).length, ...(warnings.length ? { warnings } : {}) };
 }
 
-// Lists only the paths that differ, so a large source tree never floods the
-// orchestrator's context. The orchestrator ignores the paths it changed itself.
-export function guardCompare(root, name) {
+// Every path that differs from the snapshot, uncapped, with the hashes it was
+// read from. `at` is the size of the canvas log read before the files were
+// hashed, so a canvas edit logged while they are hashed is still replayed later.
+// The names of the snapshots that are open (a wave started and not ended), oldest first.
+export function openWaves(root) {
+  let entries = [];
+  try { entries = fs.readdirSync(path.join(root, GUARD_DIR)); } catch { return []; }
+  return entries.map((f) => f.match(/^([a-z0-9][a-z0-9-]{0,63})\.json$/i)?.[1]).filter(Boolean)
+    .map((n) => ({ n, at: fs.statSync(snapshotFile(root, n)).mtimeMs })).sort((a, b) => a.at - b.at).map((w) => w.n);
+}
+
+function guardDiff(root, name) {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/i.test(name)) return { ok: false, problems: [`not a snapshot name: ${name} (letters, digits and hyphens)`] };
   let before;
   try { before = JSON.parse(fs.readFileSync(snapshotFile(root, name), 'utf8')); } catch {
-    return { ok: false, problems: [`no snapshot ${GUARD_DIR}/${name}.json; run gate.mjs guard --save ${name} before the wave`] };
+    // Never "start one now": a new snapshot would take in what changed meanwhile.
+    const open = openWaves(root);
+    return { ok: false, problems: [open.length
+      ? `no snapshot ${GUARD_DIR}/${name}.json; the open wave is ${open.join(', ')}: use that name (wave.mjs list shows it)`
+      : `no snapshot ${GUARD_DIR}/${name}.json and no wave is open: if tasks ran since the last wave ended, the guard cannot compare their changes; tell the person and look at git status together. Start a wave only before its first task`] };
   }
+  const at = logSize(root);
   const now = guardFiles(root);
   // A review.md the person changed in the canvas is theirs, not a subagent's: the
   // canvas edits logged after the snapshot, replayed in order, lead without a gap
@@ -1150,8 +1235,60 @@ export function guardCompare(root, name) {
   const changed = touched.filter((f) => !canvas.includes(f)).sort();
   const added = Object.keys(now).filter((f) => !(f in before)).sort();
   const removed = Object.keys(before).filter((f) => !(f in now)).sort();
+  return { ok: changed.length + added.length + removed.length === 0, changed, added, removed, canvas, now, before, at };
+}
+
+// Lists only the paths that differ, so a large source tree never floods the
+// orchestrator's context. The orchestrator ignores the paths it changed itself.
+export function guardCompare(root, name) {
+  const diff = guardDiff(root, name);
+  if (diff.problems) return diff;
   const cap = (list) => (list.length > 50 ? [...list.slice(0, 50), `...and ${list.length - 50} more`] : list);
-  return { ok: changed.length + added.length + removed.length === 0, changed: cap(changed), added: cap(added), removed: cap(removed), ...(canvas.length ? { canvas } : {}) };
+  return { ok: diff.ok, changed: cap(diff.changed), added: cap(diff.added), removed: cap(diff.removed), ...(diff.canvas.length ? { canvas: diff.canvas } : {}) };
+}
+
+// While a wave still runs, the orchestrator writes guarded files itself (a merge,
+// a tick, an archive). `own(path)` says which paths it just wrote (or the person
+// decided to keep). Those paths and the person's canvas edits move into the
+// snapshot (and the canvas mark to the log as it was read), so the rest of the
+// wave is compared from there. Every other path that differs stays as it was in
+// the snapshot and is listed: someone else changed it, and it keeps being
+// reported until the person decides. With `dry`, nothing moves (a check).
+// `set` gives the hash to store for a taken path (the bytes merge.mjs wrote),
+// so a write after it is still reported; without it, the hash read now.
+export function guardTake(root, name, own = () => false, { dry = false, set = {} } = {}) {
+  const diff = guardDiff(root, name);
+  if (diff.problems) return diff;
+  const others = (list) => list.filter((f) => !own(f));
+  const changed = others(diff.changed);
+  const added = others(diff.added);
+  const removed = others(diff.removed);
+  const taken = [...diff.changed, ...diff.added, ...diff.removed].filter((f) => own(f)).sort();
+  const ok = changed.length + added.length + removed.length === 0;
+  const result = { ok, changed, added, removed, taken, ...(diff.canvas.length ? { canvas: diff.canvas } : {}) };
+  if (dry) return result;
+  const next = { ...diff.before };
+  for (const f of [...taken, ...diff.canvas]) {
+    if (taken.includes(f) && f in set) next[f] = set[f];
+    else if (f in diff.now) next[f] = diff.now[f];
+    else delete next[f];
+  }
+  // A canvas edit logged after `at` was read but before its file was hashed is
+  // then in the snapshot already, and replaying it later breaks its chain: the
+  // file is reported as changed, a false alarm the person settles, never a miss.
+  try {
+    fs.writeFileSync(logMark(root, name), `${diff.at}\n`);
+    fs.writeFileSync(snapshotFile(root, name), `${JSON.stringify(next, null, 1)}\n`);
+  } catch (error) { return { ok: false, problems: [`could not write ${GUARD_DIR}/${name}.json: ${error.message}`] }; }
+  return result;
+}
+
+export const guardSnapshot = (root, name) => path.join(root, GUARD_DIR, `${name}.json`);
+
+// Removes a wave's snapshot and its canvas mark once the wave is over.
+export function guardDrop(root, name) {
+  if (!/^[a-z0-9][a-z0-9-]{0,63}$/i.test(name)) return;
+  for (const file of [snapshotFile(root, name), logMark(root, name)]) fs.rmSync(file, { force: true });
 }
 
 export function checkPortReady(root, capability) {

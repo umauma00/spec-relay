@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after } from 'node:test';
-import { inventoryRows, scenarioList } from '../scripts/gate.mjs';
+import { inventoryRows, scenarioList, itemCodes, itemKey, changeSchema, ITEM_STAMP } from '../scripts/gate.mjs';
 import { sourceMapPaths, surveyRowStamp } from '../scripts/coverage.mjs';
 import { entryPoints } from '../scripts/walkthrough.mjs';
 
@@ -90,6 +90,33 @@ export function writeChecked(dir, rel, text) {
   let changes = [];
   try { changes = fs.readdirSync(path.join(dir, 'openspec/changes')).filter((n) => n.startsWith('extract-')); } catch { /* none */ }
   for (const name of changes) helperWalk(dir, `openspec/changes/${name}`);
+  let all = [];
+  try { all = fs.readdirSync(path.join(dir, 'openspec/changes')).filter((n) => n !== 'archive'); } catch { /* none */ }
+  for (const name of all) helperStamp(dir, `openspec/changes/${name}`);
+}
+
+// The crosscheck rows of an extract or amendment carry the code of the item text
+// they judged, which merge.mjs writes. A row a fixture typed without one gets
+// the code of the text as it is, and again after every write while it is the
+// helper's (a row whose code the test wrote itself keeps it).
+const HELPER_STAMP = '<!-- helper item -->';
+export function stampCrosscheck(dir, change) {
+  const file = path.join(dir, change, 'crosscheck.md');
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+  const codes = itemCodes(path.join(dir, change));
+  const out = text.split(/(\r?\n)/).map((line) => {
+    if (!/^\s*\|/.test(line)) return line;
+    const cells = line.trim().replace(/^\|/, '').split(/(?<!\\)\|/);
+    const key = itemKey(cells[0]);
+    if (!key || !codes.has(key) || (ITEM_STAMP.test(cells[0]) && !cells[0].includes(HELPER_STAMP))) return line;
+    cells[0] = ` ${cells[0].replace(new RegExp(ITEM_STAMP.source, 'gi'), '').replace(HELPER_STAMP, '').trim()} <!-- item ${codes.get(key)} --> ${HELPER_STAMP} `;
+    return `|${cells.join('|')}`;
+  }).join('');
+  if (out !== text) fs.writeFileSync(file, out);
+}
+function helperStamp(dir, change) {
+  if (['spec-relay-extract', 'spec-relay-amend'].includes(changeSchema(path.join(dir, change)))) stampCrosscheck(dir, change);
 }
 
 function helperWalk(dir, change) {
