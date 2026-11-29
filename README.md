@@ -2,7 +2,7 @@
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) を使って、コードベースを別のプログラミング言語へ移すための GitHub Copilot 用キットです。元のコードから仕様を起こし、人間がその仕様をレビューし、レビュー済みの仕様をもとに新しい言語で実装します。仕様と振る舞いを変えずに移し、画面の見た目をどこまで引き継ぐかは人が決めます。
 
-> **状態：0.32.0**。工程の骨組み・OpenSpec スキーマ・導入スクリプト・テストまでです。実アカウントでの通し確認はまだ行っていません。
+> **状態：0.33.0**。工程の骨組み・OpenSpec スキーマ・導入スクリプト・テストまでです。実アカウントでの通し確認はまだ行っていません。
 
 ## 流れ
 
@@ -85,6 +85,7 @@ OpenSpec は初期設定で、匿名の利用統計（コマンド名と版。�
 | [DATABASE.md](docs/DATABASE.md) | データベースの扱い |
 | [COMPARE.md](docs/COMPARE.md) | 元のプログラムの記録との比較（比べ方 B1） |
 | [E2E.md](docs/E2E.md) | シナリオごとの確認と画面のテスト（比べ方 B2・C） |
+| [EVALUATION.md](docs/EVALUATION.md) | 外からの評価（評価セットでの採点、任意） |
 | [CANVAS.md](docs/CANVAS.md) | Copilot の canvas で見る（試験中） |
 | [GUIDE.md](docs/GUIDE.md) | コードガイド（任意） |
 | [DEVELOPMENT.md](docs/DEVELOPMENT.md) | キットの開発（リポジトリの構成とテスト） |

@@ -31,9 +31,10 @@ scripts/draft.mjs              ほかのファイルから決まる部分を書�
 scripts/verify.mjs             実装のテスト・境界チェック・比べ方を実行し、結果を記録する（port-done が読む）
 scripts/compare.mjs            比べ方 B1：元のプログラムから記録したケースと新しいコードの結果を1件ずつ比べる
 scripts/http.mjs               比べ方 B1 の HTTP 版：動いている元のシステムにリクエストを送って記録し、新しいシステムに同じリクエストを送る
+scripts/score.mjs              外からの評価：リポジトリの外に置いた評価セットを元のシステムから記録し、新しいシステムを採点して記録を残す（gate も OpenSpec も読まない。compare・http・run だけを使う）
 scripts/e2e.mjs                比べ方 B2・C：画面のテスト（Playwright）を元のシステムで通して記録し、同じテストを新しいシステムに流す
 scripts/e2e-config.mjs         画面のテストを新旧で同じ条件にする Playwright の設定（e2e.mjs が使う）
-scripts/run.mjs                verify と compare がコマンドを実行する部分（Windows では PowerShell）
+scripts/run.mjs                verify と compare がコマンドを実行する部分（Windows では PowerShell）と、1つのコマンドかどうかの確認（chainProblem）
 scripts/render.mjs             成果物の markdown をレビュー用の HTML に、承認済みの仕様を読みものの HTML にする（デザイン固定）
 scripts/canvas.mjs             canvas の画面を出すサーバー（拡張から使う。単独でブラウザーでも試せる）
 scripts/review-edit.mjs        canvas から review.md への書き込み（チェック・判断・レビュー担当）と、その記録
@@ -54,6 +55,7 @@ docs/WINDOWS.md                Windows での準備と注意点
 docs/DATABASE.md               データベースの扱いと、定義の書き出し方
 docs/COMPARE.md                比べ方 B1（元のプログラムから記録したケースとの比較）の書き方
 docs/E2E.md                    シナリオごとの確認方法と、比べ方 B2・C（画面のテスト）の書き方
+docs/EVALUATION.md             外からの評価（評価セットの作り方、採点、進め方の比べ方）
 docs/CANVAS.md                 canvas で見る（試験中）
 docs/GUIDE.md                  コードガイド（任意）
 ```

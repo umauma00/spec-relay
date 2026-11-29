@@ -37,7 +37,7 @@
 // `npm test` works where the execution policy blocks npm.ps1, and changes no
 // setting. Elsewhere they run in /bin/sh.
 //
-// Commands must be one command each (gate.mjs chainProblem): PowerShell would
+// Commands must be one command each (run.mjs chainProblem): PowerShell would
 // report only the last part of `a; b`.
 //
 // Prints { ok, receipt, runs, problems } as JSON and exits 0 when every command

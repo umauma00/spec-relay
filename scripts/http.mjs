@@ -55,8 +55,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { killTree, track, windowsScript } from './run.mjs';
-import { chainProblem } from './gate.mjs';
+import { chainProblem, killTree, track, windowsScript } from './run.mjs';
 
 export const HTTP_DRIVER = 'spec-relay-http';
 export const isHttpDriver = (command) => new RegExp(`^\\s*${HTTP_DRIVER}(\\s|$)`).test(command ?? '');

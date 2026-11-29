@@ -25,6 +25,7 @@ The kit's own files are two directories above this skill:
 [scripts/e2e.mjs](../../scripts/e2e.mjs) ([docs/E2E.md](../../docs/E2E.md)),
 [scripts/finish.mjs](../../scripts/finish.mjs),
 [scripts/guide.mjs](../../scripts/guide.mjs) ([docs/GUIDE.md](../../docs/GUIDE.md)),
+[scripts/score.mjs](../../scripts/score.mjs) ([docs/EVALUATION.md](../../docs/EVALUATION.md)),
 [scripts/doctor.mjs](../../scripts/doctor.mjs), `openspec-schemas/` and
 `docs/WORKFLOW.md`. `<kit>` below stands for the absolute path of that
 directory; resolve it from this file's own location (installed as a plugin it is
@@ -1400,6 +1401,27 @@ reads it and it approves nothing. See docs/GUIDE.md.
    canvas does not watch the code: run the action `refresh`): give those files
    to a writer again, then `guide.mjs stamp --file <path>` for each. `status.mjs` shows one optional
    TODO line for the guide once `guide/` exists; it is never where the work is.
+
+## The person's evaluation set (optional)
+
+The person may keep an evaluation set (docs/EVALUATION.md): requests and what
+the old system answered to them, in a folder outside this repository, made
+from the old system alone. It measures the new system from outside, so it is
+worth only as long as nobody who writes the spec or the new code has seen it.
+It is no step, and no gate reads it.
+
+- Never open, list or search that folder, never write requests or rules for
+  it, and never give its path to a subagent.
+- Run `node "<kit>/scripts/score.mjs" run ...` only when the person asks, with
+  the command they give, or take the output they paste. Give the implementer
+  that output as it is (the score, and for each case that differs its request
+  and what the old and the new system gave) as one task: the new code is
+  fixed from the source code, never the set, its rules or a map to raise the
+  score.
+- When a difference shows that the baseline spec missed or misread the source
+  code, stop and ask the person (step 5, item 5).
+- A score replaces no gate, test or review, and a gate that passes says
+  nothing about the score: report both as they are.
 
 ## Progress in the TODO list
 
