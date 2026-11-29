@@ -82,6 +82,7 @@ test('the options are checked before anything runs', () => {
   assert.equal(isInside('/a/b', '/a/b'), true);
   assert.equal(isInside('/a/bc', '/a/b'), false);
   assert.equal(isInside('/a', '/a/b'), false);
+  assert.equal(isInside('/a/b/..x', '/a/b'), true);
 });
 
 test('a set recorded from the old system scores a new system from outside, and keeps every run', async () => {
@@ -99,8 +100,10 @@ test('a set recorded from the old system scores a new system from outside, and k
   // A new system that drops the shipping fee: the cases that differ come back with their requests, nothing else of the set.
   r = await score({ set, driver: driver('broken'), cwd: work, label: 'thin', now: new Date('2026-11-30T02:00:00Z') });
   assert.deepEqual([r.ok, r.exitCode], [false, 1]);
-  assert.match(r.text, /^score: 2 of 3 cases match \(66\.6%\), label "thin"\ncase one \(\.\.\/evaluation\/cases\/cart\.jsonl:1\):\n {2}request: \{"path":"\/cart\.php","query":\{"qty":"1"\}\}\n {2}\$\.text\[3\]: the old system gave "150", the new one "100"$/);
+  assert.match(r.text, /^score: 2 of 3 cases match \(66\.6%\), label "thin"\ncase one \(cases\/cart\.jsonl:1\):\n {2}request: \{"path":"\/cart\.php","query":\{"qty":"1"\}\}\n {2}\$\.text\[3\]: the old system gave "150", the new one "100"$/);
   assert.doesNotMatch(r.text, /free-shipping|zero/);
+  // Where the set is stays with the person: the output names the case file inside the set only.
+  assert.doesNotMatch(r.text, /evaluation/);
 
   const { entries, unread } = readScores(set);
   assert.equal(unread, 0);
@@ -157,6 +160,29 @@ test('a set without cases scores nothing and keeps no run', async () => {
   assert.match(r.text, /^score: nothing to score in evaluation\/cases\nproblem: the cases folder .+ does not exist\nThe cases are what the old system answered: record them first /);
   assert.equal(fs.existsSync(path.join(root, 'evaluation', SCORES)), false);
   assert.equal(listScores('evaluation', { cwd: root }), `score: no runs yet in evaluation/${SCORES}`);
+  write(root, `evaluation/${SCORES}`, '{"count":3}{"count":3}\n');
+  assert.equal(listScores('evaluation', { cwd: root }), `score: no runs yet in evaluation/${SCORES} (1 lines of it could not be read)`);
+});
+
+test('a set that cannot be read whole is not scored, and a long request comes back whole', async () => {
+  const root = tempDir();
+  const long = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`ctl00$Main$field${i}`, 'x'.repeat(20)]));
+  write(root, 'evaluation/cases/a.jsonl', `${JSON.stringify({ id: 'sign-in', input: { path: '/login', form: long }, expected: { status: 302 } })}\n`);
+  write(root, 'work/echo.cjs', "let text = ''; process.stdin.on('data', (c) => { text += c; }).on('end', () => { for (const line of text.trim().split('\\n')) console.log(JSON.stringify({ id: JSON.parse(line).id, output: { status: 200 } })); });\n");
+  const work = path.join(root, 'work');
+  let r = await score({ set: '../evaluation', driver: 'node echo.cjs', cwd: work });
+  assert.equal(r.exitCode, 1);
+  assert.ok(r.text.includes(`  request: ${JSON.stringify({ path: '/login', form: long })}\n`), r.text);
+  assert.match(r.text, /^score: 0 of 1 cases match \(0%\)\ncase sign-in \(cases\/a\.jsonl:1\):/);
+  assert.equal(readScores(path.join(root, 'evaluation')).entries.length, 1);
+
+  // The same id in a second file: compare could not tell the cases apart, so nothing runs and no run is kept.
+  write(root, 'evaluation/cases/b.jsonl', '{"id":"sign-in","input":{"path":"/login"},"expected":{"status":302}}\n');
+  let ran = false;
+  r = await score({ set: '../evaluation', driver: 'node echo.cjs', cwd: work, compareWith: async () => { ran = true; return {}; } });
+  assert.deepEqual([r.ok, r.exitCode, r.entry, ran], [false, 1, null, false]);
+  assert.equal(r.text, 'score: the set cannot be read, so nothing was scored\nproblem: cases/b.jsonl:1: case sign-in is also at cases/a.jsonl:1');
+  assert.equal(readScores(path.join(root, 'evaluation')).entries.length, 1);
 });
 
 test('recording stops at the first file that fails, and names the cases it did not make', async () => {
@@ -166,8 +192,14 @@ test('recording stops at the first file that fails, and names the cases it did n
   assert.match((await recordSet({ set, http: ['--base', 'http://127.0.0.1:1'] })).problems.join(), /no \*\.jsonl files in .*inputs: write the requests there first/);
   write(set, 'inputs/a-cart.jsonl', `${INPUTS}\n`);
   write(set, 'inputs/b-admin.jsonl', '{"id":"sign-in","input":{"path":"/cart.php","form":{"pass":"{{env:SR_SCORE_NO_SUCH_VARIABLE}}"}}}\n');
-  write(set, 'inputs/c-later.jsonl', `${INPUTS}\n`);
+  write(set, 'inputs/c-later.jsonl', '{"id":"later-one","input":{"path":"/cart.php"}}\n');
   write(set, 'cases/production.jsonl', '{"id":"p1","input":1,"expected":1}\n');
+  // An id is one request of the whole set: found before anything is sent (nothing listens on port 1).
+  write(set, 'inputs/d-dup.jsonl', '{"id":"zero","input":{"path":"/cart.php"}}\n');
+  const dup = await recordSet({ set, http: ['--base', 'http://127.0.0.1:1'] });
+  assert.deepEqual([dup.ok, dup.recorded], [false, []]);
+  assert.deepEqual(dup.problems, ['the id zero is in inputs/a-cart.jsonl and in inputs/d-dup.jsonl: an id names one request of the whole set (write d-dup-zero, for example)', 'no request was sent']);
+  fs.rmSync(path.join(set, 'inputs/d-dup.jsonl'));
   const port = await freePort();
   const stop = await started(root, port);
   try {
