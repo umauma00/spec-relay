@@ -397,7 +397,7 @@ test('findings.mjs lists the links whose row disagrees and the links that need a
   const { findings } = await import('../scripts/findings.mjs');
   const dir = project();
   const [uses, data] = links(dir, scope).map((l) => l.code);
-  assert.deepEqual(findings(dir, 'extract-billing-invoice').recheck.map((r) => r.status), ['missing', 'missing']);
+  assert.deepEqual(findings(dir, 'extract-billing-invoice').recheck.filter((r) => r.from === 'consistency').map((r) => r.status), ['missing', 'missing']);
   part(dir, [
     `| billing/invoice <-> platform/auth | uses | conflict <!-- pair ${uses} --> | "Issue an invoice" expects a session "Check the session" never makes |`,
     `| billing/invoice <-> platform/auth | data users | consistent <!-- pair ${data} --> | "Issue an invoice" reads users; platform/auth: nothing about invoices |`,
@@ -405,10 +405,10 @@ test('findings.mjs lists the links whose row disagrees and the links that need a
   assert.equal(doMerge(dir).ok, true);
   let result = findings(dir, 'extract-billing-invoice');
   assert.deepEqual(result.findings.map((f) => `${f.from} ${f.key} ${f.verdict}`), ['consistency billing/invoice <-> platform/auth, uses conflict']);
-  assert.deepEqual(result.recheck, []);
+  assert.deepEqual(result.recheck.filter((r) => r.from === 'consistency'), []);
   // A fix of this spec makes both rows stale: they need the checker again, not a fix.
   write(dir, `${X}/specs/billing/invoice/spec.md`, BILL_SPEC.replace('month ends', 'month closes'));
   result = findings(dir, 'extract-billing-invoice');
   assert.equal(result.counts.consistency, undefined);
-  assert.deepEqual(result.recheck.map((r) => `${r.topic} ${r.status}`), ['uses stale', 'data users stale']);
+  assert.deepEqual(result.recheck.filter((r) => r.from === 'consistency').map((r) => `${r.topic} ${r.status}`), ['uses stale', 'data users stale']);
 });

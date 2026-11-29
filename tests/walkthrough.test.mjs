@@ -11,7 +11,7 @@ import { merge } from '../scripts/merge.mjs';
 import { items, review } from '../scripts/draft.mjs';
 import { render } from '../scripts/render.mjs';
 import { KIT_ROOT } from '../scripts/setup.mjs';
-import { tempDir, write, crlf } from './helpers.mjs';
+import { tempDir, write, crlf, stampCrosscheck } from './helpers.mjs';
 
 const PHP = `<?php\n${'//\n'.repeat(40)}`;
 const X = 'openspec/changes/extract-billing-invoice';
@@ -37,6 +37,7 @@ function extract({ map = MAP, walk = WALK } = {}) {
   write(dir, `${X}/questions.md`, '# Questions\n\n- Q1. Rounding\n  - Recommended: keep\n  - Why: as today\n');
   if (walk !== null) write(dir, `${X}/walkthrough.md`, walk);
   write(dir, `${X}/review.md`, REVIEW);
+  stampCrosscheck(dir, X);
   return dir;
 }
 const problems = (dir) => checkReview(dir, 'extract-billing-invoice').problems;

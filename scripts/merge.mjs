@@ -12,7 +12,9 @@
 // rows that entry point had; merge each wave of checkers on its own). A port
 // change's crosscheck.md also gets a stamp with the hash of the target code it
 // was merged on (`<!-- spec-relay: code checked sha256:... -->`), which
-// gate.mjs port-done compares with the code as it is.
+// gate.mjs port-done compares with the code as it is; each row of an extract's
+// or an amendment's crosscheck.md gets the code of the requirement or screen
+// text it judged (`<!-- item ... -->`), which gate.mjs review compares.
 // - --into is an artifact of an active change: openspec/changes/<change>/<name>.md,
 //   never review.md. When it does not exist yet, it starts from the change
 //   schema's template of the same name. Its first table keeps its header and the
@@ -35,7 +37,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readIf, changeSchema, plain, norm, targetHash, CODE_STAMP, inventoryRows } from './gate.mjs';
+import { readIf, changeSchema, plain, norm, targetHash, CODE_STAMP, inventoryRows, ITEM_STAMP, itemCodes, itemKey } from './gate.mjs';
 import { surveyRowStamp, ROW_STAMP } from './coverage.mjs';
 import { WALK_HEADER, parseWalkVerdict } from './walkthrough.mjs';
 import { LEDGER, LEDGER_HEADER, LEDGER_TEMPLATE, PAIR_STAMP, TOPIC, pairKey, topicKey, validCodes, parseVerdict, ledgerRows } from './consistency.mjs';
@@ -236,6 +238,26 @@ export function merge(root, { into, parts, clean = false }) {
       if (given && given !== code) { problems.push(`${show(item.file)}: the checker judged ${row.path} as the inventory row was before it changed (row ${given}, now ${code}); have a checker judge the row again`); continue; }
       cells.forEach((c, i) => { cells[i] = c.replace(new RegExp(ROW_STAMP.source, 'gi'), '').trim(); });
       cells[1] = `${cells[1]} <!-- row ${code} -->`;
+      item.row = `| ${cells.join(' | ')} |`;
+    }
+    if (problems.length) return { ok: false, problems };
+  }
+  // An extract's or an amendment's crosscheck judges each requirement and screen
+  // as its text was: the row gets the code of that text (`<!-- item <code> -->`
+  // in the Item cell; draft.mjs items gives it, and the checker may copy it),
+  // so gate.mjs refuses the row once the text changes. A copied code that no
+  // longer matches means the text changed while the checker read it (refused).
+  const itemStamped = byId && ['spec-relay-extract', 'spec-relay-amend'].includes(changeSchema(path.dirname(target))) && path.basename(into).toLowerCase() === 'crosscheck.md';
+  if (itemStamped) {
+    const codes = itemCodes(path.dirname(target));
+    for (const item of incoming) {
+      const cells = cellsOf(item.row);
+      const key = itemKey(cells[0]);
+      const code = key && codes.get(key);
+      const given = (cells[0] ?? '').match(ITEM_STAMP)?.[1]?.toLowerCase();
+      if (!code) continue;
+      if (given && given !== code) { problems.push(`${show(item.file)}: the checker read ${plain(visible(cells[0]))} as it was before it changed (item ${given}, now ${code}); have a checker check it again`); continue; }
+      cells[0] = `${cells[0].replace(new RegExp(ITEM_STAMP.source, 'gi'), '').trim()} <!-- item ${code} -->`;
       item.row = `| ${cells.join(' | ')} |`;
     }
     if (problems.length) return { ok: false, problems };

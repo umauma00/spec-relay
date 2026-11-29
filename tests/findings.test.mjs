@@ -108,7 +108,21 @@ test('a verdict holds only as a whole cell; done means nothing to fix and nothin
   write(dir, 'openspec/changes/survey/crosscheck.md', '| Path | Verdict | Evidence |\n|---|---|---|\n| `src/a.php` | question | used? |\n| `src/b.php` | mismatch | belongs to billing |\n');
   assert.deepEqual(findings(dir, 'survey').findings.map((f) => f.key), ['`src/b.php`']);
   write(dir, 'openspec/changes/extract-x/crosscheck.md', '| Item | Verdict | Evidence |\n|---|---|---|\n| R1 A | confirmed | a:1 |\n');
-  assert.equal(findings(dir, 'extract-x').done, true);
+  const after = findings(dir, 'extract-x');
+  assert.equal(after.total, 0);
+  // Nothing left to fix, but the change is far from what the gate needs: not done
+  // (gate.test.mjs shows done on a change the gate passes).
+  assert.equal(after.done, false);
+  assert.deepEqual(after.gate, ['review.md is missing']);
+});
+
+test('a fixed: line answers one fix: only, the oldest one still open', () => {
+  const dir = repo();
+  write(dir, 'openspec/changes/extract-billing/review.md', '- [ ] R1 Create\n  - fix: A\n  - fix: B\n  - fixed: did A\n');
+  // A fixed: line answers the oldest open fix: above it; B is still open.
+  assert.deepEqual(findings(dir, 'extract-billing').findings.filter((f) => f.from === 'review').map((f) => f.evidence), ['B']);
+  write(dir, 'openspec/changes/extract-billing/review.md', '- [ ] R1 Create\n  - fix: A\n  - fixed: did A\n  - fix: B\n  - fixed: did B\n');
+  assert.deepEqual(findings(dir, 'extract-billing').findings.filter((f) => f.from === 'review'), []);
 });
 
 test('second review: nested lines under a fix: and the question verdicts each gate accepts', () => {

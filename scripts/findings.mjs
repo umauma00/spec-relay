@@ -11,20 +11,26 @@
 // Reads the change's crosscheck.md (rows not confirmed and not a question),
 // coverage.md (gap, and rows without a verdict that holds), walkthrough.md (gap
 // and vague), the consistency ledger (an extract's links with a conflict,
-// duplicate, term or unclear row; questions are the person's) and review.md
-// (fix: lines not answered by a fixed: line). It also counts the consistency
-// links that need a checker again (no row, or a row checked on other specs).
-// Never the analysts' notes.
+// duplicate or term row; questions are the person's, and unclear rows are
+// listed under `questions` for the orchestrator to ask) and review.md (each
+// fix: line no fixed: line answers yet). Never the analysts' notes.
+// `recheck` lists what needs a checker again: the requirements and screens
+// whose text changed since their crosscheck row (or that have no row, or a row
+// without its code), and the consistency links with no row or a row checked
+// on other specs. `gate` lists what gate.mjs review still finds apart from the
+// person's review; `done` is true only when every list is empty.
 //
 // --write puts the list in openspec/spec-relay/work/<change>/findings/<n>.md
 // (the next free number), the file a fix task names, and prints its path
 // instead of the list; without it nothing is written. Prints { ok, change,
-// counts, total, findings | file, recheck } as JSON; ok is false only when the change does not exist. Exit code 0, 1 when
-// the change is missing, 2 on bad usage.
+// counts, total, done, findings | file, recheck, questions?, gate?, problems? }
+// as JSON; ok is false only when the change does not exist. Exit code 0, 1
+// when the change is missing, 2 on bad usage.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readIf, tableRows, plain, changeSchema, reviewRemarks, REMARK } from './gate.mjs';
+import { readIf, tableRows, plain, norm, changeSchema, reviewRemarks, openFixes, checkReview, itemCodes, crosscheckStamps, REMARK } from './gate.mjs';
+import { items as draftItems } from './draft.mjs';
 import { readLedger } from './sites.mjs';
 import { walkthroughRows } from './walkthrough.mjs';
 import { items as consistencyItems, ledgerRows, pairKey, topicKey, LEDGER } from './consistency.mjs';
@@ -46,8 +52,8 @@ const settled = (cell, schema) => {
 // Crosscheck rows (extract, amend, port: | Item | Verdict | Evidence |; survey:
 // | Path | Verdict | Evidence |) that need a correction: not confirmed, and not
 // left to the person as a question.
-function crosscheckFindings(dir, schema) {
-  const text = readIf(path.join(dir, 'crosscheck.md'), []);
+function crosscheckFindings(dir, schema, problems) {
+  const text = readIf(path.join(dir, 'crosscheck.md'), problems);
   if (text === null) return [];
   return tableRows(text).filter(([item = '']) => stripComments(item)).flatMap(([item = '', verdict = '', evidence = '']) => {
     if (settled(verdict, schema)) return [];
@@ -55,19 +61,45 @@ function crosscheckFindings(dir, schema) {
   });
 }
 
-// Sites judged a gap, or with a verdict the gate cannot read. A site with no row
-// is not listed here: it needs a checker first (gate.mjs review names it).
-function coverageFindings(root, dir) {
+// The requirements and screens of an extract or an amendment that need a
+// checker (again): no crosscheck row (extract), a row without the code of the
+// text it judged, or a code that is no longer the text's. A fix that changed a
+// requirement shows up here whatever the analyst's report says.
+function crosscheckRecheck(root, change, dir, schema, problems) {
+  if (schema !== 'spec-relay-extract' && schema !== 'spec-relay-amend') return [];
+  const listed = draftItems(root, change);
+  const text = readIf(path.join(dir, 'crosscheck.md'), problems);
+  const codes = itemCodes(dir);
+  const stamps = crosscheckStamps(text ?? '');
+  const rows = new Set(tableRows(text ?? '').map(([item = '']) => item).map((item) => {
+    const id = plain(item).match(/^([RS])\d+\b/i);
+    return id ? `${id[1].toUpperCase()}|${norm(plain(item).replace(/^[RS]\d+\b(?:[.:)-]|\s+(?:[:)]|[.-](?=\s|$)))?\s*/i, ''))}` : null;
+  }).filter(Boolean));
+  const out = [];
+  for (const numbered of [...(listed.requirements ?? []), ...(listed.screens ?? [])]) {
+    const letter = numbered[0];
+    const key = `${letter}|${norm(numbered.replace(/^[RS]\d+\s+/, ''))}`;
+    if (!rows.has(key)) { if (schema === 'spec-relay-extract') out.push({ from: 'crosscheck', item: numbered, status: 'missing' }); continue; }
+    const stamp = stamps.get(key);
+    if (!stamp) out.push({ from: 'crosscheck', item: numbered, status: 'no code' });
+    else if (stamp !== codes.get(key)) out.push({ from: 'crosscheck', item: numbered, status: 'changed' });
+  }
+  return out;
+}
+
+// Sites judged a gap, with a verdict the gate cannot read, or with none. A site
+// with no row is not listed here: it needs a checker first (gate.mjs review names it).
+function coverageFindings(root, dir, problems) {
   if (!fs.existsSync(path.join(dir, 'coverage.md'))) return [];
   let rows;
-  try { ({ rows } = readLedger(root, dir, [])); } catch { return []; }
-  return [...rows.values()].flatMap((row) => (['gap', 'invalid'].includes(row.parsed.kind)
+  try { ({ rows } = readLedger(root, dir, [])); } catch (error) { problems.push(`could not read coverage.md: ${error.message}`); return []; }
+  return [...rows.values()].flatMap((row) => (['gap', 'invalid', 'blank'].includes(row.parsed.kind)
     ? [{ from: 'coverage', key: stripComments(row.site), verdict: stripComments(row.verdict) || 'blank', evidence: stripComments(row.evidence) }]
     : []));
 }
 
-function walkthroughFindings(dir) {
-  const text = readIf(path.join(dir, 'walkthrough.md'), []);
+function walkthroughFindings(dir, problems) {
+  const text = readIf(path.join(dir, 'walkthrough.md'), problems);
   if (text === null) return [];
   return walkthroughRows(text).flatMap((row) => (['gap', 'vague', 'invalid', 'blank'].includes(row.parsed.kind)
     ? [{ from: 'walkthrough', key: row.entry, behavior: row.behavior, verdict: stripComments(row.verdict) || 'blank', evidence: row.evidence }]
@@ -76,27 +108,31 @@ function walkthroughFindings(dir) {
 
 // The links of an extract whose row says the two specs disagree. A question
 // row is the person's, an accepted one is decided; stale and missing links go
-// to `recheck`, since they need a checker, not a correction.
-function consistencyFindings(root, change) {
-  if (!/^extract-/.test(change)) return { findings: [], recheck: [] };
+// to `recheck`, since they need a checker, not a correction. An `unclear` row
+// goes to `questions`: the orchestrator moves it to questions.md, since only
+// the person can say which side is meant.
+function consistencyFindings(root, change, problems) {
+  const none = { findings: [], recheck: [], questions: [] };
+  if (!/^extract-/.test(change)) return none;
   let listed;
-  try { listed = consistencyItems(root, { change }); } catch { return { findings: [], recheck: [] }; }
-  const rows = ledgerRows(readIf(path.join(root, LEDGER), []) ?? '');
-  const findings = [];
-  const recheck = [];
+  try { listed = consistencyItems(root, { change }); } catch (error) { problems.push(`could not list the consistency links: ${error.message}`); return none; }
+  const rows = ledgerRows(readIf(path.join(root, LEDGER), problems) ?? '');
+  const { findings, recheck, questions } = { findings: [], recheck: [], questions: [] };
   for (const link of listed.links ?? []) {
-    if (link.status === 'missing' || link.status === 'stale') { recheck.push({ pair: link.pair, topic: link.topic, status: link.status }); continue; }
+    if (link.status === 'missing' || link.status === 'stale') { recheck.push({ from: 'consistency', pair: link.pair, topic: link.topic, status: link.status }); continue; }
     if (link.status !== 'open') continue;
     const row = rows.get(`${pairKey(link.pair)}|${topicKey(link.topic)}`);
     const kind = row?.parsed.kind;
-    if (['conflict', 'duplicate', 'term', 'unclear'].includes(kind)) {
+    if (kind === 'unclear') {
+      questions.push({ from: 'consistency', key: `${link.pair}, ${link.topic}`, verdict: kind, evidence: row.evidence });
+    } else if (['conflict', 'duplicate', 'term'].includes(kind)) {
       findings.push({ from: 'consistency', key: `${link.pair}, ${link.topic}`, verdict: kind, evidence: row.evidence });
     } else if (kind !== 'question' && kind !== 'accepted') {
       // A consistent row whose evidence names no requirement: the checker looks again.
-      recheck.push({ pair: link.pair, topic: link.topic, status: 'open' });
+      recheck.push({ from: 'consistency', pair: link.pair, topic: link.topic, status: 'open' });
     }
   }
-  return { findings, recheck };
+  return { findings, recheck, questions };
 }
 
 // The notes under each item of review.md, in order, each with the lines indented
@@ -124,26 +160,17 @@ function notesByItem(text) {
   return items;
 }
 
-// The person's change requests that no fixed: line answers yet: every fix: after
-// the last fixed:, with the lines under each, so none of their words is lost.
-function reviewFindings(dir) {
-  const text = readIf(path.join(dir, 'review.md'), []);
+// The person's change requests that no fixed: line answers yet (each fixed:
+// answers the oldest fix: above it still open, as the gate reads them), with the
+// lines under each, so none of their words is lost.
+function reviewFindings(dir, problems) {
+  const text = readIf(path.join(dir, 'review.md'), problems);
   if (text === null) return [];
   const items = reviewRemarks(text);
   const notes = notesByItem(text);
-  if (notes.length !== items.length) {
-    // The two readings disagree: fall back to the gate's notes, after the last fixed: line.
-    return items.filter((item) => item.openFix).flatMap((item) => {
-      const last = item.remarks.map((r) => r.kind).lastIndexOf('fixed');
-      return item.remarks.slice(last + 1).filter((r) => r.kind === 'fix').map((r) => ({ from: 'review', key: item.id, verdict: 'fix', evidence: r.text }));
-    });
-  }
-  return items.flatMap((item, i) => {
-    if (!item.openFix) return [];
-    const list = notes[i];
-    const last = list.map((n) => n.kind).lastIndexOf('fixed');
-    return list.slice(last + 1).filter((n) => n.kind === 'fix').map((n) => ({ from: 'review', key: item.id, verdict: 'fix', evidence: n.text }));
-  });
+  // When the two readings disagree, the gate's notes (without the lines under them) are used.
+  const fallback = notes.length !== items.length || notes.some((list, i) => list.length !== items[i].remarks.length);
+  return items.flatMap((item, i) => openFixes(item.remarks).map((at) => ({ from: 'review', key: item.id, verdict: 'fix', evidence: fallback ? item.remarks[at].text : notes[i][at].text })));
 }
 
 export function findings(root, change) {
@@ -152,19 +179,32 @@ export function findings(root, change) {
     return { ok: false, change, problems: [`no active change ${change} under openspec/changes/`] };
   }
   const schema = changeSchema(dir);
-  const consistency = consistencyFindings(root, change);
+  const problems = [];
+  const consistency = consistencyFindings(root, change, problems);
   const list = [
-    ...crosscheckFindings(dir, schema),
-    ...(schema === 'spec-relay-extract' ? coverageFindings(root, dir) : []),
-    ...walkthroughFindings(dir),
+    ...crosscheckFindings(dir, schema, problems),
+    ...(schema === 'spec-relay-extract' ? coverageFindings(root, dir, problems) : []),
+    ...walkthroughFindings(dir, problems),
     ...consistency.findings,
-    ...reviewFindings(dir),
+    ...reviewFindings(dir, problems),
   ];
+  const recheck = [...crosscheckRecheck(root, change, dir, schema, problems), ...consistency.recheck];
   const counts = {};
   for (const f of list) counts[f.from] = (counts[f.from] ?? 0) + 1;
-  // done: nothing to fix and nothing to compare again; run it after the fix task
-  // returns, since a fix that changes the spec makes its consistency rows stale.
-  return { ok: true, change, schema, counts, total: list.length, done: list.length === 0 && consistency.recheck.length === 0, findings: list, recheck: consistency.recheck };
+  // What else the gate still finds, apart from the person's own review (ticks,
+  // fix and hold notes, the reviewer's name): an artifact the checks left
+  // incomplete. `done` needs none of it.
+  const PERSON = /^(not ticked:|fix requested and not answered:|on hold:|review\.md names no reviewer|review\.md has no checklist items)/;
+  const gate = ['spec-relay-extract', 'spec-relay-amend', 'spec-relay-survey'].includes(schema) ? checkReview(root, change).problems.filter((p) => !PERSON.test(p)) : [];
+  // done: nothing to fix, to check again, to ask or to complete; run it after
+  // the fix task returns, since a fix that changes the spec makes rows stale.
+  const done = list.length === 0 && recheck.length === 0 && consistency.questions.length === 0 && gate.length === 0 && problems.length === 0;
+  return {
+    ok: true, change, schema, counts, total: list.length, done, findings: list, recheck,
+    ...(consistency.questions.length ? { questions: consistency.questions } : {}),
+    ...(gate.length ? { gate: gate.length > 20 ? [...gate.slice(0, 20), `...and ${gate.length - 20} more`] : gate } : {}),
+    ...(problems.length ? { problems } : {}),
+  };
 }
 
 const TITLES = {
@@ -183,8 +223,9 @@ export function findingsText(result, n) {
     '',
     'Correct every finding below in one pass, in the files the task names. Add a new requirement',
     'at the END of the spec, so the numbers other rows use stay the same. When you think a finding',
-    'is wrong, change nothing for it and say why in your report. Report, per finding, what you changed,',
-    'and every requirement or screen you added or renamed.',
+    'is wrong, change nothing for it and say why in your report. Change only what a finding asks and',
+    'keep every other line as it is. Report, per finding, what you changed, and every requirement or',
+    'screen whose text you changed, added or renamed.',
     '',
   ];
   for (const from of Object.keys(TITLES)) {
