@@ -18,7 +18,8 @@
 // `parallel` says how many subagents may run at once, which capabilities are
 // being analyzed or are in review, and which may be analyzed next without
 // running more than `ahead` capabilities ahead of the person's review (both
-// numbers come from openspec/config.yaml). It never records or grants an approval; the review gate is
+// numbers come from openspec/config.yaml), and `openWaves` the guard waves
+// still open (wave.mjs list). It never records or grants an approval; the review gate is
 // scripts/gate.mjs. It changes no file the migration reads; each run only adds
 // the steps whose state changed to the git-ignored time record (metrics.mjs),
 // which never changes the output. Exits 0, 1 when --capability names no known
@@ -31,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordSteps } from './metrics.mjs';
-import { checkboxes, readIf, capabilitySegments, checkReview, checkPortDone, baseName, archivedChange, baselineHash, configValue, cleanValue, language } from './gate.mjs';
+import { checkboxes, readIf, capabilitySegments, checkReview, checkPortDone, baseName, archivedChange, baselineHash, configValue, cleanValue, language, openWaves } from './gate.mjs';
 import { finishState } from './finish.mjs';
 import { summary as guideSummary } from './guide.mjs';
 
@@ -515,7 +516,10 @@ export function parallelPlan(root, capabilities, foundation, problems = []) {
     const value = cleanValue(configValue(root, `${role[0].toUpperCase()}${role.slice(1)} model`, 'session') ?? 'session');
     return [role, !value || value.toLowerCase() === 'session' ? 'session' : value];
   }));
-  return { subagents, ahead, models, analyzing, inReview, nextToAnalyze };
+  // An open wave (wave.mjs): after a compaction or a resumed session, subagents
+  // of it may still run; the orchestrator checks and ends it, never starts over it.
+  const waves = openWaves(root);
+  return { subagents, ahead, models, analyzing, inReview, nextToAnalyze, ...(waves.length ? { openWaves: waves } : {}) };
 }
 
 export function checklist(report, { problems = false } = {}) {

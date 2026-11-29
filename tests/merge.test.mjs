@@ -152,3 +152,21 @@ test('command line usage and exit codes', () => {
   assert.equal(quiet(() => main(['--into', 'openspec/changes/survey/inventory.md', '--parts', 'openspec/spec-relay/work/p.md', '--root', dir])), 0);
   assert.equal(quiet(() => main(['--into', 'openspec/changes/survey/inventory.md', '--parts', 'openspec/spec-relay/work/none.md', '--root', dir])), 1);
 });
+
+test('with expect, merge reads only the bytes it was told, and returns the hash of what it wrote', async () => {
+  const crypto = await import('node:crypto');
+  const dir = tempDir();
+  write(dir, 'openspec/changes/extract-x/.openspec.yaml', 'schema: spec-relay-survey\n');
+  const into = 'openspec/changes/extract-x/notes.md';
+  write(dir, into, '| Path | Verdict | Evidence |\n|---|---|---|\n');
+  write(dir, 'openspec/spec-relay/work/x/01.md', '| Path | Verdict | Evidence |\n|---|---|---|\n| src/a | confirmed | a |\n');
+  const hash = (f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex');
+  const stale = merge(dir, { into, parts: ['openspec/spec-relay/work/x/01.md'], expect: '0'.repeat(64) });
+  assert.equal(stale.ok, false);
+  assert.match(stale.problems[0], /changed since the guard was checked/);
+  assert.equal(merge(dir, { into: 'openspec/changes/extract-x/new.md', parts: ['openspec/spec-relay/work/x/01.md'], expect: hash(into) }).ok, false, 'a file that must exist and does not');
+  const done = merge(dir, { into, parts: ['openspec/spec-relay/work/x/01.md'], expect: hash(into) });
+  assert.equal(done.ok, true);
+  assert.equal(done.sha256, hash(into));
+  assert.equal(merge(dir, { into: 'openspec/changes/extract-x/fresh.md', parts: ['openspec/spec-relay/work/x/01.md'], expect: null }).ok, true, 'null: must not exist yet');
+});

@@ -132,6 +132,10 @@ test('agents may not write the source, baselines, archives, schemas, settings or
   assert.match(edit(dir, 'openspec/spec-relay/guide/qa/billing.md', { agentId: 'g1', agentType: 'spec-relay-guide-writer' }), /questions and answers are the person's/);
   assert.equal(edit(dir, 'openspec/spec-relay/guide/code/billing.md', { agentId: 'g1', agentType: 'spec-relay-guide-writer' }), null);
   assert.equal(edit(dir, 'openspec/spec-relay/guide/qa/billing.md'), null, 'the orchestrator saves one on the person\'s word');
+  // A subagent that rewrote a guard snapshot could hide its own change.
+  assert.match(edit(dir, 'openspec/spec-relay/work/guard/wave-1.json', { agentId: 'a1', agentType: 'spec-relay-analyst' }), /guard snapshots/);
+  assert.match(edit(dir, 'openspec/spec-relay/work/guard/wave-1.git.json', { agentId: 'a1', agentType: 'spec-relay-checker' }), /guard snapshots/);
+  assert.equal(edit(dir, 'openspec/spec-relay/work/extract-a/crosscheck/01.md', { agentId: 'a1', agentType: 'spec-relay-checker' }), null);
   assert.equal(edit(dir, 'openspec/spec-relay/plan.md', { agentId: 'o1', agentType: 'spec-relay:spec-relay-orchestrator' }), null);
   assert.equal(edit(dir, 'openspec/spec-relay/lessons.md'), null, 'the orchestrator writes the lessons');
   // Viewing is not writing.

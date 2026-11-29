@@ -1187,11 +1187,23 @@ export function guardSave(root, name) {
 // Every path that differs from the snapshot, uncapped, with the hashes it was
 // read from. `at` is the size of the canvas log read before the files were
 // hashed, so a canvas edit logged while they are hashed is still replayed later.
+// The names of the snapshots that are open (a wave started and not ended), oldest first.
+export function openWaves(root) {
+  let entries = [];
+  try { entries = fs.readdirSync(path.join(root, GUARD_DIR)); } catch { return []; }
+  return entries.map((f) => f.match(/^([a-z0-9][a-z0-9-]{0,63})\.json$/i)?.[1]).filter(Boolean)
+    .map((n) => ({ n, at: fs.statSync(snapshotFile(root, n)).mtimeMs })).sort((a, b) => a.at - b.at).map((w) => w.n);
+}
+
 function guardDiff(root, name) {
   if (!/^[a-z0-9][a-z0-9-]{0,63}$/i.test(name)) return { ok: false, problems: [`not a snapshot name: ${name} (letters, digits and hyphens)`] };
   let before;
   try { before = JSON.parse(fs.readFileSync(snapshotFile(root, name), 'utf8')); } catch {
-    return { ok: false, problems: [`no snapshot ${GUARD_DIR}/${name}.json; run wave.mjs start ${name} (or gate.mjs guard --save ${name}) before the wave`] };
+    // Never "start one now": a new snapshot would take in what changed meanwhile.
+    const open = openWaves(root);
+    return { ok: false, problems: [open.length
+      ? `no snapshot ${GUARD_DIR}/${name}.json; the open wave is ${open.join(', ')}: use that name (wave.mjs list shows it)`
+      : `no snapshot ${GUARD_DIR}/${name}.json and no wave is open: if tasks ran since the last wave ended, the guard cannot compare their changes; tell the person and look at git status together. Start a wave only before its first task`] };
   }
   const at = logSize(root);
   const now = guardFiles(root);
@@ -1242,7 +1254,9 @@ export function guardCompare(root, name) {
 // wave is compared from there. Every other path that differs stays as it was in
 // the snapshot and is listed: someone else changed it, and it keeps being
 // reported until the person decides. With `dry`, nothing moves (a check).
-export function guardTake(root, name, own = () => false, { dry = false } = {}) {
+// `set` gives the hash to store for a taken path (the bytes merge.mjs wrote),
+// so a write after it is still reported; without it, the hash read now.
+export function guardTake(root, name, own = () => false, { dry = false, set = {} } = {}) {
   const diff = guardDiff(root, name);
   if (diff.problems) return diff;
   const others = (list) => list.filter((f) => !own(f));
@@ -1255,7 +1269,8 @@ export function guardTake(root, name, own = () => false, { dry = false } = {}) {
   if (dry) return result;
   const next = { ...diff.before };
   for (const f of [...taken, ...diff.canvas]) {
-    if (f in diff.now) next[f] = diff.now[f];
+    if (taken.includes(f) && f in set) next[f] = set[f];
+    else if (f in diff.now) next[f] = diff.now[f];
     else delete next[f];
   }
   // A canvas edit logged after `at` was read but before its file was hashed is

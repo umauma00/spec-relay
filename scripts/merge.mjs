@@ -34,10 +34,11 @@
 // when ok, 1 when something could not be used (nothing is written or deleted
 // then), 2 on bad usage. Files may use CRLF line endings and a UTF-8 BOM;
 // UTF-16 files are rejected.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readIf, changeSchema, plain, norm, targetHash, CODE_STAMP, inventoryRows, ITEM_STAMP, itemCodes, itemKey } from './gate.mjs';
+import { readIf, changeSchema, plain, norm, targetHash, CODE_STAMP, inventoryRows, ITEM_STAMP, itemCodes, itemKey, openWaves } from './gate.mjs';
 import { surveyRowStamp, ROW_STAMP } from './coverage.mjs';
 import { WALK_HEADER, parseWalkVerdict } from './walkthrough.mjs';
 import { LEDGER, LEDGER_HEADER, LEDGER_TEMPLATE, PAIR_STAMP, TOPIC, pairKey, topicKey, validCodes, parseVerdict, ledgerRows } from './consistency.mjs';
@@ -150,12 +151,34 @@ function templateFor(root, into) {
   return readIf(path.join(root, 'openspec/schemas', schema, 'templates', path.basename(into)), []);
 }
 
-export function merge(root, { into, parts, clean = false }) {
+// `expect` (wave.mjs): the sha256 the artifact must have when it is read, or
+// null when it must not exist yet, so a write by someone else since the guard
+// was checked is never merged in as if it were the checkers'. The result's
+// `sha256` is that of the bytes written.
+const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+function readExpected(target, expect, problems) {
+  let buffer = null;
+  try { buffer = fs.readFileSync(target); } catch { /* missing */ }
+  if ((buffer === null ? null : sha256(buffer)) !== expect) return { stale: true };
+  if (buffer === null) return { text: null };
+  if ((buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff) || buffer.includes(0)) {
+    problems.push(`${path.basename(target)} is not UTF-8 (it looks like UTF-16); save it again as UTF-8`);
+    return { text: '' };
+  }
+  return { text: buffer.toString('utf8').replace(/^\uFEFF/, '') };
+}
+
+export function merge(root, { into, parts, clean = false, expect }) {
   let problems = checkPaths(root, into, parts);
   if (problems.length) return { ok: false, problems };
 
   const target = path.resolve(root, into);
-  const existing = readIf(target, problems);
+  let existing;
+  if (expect !== undefined) {
+    const read = readExpected(target, expect, problems);
+    if (read.stale) return { ok: false, problems: [`${into} changed since the guard was checked (someone else wrote it); nothing merged: run wave.mjs check`] };
+    existing = read.text;
+  } else existing = readIf(target, problems);
   const base = existing ?? templateFor(root, into) ?? '';
   const eol = /\r\n/.test(base) ? '\r\n' : '\n';
   const lines = base.split(/\r?\n/);
@@ -314,7 +337,7 @@ export function merge(root, { into, parts, clean = false }) {
 
   if (clean) cleanParts(root, files, parts);
   problems = [];
-  return { ok: true, into: show(target), rows: sorted.length, added, replaced, parts: files.map(show), ...(clean ? { cleaned: true } : {}), problems };
+  return { ok: true, into: show(target), rows: sorted.length, added, replaced, parts: files.map(show), ...(clean ? { cleaned: true } : {}), sha256: sha256(Buffer.from(text, 'utf8')), problems };
 }
 
 function writeGrouped(root, { into, target, lines, table, incoming, files, parts, clean, eol }) {
@@ -361,7 +384,7 @@ function writeGrouped(root, { into, target, lines, table, incoming, files, parts
   if (!text.endsWith(eol)) text += eol;
   try { fs.writeFileSync(target, text, 'utf8'); } catch (e) { return { ok: false, problems: [`could not write ${into}: ${e.message}`] }; }
   if (clean) cleanParts(root, files, parts);
-  return { ok: true, into: show(target), rows: sorted.length, entries: groups.size, added, replaced, ...(dropped.length ? { dropped, note: 'these gap or vague rows are gone after the walk again: confirm the spec now states each behavior' } : {}), parts: files.map(show), ...(clean ? { cleaned: true } : {}), problems: [] };
+  return { ok: true, into: show(target), rows: sorted.length, entries: groups.size, added, replaced, ...(dropped.length ? { dropped, note: 'these gap or vague rows are gone after the walk again: confirm the spec now states each behavior' } : {}), parts: files.map(show), ...(clean ? { cleaned: true } : {}), sha256: sha256(Buffer.from(text, 'utf8')), problems: [] };
 }
 
 function cleanParts(root, files, parts) {
@@ -389,6 +412,14 @@ export function main(argv) {
   if (!fs.existsSync(path.join(opts.root, 'openspec'))) {
     console.error(`merge: no openspec/ folder in ${path.resolve(opts.root)}. Run this from the repository root or pass --root DIR.`);
     return 2;
+  }
+  // While a wave is open, a folder may hold a part another task is still
+  // writing: wave.mjs merge takes the returned tasks' part files, end the folders.
+  const open = openWaves(opts.root);
+  const folder = opts.parts.find((p) => { try { return fs.statSync(path.resolve(opts.root, p)).isDirectory(); } catch { return false; } });
+  if (open.length && folder) {
+    console.log(JSON.stringify({ ok: false, problems: [`wave ${open.join(', ')} is open and ${folder} is a folder: merge with wave.mjs merge ${open[0]} --into ${opts.into} --parts <part file> for the tasks that returned, or with wave.mjs end ${open[0]} --into ${opts.into} --parts ${folder} once every task has returned`] }, null, 2));
+    return 1;
   }
   const result = merge(opts.root, opts);
   console.log(JSON.stringify(result, null, 2));

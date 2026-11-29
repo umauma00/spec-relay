@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { start, check, mergeParts, accept, keep, end, gitChanges, main } from '../scripts/wave.mjs';
+import { start, check, mergeParts, accept, keep, end, list, gitChanges, main } from '../scripts/wave.mjs';
 import { KIT_ROOT } from '../scripts/setup.mjs';
 import { writeReview, sha256 } from '../scripts/review-edit.mjs';
 import { tempDir, write, quiet } from './helpers.mjs';
@@ -91,14 +91,24 @@ test('accept takes the orchestrator\'s own writes and only those', () => {
   assert.deepEqual(check(dir, 'wave-3').added, ['openspec/spec-relay/plan.md'], 'still reported');
   assert.equal(accept(dir, 'wave-3', ['openspec/spec-relay/plan.md']).ok, true);
   assert.equal(check(dir, 'wave-3').ok, true);
-  // A change folder covers what is under it, and its archived copy (an archive moves it).
+  // An archive: the change folder takes the files the archive moved unchanged, the specs folder its spec.md.
   write(dir, 'openspec/changes/extract-a/review.md', '- [x] R1 a\n- [x] R2 b\n');
+  assert.equal(accept(dir, 'wave-3', ['openspec/changes/extract-a/review.md']).ok, true);
+  // Someone else changes crosscheck.md between the check and the archive: the folder does not take it.
+  write(dir, CROSS, row('R1 a', 'mismatch'));
+  assert.equal(accept(dir, 'wave-3', [CROSS]).ok, true, 'the orchestrator merged it');
+  write(dir, CROSS, row('R1 a', 'confirmed'));
   fs.mkdirSync(path.join(dir, 'openspec/changes/archive'), { recursive: true });
   fs.renameSync(path.join(dir, 'openspec/changes/extract-a'), path.join(dir, 'openspec/changes/archive/2026-11-28-extract-a'));
   write(dir, 'openspec/specs/a/spec.md', '## Purpose\n');
+  write(dir, 'openspec/specs/a/notes.md', 'not the archive\'s\n');
   const archived = accept(dir, 'wave-3', ['openspec/changes/extract-a', 'openspec/specs/a']);
-  assert.equal(archived.ok, true, JSON.stringify(archived));
-  assert.equal(check(dir, 'wave-3').ok, true);
+  assert.equal(archived.ok, false, JSON.stringify(archived));
+  assert.deepEqual(archived.removed, [CROSS], 'moved with other bytes than the snapshot holds: reported');
+  assert.deepEqual(archived.added, ['openspec/specs/a/notes.md'], 'only spec.md under a specs folder');
+  assert.deepEqual(archived.taken, ['openspec/changes/extract-a/questions.md', 'openspec/changes/extract-a/review.md', 'openspec/specs/a/spec.md']);
+  assert.match(accept(dir, 'wave-3', ['openspec/spec-relay']).problems[0], /many changes/);
+  assert.match(accept(dir, 'wave-3', ['openspec/changes/archive/2026-11-28-extract-a']).problems[0], /is a folder/);
 });
 
 test('the person\'s canvas edits are theirs during a wave and after a merge', () => {
@@ -217,7 +227,8 @@ test('second review: one merge per artifact at end, keep names files, own outsid
   assert.match(keep(dir, 'wave-10', ['openspec']).problems[0], /many changes/);
   assert.equal(keep(dir, 'wave-10', ['src/a.php']).ok, true);
   write(dir, PART(1), row('R1 a'));
-  const failed = mergeParts(dir, 'wave-10', [{ into: CROSS, parts: [PART(1)] }, { into: 'openspec/changes/extract-a/walkthrough.md', parts: [PART(1)] }]);
+  write(dir, PART(2), row('R2 b'));
+  const failed = mergeParts(dir, 'wave-10', [{ into: CROSS, parts: [PART(1)] }, { into: 'openspec/changes/extract-a/walkthrough.md', parts: [PART(2)] }]);
   assert.match(failed.next.agent.join(), /merge openspec\/changes\/extract-a\/walkthrough\.md: /);
 });
 
@@ -232,4 +243,88 @@ test('second review: an outside path of the orchestrator is taken while a strang
   assert.deepEqual(check(dir, 'wave-11').outside, ['.github/stranger.md'], 'mine.md was taken');
   assert.equal(keep(dir, 'wave-11', ['.github/stranger.md']).ok, true);
   assert.equal(check(dir, 'wave-11').ok, true);
+});
+
+test('third review: one open wave at a time, listed after a compaction; a wrong name never restarts it', () => {
+  const dir = repo();
+  assert.equal(start(dir, 'wave-1').ok, true);
+  const again = start(dir, 'wave-2');
+  assert.equal(again.ok, false);
+  assert.deepEqual(again.open, ['wave-1']);
+  assert.match(again.problems[0], /wave wave-1 is still open/);
+  assert.deepEqual(list(dir).open.map((w) => w.name), ['wave-1']);
+  assert.match(check(dir, 'wave-2').problems[0], /the open wave is wave-1: use that name/);
+  assert.equal(end(dir, 'wave-1').ok, true);
+  assert.deepEqual(list(dir).open, []);
+  assert.match(check(dir, 'wave-1').problems[0], /no wave is open/);
+  const lines = [];
+  const { log } = console;
+  console.log = (s) => lines.push(s);
+  try { assert.equal(main(['list', '--root', dir]), 0); } finally { console.log = log; }
+  assert.deepEqual(JSON.parse(lines.join('\n')).open, []);
+});
+
+test('third review: a canvas edit before an archive is the snapshot\'s after a check, and the change folder takes the move', () => {
+  const dir = repo();
+  start(dir, 'wave-5');
+  const file = () => fs.readFileSync(path.join(dir, 'openspec/changes/extract-a/review.md'));
+  assert.equal(writeReview(dir, 'extract-a', { action: 'tick', id: 'R1', hash: sha256(file()) }).ok, true);
+  assert.equal(check(dir, 'wave-5').ok, true);
+  fs.mkdirSync(path.join(dir, 'openspec/changes/archive'), { recursive: true });
+  fs.renameSync(path.join(dir, 'openspec/changes/extract-a'), path.join(dir, 'openspec/changes/archive/2026-11-29-extract-a'));
+  const archived = accept(dir, 'wave-5', ['openspec/changes/extract-a']);
+  assert.equal(archived.ok, true, JSON.stringify(archived));
+});
+
+test('third review: a merge reads only the bytes the snapshot holds, takes only what merged, and a partly failed end can run again', () => {
+  const dir = repo();
+  start(dir, 'wave-7');
+  write(dir, PART(1), row('R1 a'));
+  assert.equal(mergeParts(dir, 'wave-7', [{ into: CROSS, parts: [PART(1)] }]).ok, true);
+  // A write right after the merge is not in the snapshot: the snapshot holds the bytes merge wrote.
+  write(dir, CROSS, fs.readFileSync(path.join(dir, CROSS), 'utf8').replace('confirmed', 'mismatch'));
+  assert.deepEqual(check(dir, 'wave-7').changed, [CROSS]);
+  write(dir, CROSS, fs.readFileSync(path.join(dir, CROSS), 'utf8').replace('mismatch', 'confirmed'));
+  assert.equal(check(dir, 'wave-7').ok, true);
+  // end with one merge that fails: the other merged (and its part is gone); a second end skips it.
+  write(dir, PART(2), row('R2 b'));
+  write(dir, 'openspec/spec-relay/work/extract-a/bad.md', 'no table\n');
+  const first = end(dir, 'wave-7', [{ into: CROSS, parts: [PART(2)] }, { into: 'openspec/changes/extract-a/walkthrough.md', parts: ['openspec/spec-relay/work/extract-a/bad.md'] }]);
+  assert.equal(first.ok, false);
+  assert.equal(first.ended, undefined);
+  fs.rmSync(path.join(dir, 'openspec/spec-relay/work/extract-a/bad.md'));
+  const second = end(dir, 'wave-7', [{ into: CROSS, parts: [PART(2)] }]);
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.deepEqual(second.notFound, [PART(2)]);
+  assert.equal(second.ended, true);
+});
+
+test('third review: merge.mjs on the command line refuses a folder while a wave is open', async () => {
+  const { main: mergeMain } = await import('../scripts/merge.mjs');
+  const dir = repo();
+  start(dir, 'wave-8');
+  write(dir, PART(1), row('R1 a'));
+  const lines = [];
+  const { log } = console;
+  console.log = (s) => lines.push(s);
+  try { assert.equal(mergeMain(['--into', CROSS, '--parts', 'openspec/spec-relay/work/extract-a', '--clean', '--root', dir]), 1); } finally { console.log = log; }
+  assert.match(JSON.parse(lines.join('\n')).problems[0], /wave wave-8 is open .* wave\.mjs merge wave-8/);
+  assert.equal(fs.existsSync(path.join(dir, PART(1))), true, 'nothing merged or cleaned');
+});
+
+test('third review: git that fails inside a repository and a lost git list are problems, not silence', { skip: !hasGit }, () => {
+  const dir = repo({ git: true });
+  start(dir, 'wave-12');
+  fs.rmSync(path.join(dir, 'openspec/spec-relay/work/guard/wave-12.git.json'));
+  write(dir, '.github/agents/evil.agent.md', 'x\n');
+  const seen = check(dir, 'wave-12');
+  assert.equal(seen.ok, false);
+  assert.match(seen.problems[0], /git list of wave wave-12 .* is missing/);
+  // System files in a folder are no one's work.
+  const dir2 = repo({ git: true });
+  start(dir2, 'wave-13');
+  write(dir2, 'docs/Thumbs.db', 'x');
+  write(dir2, 'desktop.ini', 'x');
+  assert.equal(check(dir2, 'wave-13').ok, true);
+  assert.deepEqual(gitChanges(path.join(dir2, 'openspec')).filter((p) => /thumbs|desktop/i.test(p)), []);
 });

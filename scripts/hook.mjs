@@ -141,6 +141,7 @@ export function protectedPath(root, file, { subagent = false, pluginRoot = KIT_R
   if (subagent && (/^openspec\/changes\/[^/]+\/(review|questions|crosscheck|walkthrough)\.md$/i.test(rel) || /^openspec\/changes\/port-[^/]+\/(proposal|design)\.md$/i.test(rel) || /^openspec\/changes\/finish(?:-v\d+)?\/(checks|leftovers)\.md$/i.test(rel) || [PLAN, LESSONS, LEDGER].some((p) => fold(p) === fold(rel)))) {
     return 'only the orchestrator writes review.md, questions.md, crosscheck.md, walkthrough.md, a port\'s proposal.md and design.md, the finish change\'s checks.md and leftovers.md, the plan, the lessons and the consistency ledger (merge.mjs)';
   }
+  if (subagent && under(rel, 'openspec/spec-relay/work/guard')) return 'the guard snapshots are the orchestrator\'s record of what may change during a wave (wave.mjs writes them)';
   if (subagent && under(rel, 'openspec/spec-relay/guide/qa')) return 'the code guide\'s saved questions and answers are the person\'s: only the canvas (their button) or the orchestrator on their word saves one';
   if (source === '.') {
     if (!under(rel, 'openspec') && !(target !== '.' && under(rel, target))) return 'with the source root ".", agents change only openspec/ and the target root';
