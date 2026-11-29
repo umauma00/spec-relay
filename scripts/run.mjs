@@ -130,3 +130,32 @@ export function stopAllOnSignal() {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
 }
+
+// Why a command line would hide a failure, or null. Windows PowerShell reports
+// only the last statement of `a; b`, and a pipe only its last part, so the
+// commands verify.mjs runs must be one command each.
+export function chainProblem(command) {
+  const refuse = (what) => `"${command}" ${what}; a failure before the last part would not fail the run, so write one command (a script or a build tool task can run several steps)`;
+  if (/^\s*(?:cmd(?:\.exe)?\s+\/[ck]|(?:ba|z)?sh\s+-c|pwsh(?:\.exe)?\b|powershell(?:\.exe)?\b)/i.test(command)) return refuse('starts another shell');
+  let quote = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else if ((c === '`' || c === '\\') && quote === '"') i += 1;
+      continue;
+    }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    // PowerShell escapes with a backtick, sh with a backslash.
+    if (c === '`' || (c === '\\' && /[;&|]/.test(command[i + 1] ?? ''))) { i += 1; continue; }
+    // A comment ends the command line.
+    if (c === '#' && (i === 0 || /\s/.test(command[i - 1]))) break;
+    if (c === ';' || c === '|') return refuse(`chains commands (${command[i + 1] === c ? c + c : c})`);
+    if (c === '&') {
+      if (command[i + 1] === '&') return refuse('chains commands (&&)');
+      // `& "tool.exe" args` (PowerShell's call operator) is one command; a later & runs the part before it in the background.
+      if (command.slice(0, i).trim() !== '') return refuse('runs a part in the background (&)');
+    }
+  }
+  return null;
+}

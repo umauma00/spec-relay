@@ -41,8 +41,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runCommand, MAX_TIMEOUT_MS, stopAllOnSignal } from './run.mjs';
-import { chainProblem } from './gate.mjs';
+import { chainProblem, runCommand, MAX_TIMEOUT_MS, stopAllOnSignal } from './run.mjs';
 import { HTTP_DRIVER, isHttpDriver, parseHttpOptions, readMapFile, runHttpDriver } from './http.mjs';
 
 export const COMPARE_COMMAND = 'spec-relay-compare';
