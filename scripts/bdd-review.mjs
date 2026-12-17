@@ -134,6 +134,20 @@ function answerBlock(s) {
 // with the tests as they are now: not asked again.
 const settledOn = (current, lock) => current.length > 0 && current.every((a) => a.choice === 'keep' && a.lock === lock);
 
+// What the scenario sent to other systems on the old system, in a line the
+// business reads (mails show in full with the evidence).
+function outsideBlock(s, run) {
+  const r = run?.scenarios?.[s.id];
+  if (!r || r.hash !== s.hash) return '';
+  const seen = new Set();
+  for (const p of r.pickles ?? []) {
+    for (const [name, calls] of Object.entries(p.outside?.calls ?? {})) for (const c of calls) seen.add(`${name}：${c.method} ${c.path}`);
+    for (const [name, mails] of Object.entries(p.outside?.mails ?? {})) for (const m of mails) seen.add(`${name}：メール「${m.subject}」`);
+  }
+  if (!seen.size) return '';
+  return `<div class="sc-note">ほかのシステムへの連絡（テスト用の受け口で受けたもの）：${[...seen].map((k) => `<code>${esc(k)}</code>`).join('、')}</div>`;
+}
+
 function scenarioCard(s, run, state, shots, dev, lock) {
   const [cls, label, note] = standing(s, run);
   const { current, earlier } = state[s.id];
@@ -143,7 +157,8 @@ function scenarioCard(s, run, state, shots, dev, lock) {
   const others = current.filter((a) => a.choice !== 'keep');
   const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
   const unverified = s.tags.includes(TAG.unverified) ? '<div class="ev-none"><b>△ いまのシステムで動かしていません。</b>元のプログラムを読んで書いたシナリオです。業務でご存じの動きと合っているか、特にご確認ください。</div>' : '';
-  const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${flowBlock(s, run)}${unverified}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;
+  const estimated = s.tags.includes(TAG.estimated) ? '<div class="ev-none"><b>△ 外部のシステムの応答は、本物ではなく仕様書から作ったものです。</b>相手のシステムが実際にこう答えるかは確かめていません。</div>' : '';
+  const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${flowBlock(s, run)}${unverified}${estimated}${outsideBlock(s, run)}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;
   const head = `<header class="sc-h"><span class="sc-id">${esc(s.id)}</span><h3>${esc(s.name)}</h3><span class="badge ${cls}">${esc(label)}</span>${earlier && !current.length ? '<span class="badge st-new">変更あり</span>' : ''}<span class="mark" aria-live="polite"></span></header>`;
   if (settled) {
     // Already answered 「このままでよい」 for this text: folded, and not asked again.

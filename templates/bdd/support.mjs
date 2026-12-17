@@ -25,6 +25,17 @@
 //     systems must keep the same (no times or generated numbers). It runs after
 //     the reset and again after the scenario, so rows the 前提 steps put in
 //     count as changes too: both adapters must put in the same values.
+//   - what the system sent to the outside systems of tests/bdd/stubs.json
+//     (calls, and mails as the business reads them), played by the kit the
+//     same way on both systems; steps read them with outside.calls(name) and
+//     outside.mails(name), and may set a reply with outside.reply(name, rule).
+//
+// One step comes with the kit, for behavior that depends on the date:
+//   前提 今日は 2026年12月30日 である        (or 2026-12-30, 2026/12/30)
+//   前提 現在は 2026年12月30日 23:59 である
+// It sets the browser's clock and calls setNow(date) of the adapter, which
+// sets the system's clock its own way (design.md 日時の扱い); after the
+// scenario it calls setNow(null). A system without setNow cannot run it.
 // bdd.mjs reads what this file writes; nothing here needs changing.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -146,6 +157,39 @@ function reset() {
   if (run.status !== 0) throw new Error(`the --reset command failed (${run.error?.message ?? `exit code ${run.status}`}): ${command}\n${(run.stderr || run.stdout || '').slice(-2000)}`);
 }
 
+// The outside systems, played by the kit (bdd.mjs) during the run.
+const CONTROL = env.SPEC_RELAY_OUTSIDE;
+async function ask(where, body) {
+  if (!CONTROL) throw new Error('no outside systems in this run: tests/bdd/stubs.json names them, and bdd.mjs plays them');
+  const r = await fetch(`${CONTROL}${where}`, { method: 'POST', body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(15000) });
+  const data = await r.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+export const outside = {
+  // This scenario's reply to a call: { method, path, query, status, headers, json or body }.
+  async reply(name, rule) { await ask('/reply', { name, rule }); },
+  // What the system sent so far in this scenario: [{ method, path, query, body, status }].
+  async calls(name) { return (await ask('/calls')).calls[name] ?? []; },
+  // The mails it sent so far: [{ from, to, cc, subject, body, attachments }].
+  async mails(name) { return (await ask('/calls')).mails[name] ?? []; },
+};
+
+// The date the scenario runs at (the kit's own step below), until its end.
+let clockSet = false;
+const JST = '+09:00';
+export function parseNow(text) {
+  const m = String(text).match(/^(\d{4})(?:年|-|\/)(\d{1,2})(?:月|-|\/)(\d{1,2})日?(?:\s*(\d{1,2})[:：](\d{2})(?:[:：](\d{2}))?)?$/);
+  if (!m) return null;
+  const [, y, mo, d, h = '12', mi = '00', s = '00'] = m;
+  const two = (n) => String(n).padStart(2, '0');
+  const date = new Date(`${y}-${two(mo)}-${two(d)}T${two(h)}:${mi}:${s}${JST}`);
+  // 2026-02-30 is not a day.
+  const back = new Date(date.getTime() + 9 * 3600 * 1000);
+  if (Number.isNaN(date.getTime()) || back.getUTCMonth() + 1 !== Number(mo) || back.getUTCDate() !== Number(d)) return null;
+  return date;
+}
+
 const OUT = env.SPEC_RELAY_BDD_OUT;
 const clip = (text, size) => (text.length > size ? `${text.slice(0, size)}…` : text);
 
@@ -218,6 +262,8 @@ export const test = base.extend({
     const info = $testInfo;
     const counts = [];
     let data = null;
+    let outsideSeen = null;
+    const ids = ($bddContext.tags ?? []).filter((t) => t.startsWith('@id:')).map((t) => t.slice(4));
     const write = (status, error, failedStep) => {
       if (!OUT) return;
       const record = {
@@ -237,11 +283,13 @@ export const test = base.extend({
         steps: ($bddContext.bddTestData?.steps ?? []).length,
         checks: Array.from({ length: Math.max(counts.length, ($bddContext.bddTestData?.steps ?? []).length) }, (_, i) => counts[i] ?? 0),
         data,
+        ...(outsideSeen ? { outside: outsideSeen } : {}),
       };
       fs.writeFileSync(path.join(OUT, `${crypto.randomUUID()}.json`), JSON.stringify(record));
     };
     // A failed reset is the scenario's failure, with the reason, not a scenario that did not run.
     try { reset(); } catch (error) { write('failed', error.message, null); throw error; }
+    if (CONTROL) await ask('/begin', { feature: ids[0] ?? null, scenario: ids[ids.length - 1] ?? null, line: $bddContext.bddTestData?.pickleLine ?? null });
     const snapshot = typeof adapter.snapshot === 'function' ? adapter.snapshot.bind(adapter) : null;
     let before = null;
     if (snapshot) {
@@ -249,6 +297,22 @@ export const test = base.extend({
     }
     counting = { counts, step: () => $bddContext.stepIndex };
     try { await use(); } finally { counting = null; }
+    if (clockSet) {
+      clockSet = false;
+      try { await adapter.setNow(null); } catch (error) { data ??= { error: `setNow(null) after the scenario: ${error.message}` }; }
+    }
+    if (CONTROL) {
+      try {
+        const seen = await ask('/end');
+        outsideSeen = { calls: seen.calls, mails: seen.mails, ...(seen.cut ? { cut: true } : {}) };
+        // A mail is evidence the business reads, also when no step showed it.
+        for (const mails of Object.values(seen.mails)) {
+          for (const m of mails) {
+            if (!evidence.items.some((e) => e.kind === 'mail' && e.subject === m.subject)) evidence.items.push({ step: null, stepText: 'シナリオの間にシステムが送ったメール', kind: 'mail', to: m.to.join(', '), subject: m.subject, body: m.body, auto: true });
+          }
+        }
+      } catch (error) { outsideSeen = { error: error.message }; }
+    }
     if (snapshot && before) { try { data = { changes: dataChanges(before, await snapshot()) }; } catch (error) { data = { error: `snapshot() after the scenario: ${error.message}` }; } }
     const failed = info.status !== 'passed' && info.status !== 'skipped';
     write(info.status, failed ? info.error?.message ?? info.errors?.[0]?.message ?? '' : '', failed ? $bddContext.stepIndex : null);
@@ -256,3 +320,15 @@ export const test = base.extend({
 });
 
 export const { Given, When, Then } = createBdd(test);
+
+// The kit's step for the date: the browser and the system under test.
+Given(/^(?:今日|現在)は (.+?) (?:である|とする)$/, async ({ page }, when) => {
+  const date = parseNow(when);
+  if (!date) throw new Error(`「${when}」 is not a date: write 2026年12月30日, 2026-12-30 or 2026/12/30, with a time like 23:59 if it matters`);
+  if (typeof adapter.setNow !== 'function') {
+    throw new Error(`adapters/${side}.mjs has no setNow(date): this system cannot be set to another date yet (docs/BDD.md 日時: a setting the system reads, a shifted clock for its process, or the dates in the test data)`);
+  }
+  clockSet = true;
+  await adapter.setNow(date);
+  await page.clock.setSystemTime(date);
+});

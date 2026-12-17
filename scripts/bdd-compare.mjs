@@ -2,8 +2,9 @@
 // file for the people who build the new system (not for the business review).
 // For each scenario it shows what the steps do not check on their own: the
 // screens each system went through, the requests the browser sent, what
-// changed in the data (when the adapters have snapshot()), and the last screen
-// of each, with the pixels that differ marked in the browser.
+// changed in the data (when the adapters have snapshot()), what each sent to
+// the outside systems (calls and mails, tests/bdd/stubs.json), and the last
+// screen of each, with the pixels that differ marked in the browser.
 //
 // A scenario passing on both systems is what decides that a feature is done;
 // this page is where a person looks for what the steps missed. The page is
@@ -30,6 +31,7 @@ h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:0}code,.mono{font-fami
 .side h3{font-size:13px;margin:0 0 4px;color:var(--ink2);letter-spacing:.06em}
 .flow{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0 0 6px}.flow span{background:var(--code);padding:1px 8px;border:1px solid var(--hair)}
 .flow i{font-style:normal;color:var(--ink2)}.diff{background:var(--shu-bg);border-left:3px solid var(--shu);padding:6px 10px;margin:6px 0}
+.item{background:#fff;border:1px solid var(--hair);padding:4px 8px;margin:4px 0}.item pre{white-space:pre-wrap;margin:4px 0 0;font-size:13px}
 table{border-collapse:collapse;font-size:13px;margin:4px 0}td,th{border:1px solid var(--hair);padding:2px 6px;text-align:left;vertical-align:top}
 .shots{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:8px}@media (max-width:760px){.shots{grid-template-columns:1fr}}
 .shots figure{margin:0}.shots img,.shots canvas{width:100%;border:1px solid var(--hair);display:block}.shots figcaption{font-size:12px;color:var(--ink2)}
@@ -103,15 +105,21 @@ export function renderCompare(root, id, { out } = {}) {
     const pickles = c.pickles.map((p) => {
       const vals = p.values ? `<div class="vals">${Object.entries(p.values).map(([k, v]) => `${esc(k)} ${esc(v)}`).join('・')}</div>` : '';
       const flowNote = p.flow.paths ? '<div class="diff">画面の流れが違います</div>' : p.flow.titles ? '<div class="diff">画面のタイトルが違います</div>' : '';
-      const failed = !p.compared && p.old && p.new && (p.old.status !== 'passed' || p.new.status !== 'passed') ? '<div class="none">どちらかが通らなかったので、画面の流れ・書き込み・データは比べていません。</div>' : '';
+      const failed = !p.compared && p.old && p.new && (p.old.status !== 'passed' || p.new.status !== 'passed') ? '<div class="none">どちらかが通らなかったので、画面の流れ・書き込み・データ・外部への送信は比べていません。</div>' : '';
       const req = p.requests.onlyOld.length || p.requests.onlyNew.length ? `<div class="diff">書き込みのリクエスト（GET 以外）が違います。元だけ：${p.requests.onlyOld.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}／新だけ：${p.requests.onlyNew.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}</div>` : '';
       const data = p.data.map((d) => (d.what === 'snapshot'
         ? `<div class="diff">データの記録（snapshot）：元 ${esc(d.old)}／新 ${esc(d.new)}</div>`
         : `<div class="diff">データ <code>${esc(d.table)}</code> の${d.what === 'added' ? '増えた行' : '消えた行'}が違います<div class="two"><div class="side"><h3>元</h3>${rowsTable(d.old)}</div><div class="side"><h3>新</h3>${rowsTable(d.new)}</div></div></div>`)).join('');
+      const sent = (items) => (items.length ? items.map((x) => ('subject' in x
+        ? `<div class="item"><div>宛先 ${esc((x.to ?? []).join(', '))}</div><div>件名 ${esc(x.subject)}</div><pre>${esc(x.body)}</pre></div>`
+        : `<div class="item"><code>${esc(`${x.method} ${x.path}${x.query ?? ''}`)}</code>${x.body ? `<pre>${esc(x.body)}</pre>` : ''}</div>`)).join('') : '<div class="none">なし</div>');
+      const out = (p.outside ?? []).map((d) => (d.kind === 'error'
+        ? `<div class="diff">外部への送信の記録：元 ${esc(d.onlyOld[0])}／新 ${esc(d.onlyNew[0])}</div>`
+        : `<div class="diff">${d.kind === 'mails' ? 'メール' : '外部への呼び出し'} <code>${esc(d.name)}</code> が違います<div class="two"><div class="side"><h3>元だけ</h3>${sent(d.old)}</div><div class="side"><h3>新だけ</h3>${sent(d.new)}</div></div></div>`)).join('');
       const a = img('old', p.old?.last); const b = img('new', p.new?.last);
       const shot = (key, caption) => (key ? `<figure><img data-shot="${key}" alt="${caption}"><figcaption>${caption}</figcaption></figure>` : `<figure><div class="none">${caption}はありません</div></figure>`);
       const shots = a || b ? `<div class="shots"${a && b ? ' data-pair' : ''}>${shot(a, '元の最後の画面')}${shot(b, '新の最後の画面')}${a && b ? '<figure><canvas></canvas><figcaption class="px">表示すると違う画素を計算します</figcaption></figure>' : ''}</div>` : '';
-      return `<div class="pk">${vals}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${data}${shots}</div>`;
+      return `<div class="pk">${vals}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${data}${out}${shots}</div>`;
     }).join('');
     return `<section class="sc${differs ? ' differs' : ''}" id="sc-${esc(c.s.id)}"><h2><code>${esc(c.s.id)}</code> ${esc(c.s.name)}${differs ? '<span class="tag ng">差あり</span>' : ''}</h2>${pickles}</section>`;
   }).join('');

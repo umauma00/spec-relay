@@ -74,6 +74,14 @@ Most people use this kit on Windows, where your shell is PowerShell.
   between the systems (how test data gets in, where a row is read); the steps
   never branch on the side. `tests/bdd/paths.json` maps a page path the new
   system changed on purpose.
+- **Outside systems**: `tests/bdd/stubs.json`, each dependency of design.md
+  外部とのつながり with its kind (`http` or `mail`), the port both systems
+  call instead of the real one, and for http its level (1 its test
+  environment, 2 a recording, 3 made from its contract, 4 never sent on).
+  The kit plays them during every run, the same for both systems, and
+  records what each system sent. Replies: `tests/bdd/stubs/<name>/*.json`
+  (shared) and `stubs/<name>/<ID>.json` (the feature's own). See the kit's
+  docs/BDD.md 外部のシステム.
 - **Run record**: `migration/runs/old|new/<ID>.json`, written only by
   `bdd.mjs run`, with each scenario's result and its evidence.
 - **Review page**: one self-contained HTML file per feature
@@ -85,7 +93,9 @@ Most people use this kit on Windows, where your shell is PowerShell.
 - **Own and shared steps**: `tests/bdd/steps/<ID>.mjs` and everything under
   `tests/bdd/steps/<ID>/` belong to feature `<ID>`; every other file in
   `tests/bdd/` is shared by all features. A feature runs with the shared files
-  and its own steps only, never another feature's.
+  and its own steps only, never another feature's. The same holds for the
+  replies of the outside systems: `stubs/<name>/<ID>.json`,
+  `<ID>.recorded.json` and `stubs/<name>/<ID>/` are the feature's own.
 - **Test lock**: per feature, the hash of the shared files and its own steps
   (without `adapters/new.mjs` and `paths.json`). A test that judges the new
   system must have passed on the old one as it is: changing a feature's own
@@ -109,7 +119,7 @@ per feature, in plan.md order:
   4 run on the old system until every scenario passes (bdd.mjs run old), then close the gaps (bdd.mjs gaps)
   5 business review on one HTML page (review → import → agree)
   6 build the new system until the same scenarios pass (implementer, bdd.mjs run new, check)
-7 finish: every feature done, every scenario run once more on the new system
+7 finish: every feature run on the new system at once, then bdd.mjs finish (migration/finish.md)
 ```
 
 `node "<kit>/scripts/bdd.mjs" status` shows where each feature is and its next
@@ -298,10 +308,23 @@ time and the analyst writes their answers in. The sections:
   table in this section, and the person reads each.
 - **画面の見た目**: how much of the old look stays, and the paths the new
   system changes on purpose.
-- **外部とのつながり**: for each dependency, how the scenarios run it (its
-  test environment, a mock built from its contract, or always a mock when a
-  call cannot be undone: payments, mails, writes to other systems). The old
-  and the new system use the same mock.
+- **外部とのつながり**: for each dependency of survey/dependencies.md, its
+  level and how both systems are pointed at the kit's stand-in (a setting, an
+  environment variable, hosts or a proxy): 1 its test environment, 2 recorded
+  once from it on the old run, 3 replies written from its contract (the
+  scenarios that get them carry `@推定`), 4 never sent on (payments, writes
+  to other systems). Recommend 4 for any call that cannot be undone, else 2
+  when a test environment exists, else 3. Mail: an SMTP port, a pickup folder
+  (.NET), or `sendmail_path` with the kit's `tests/bdd/sendmail.cjs` (PHP).
+  Behavior the stand-ins cannot reach (IE mode, ActiveX, FTP, LDAP, file
+  shares) is listed for the person to decide. After approval, write
+  `tests/bdd/stubs.json` from this section (yourself: one small file).
+- **日時の扱い**: whether behavior depends on today (closing days, the year
+  end, expiry dates), and how each system can be set to another date for a
+  scenario: the new one through a clock it reads in tests (the implementer
+  builds it so); the old one through a setting it reads, a shifted clock for
+  its process or a test machine, or dates in the test data. What cannot be
+  set becomes `@元で未確認`, and the person reads which.
 
 When the person approves in the chat, run
 `node "<kit>/scripts/bdd.mjs" approve design`.
@@ -326,6 +349,13 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    - `@元で未確認` only where the old system cannot run that scenario (state
      it in the scenario's description), `@手動` only where no automatic
      check is possible;
+   - for what the system sends outside: the replies of level 3 and 4
+     dependencies in `tests/bdd/stubs/<name>/<ID>.json`, `@推定` on scenarios
+     that get level 3 replies, and 結果 steps that check what was sent with
+     `outside.calls(name)` and `outside.mails(name)` of `../support.mjs`;
+   - for behavior that depends on the date: the kit's step
+     「前提 今日は 2026年12月29日 である」 (or 現在は … 23:59 である) and
+     `setNow(date)` in `adapters/old.mjs` as design.md 日時の扱い says;
    - in its report: the questions only the business side can answer, and the
      behaviors it saw but could not turn into scenarios.
 2. **Checker task.** Give it the feature folder, the step file and the entry
@@ -357,12 +387,19 @@ yourself. It is a test copy, never production.
   stays `@元で未確認` and is agreed on reading only, which is much weaker.
   Recommend getting a test copy running first.
 
+When the feature calls a level 2 dependency, run old once with `--record`
+first: the kit sends those calls to the test environment and keeps the
+answers in `tests/bdd/stubs/<name>/<ID>.recorded.json`; then run old again
+without it, so that the scenarios pass on the recordings both systems get.
+Recording is never done after the review.
+
 When every scenario passes, run `node "<kit>/scripts/bdd.mjs" gaps <ID>`. The
 kit records on every run, without the steps asking, the screens and requests
 each scenario went through and the checks (`expect`) each step made. `gaps`
 lists the feature's entry points from plan.md that no scenario reached on the
-old system (by address and method), and 結果 steps that checked nothing (they
-pass on any system). Give them to one analyst fix task, run old again, and run
+old system (by address and method), 結果 steps that checked nothing (they
+pass on any system), calls to an outside system nothing answered, and
+scenarios that got level 3 replies without `@推定`. Give them to one analyst fix task, run old again, and run
 `gaps` until it is clean. An entry that is not an address (a batch, a mail
 received) is listed with `?`: you or the checker confirm a scenario covers it.
 An entry that truly belongs to another feature moves there in plan.md, which
@@ -424,7 +461,10 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    Working in parallel). `adapters/new.mjs` gets the twin of every function
    in `adapters/old.mjs`, `snapshot()` included, with the same table and column
    names; `paths.json` lists every path the new system changed, form targets
-   and redirects too, so that the runs compare screen by screen. It never changes the feature files, the steps,
+   and redirects too, so that the runs compare screen by screen. `setNow`
+   gets its twin too, and the new system reads its clock through something a
+   test can set; in its test settings it calls the outside systems at the
+   addresses of tests/bdd/stubs.json. It never changes the feature files, the steps,
    `adapters/old.mjs` or anything else in `tests/bdd/`: they are what the
    business agreed to. A change the skeleton needs (a shared table, a build
    setting) goes in its report, and you give it to the task that holds the
@@ -459,12 +499,18 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
 
 ## 7. Finish
 
-When `bdd.mjs status` shows every feature done: run every feature once more on
-the new system (`run new` without `--feature`) and `check` each, so that a
-later feature did not break an earlier one, and `ddl` once more when there is
-DDL. Report the result, the `@変更`
-and `@手動` scenarios (the person checks the manual ones), and the decisions in
-plan.md. Suggest a commit.
+When `bdd.mjs status` shows every feature done: run every feature on the new
+system at once (`run new` without `--feature`), so that a feature built later
+did not break an earlier one. Then run `node "<kit>/scripts/bdd.mjs" finish`
+(with `--new <the new schema>` when the old system has DDL). It checks the
+approvals, every agreement, that one run passed them all and the database
+names, and writes `migration/finish.md`. Give a failure to the task that
+holds it and run again. One checker task then reads the `@変更` and
+`@元で未確認` scenarios of all features together for contradictions (two
+features deciding the same rule differently) and reports; ask the person
+about each one it finds. Show the person finish.md: the `@手動` scenarios are
+theirs to check, and the differences left and the decisions are theirs to
+confirm. Suggest a commit.
 
 ## Lessons
 

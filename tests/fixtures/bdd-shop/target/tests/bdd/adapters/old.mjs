@@ -12,4 +12,9 @@ export default {
     if (!fs.existsSync(file)) return [];
     return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => { const [no, total, status] = line.split(','); return { no, total: Number(total), status }; });
   },
+  // The date the shop believes it is (it reads clock.txt in its data folder), or now again.
+  async setNow(date) {
+    const f = path.join(process.env.SHOP_OLD_DATA, 'clock.txt');
+    if (date) fs.writeFileSync(f, date.toISOString()); else fs.rmSync(f, { force: true });
+  },
 };

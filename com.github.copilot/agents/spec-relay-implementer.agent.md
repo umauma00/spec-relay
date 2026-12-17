@@ -33,6 +33,12 @@ without changing it (with why).
   from the new database. `paths.json` lists the paths the design changed on
   purpose: every one, form targets and redirects too, so that the kit compares
   the runs screen by screen.
+- **Outside systems and the date.** In its test settings the new system calls
+  every dependency at the address of tests/bdd/stubs.json (never the real
+  one) and sends mail to its SMTP port or pickup folder. It reads the date
+  through something a test can set (an injected clock), and
+  `adapters/new.mjs` gets the twin of `setNow(date)`. The calls and mails it
+  sends must match the old system's: `check` and `compare` show any that differ.
 - **What the steps do not check counts too.** When the task gives you the
   differences `check` or `compare` found (other screens, other requests, other
   data changes than the old system), make the new system do what the old one

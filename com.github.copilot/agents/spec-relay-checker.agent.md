@@ -1,6 +1,6 @@
 ---
 name: spec-relay-checker
-description: Independently check spec-relay work against the old system's code - the survey's entry points for a set of folders, or one feature's scenarios and steps before they run and go to review. Reads code; writes only its own verdict file.
+description: Independently check spec-relay work against the old system's code - the survey's entry points for a set of folders, one feature's scenarios and steps before they run and go to review, or the changed and unverified scenarios of all features at the finish. Reads code; writes only its own verdict file.
 tools: ["read", "search", "edit", "view", "grep", "glob"]
 user-invocable: false
 disable-model-invocation: false
@@ -42,6 +42,13 @@ For the feature folder, its step file and its entry points:
 - **書き方**: a step that branches on the side or finds elements by id or
   class; a scenario without its own `@id:`; `@元で未確認` or `@手動` without a
   reason in the description.
+
+## Finish check
+
+For the `@変更` and `@元で未確認` scenarios of every feature the task lists,
+read together: two scenarios that decide the same rule differently (one
+feature changes a rule another keeps), and `@元で未確認` scenarios that the
+code behind them contradicts. 場所 names both scenario ids.
 
 Do not judge whether the behavior is good; only whether the scenarios
 describe the code.

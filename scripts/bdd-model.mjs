@@ -299,10 +299,12 @@ export function featureDirs(root) {
 }
 
 // The feature a file under tests/bdd/ belongs to: steps/<ID>.mjs and
-// everything under steps/<ID>/ are that feature's own steps; every other file
-// is shared by all features.
+// everything under steps/<ID>/ are that feature's own steps, and
+// stubs/<name>/<ID>.json, <ID>.recorded.json and stubs/<name>/<ID>/ its own
+// replies of the outside systems; every other file is shared by all features.
 export function stepOwner(rel, ids) {
-  const m = String(rel).match(/^steps\/([^/]+?)(?:\/.+|\.[^./]+)$/);
+  const m = String(rel).match(/^steps\/([^/]+?)(?:\/.+|\.[^./]+)$/)
+    ?? String(rel).match(/^stubs\/[^/]+\/([^/]+?)(?:\/.+|\.recorded\.json|\.json)$/i);
   if (!m) return null;
   const name = m[1].toLowerCase();
   return ids.find((id) => safeName(id).toLowerCase() === name) ?? null;

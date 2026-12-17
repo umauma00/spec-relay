@@ -78,6 +78,18 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
   gets `snapshot()`: an async function returning `{ table: [rows] }` with the
   columns both systems must keep the same (no times, no generated numbers).
   The kit records what each scenario changed with it.
+- Outside systems (tests/bdd/stubs.json): the kit plays them on both runs.
+  For a level 3 or 4 dependency the feature calls, write its replies in
+  `tests/bdd/stubs/<name>/<ID>.json` (a list of `{ method, path, status,
+  json }`; level 3 from its contract, and those scenarios get `@推定`). A
+  結果 step about what was sent checks `await outside.calls('<name>')` or
+  `await outside.mails('<name>')` with `expect`. Never point a system at the
+  real dependency.
+- Behavior that depends on the date: use the kit's step
+  「前提 今日は 2026年12月29日 である」 (or 「現在は 2027年3月31日 23:59
+  である」), never your own clock step, and write `setNow(date)` in
+  `adapters/old.mjs` the way design.md 日時の扱い says (and `setNow(null)`
+  puts it back).
 - Your feature runs with the shared step files and its own
   (`tests/bdd/steps/<ID>.mjs`), never another feature's. Before writing a
   step, search the shared files and yours for the same sentence and reuse it;

@@ -20,3 +20,10 @@ When('注文確認へ進む', async ({ page }) => {
   that checks nothing proves nothing.
 - What differs between the two systems goes in `adapters/`, never in an `if`
   on the side.
+- What the system sends to an outside system (tests/bdd/stubs.json) is
+  checked with `outside.calls('<name>')` and `outside.mails('<name>')` of
+  `../support.mjs`; `outside.reply('<name>', { method, path, status, json })`
+  sets a reply for this scenario only.
+- For a date, use the kit's own step 「前提 今日は 2026年12月29日 である」
+  (defined in support.mjs; it calls `setNow(date)` of the adapter) instead of
+  writing one.

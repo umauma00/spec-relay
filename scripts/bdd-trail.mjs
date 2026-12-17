@@ -9,8 +9,10 @@
 //     on the old system, and 結果 steps that checked nothing (they would pass
 //     on any system);
 //   - the differences between the old and the new run of the same scenario
-//     beyond what the steps check: other screens, other requests, other data.
-import { excludedOn } from './bdd-model.mjs';
+//     beyond what the steps check: other screens, other requests, other data,
+//     other calls and mails to the outside systems.
+import { TAG, excludedOn } from './bdd-model.mjs';
+import { outsideKey } from './outside.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -163,7 +165,9 @@ export function entryPattern(entry) {
 
 // What the scenarios of a feature leave out: { entries: [{ entry, reached, manual }], unchecked: [{ id, step }], problems }.
 // `entries` are the feature's entry points from plan.md.
-export function findGaps(feature, oldRun, entries = []) {
+// `deps` are the outside systems of tests/bdd/stubs.json: a scenario that got
+// answers made from a contract (level 3) says so with @推定.
+export function findGaps(feature, oldRun, entries = [], deps = []) {
   const runs = current(feature, oldRun);
   // The requests the browser sent, with their method; a screen a single-page
   // app shows without a request counts for an entry that names no method.
@@ -196,6 +200,14 @@ export function findGaps(feature, oldRun, entries = []) {
     if (!e.reached) problems.push(`entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or move the entry to the feature that does`);
   }
   for (const u of unchecked) problems.push(`${u.id}: the 結果 step 「${u.step}」 checked nothing (no expect), so it passes on any system; make its step definition check what it says`);
+  const level = new Map(deps.map((d) => [d.name, d.level]));
+  for (const { s, r } of runs) {
+    const calls = (r.pickles ?? []).flatMap((p) => Object.entries(p.outside?.calls ?? {}).flatMap(([name, list]) => list.map((c) => ({ name, ...c }))));
+    const guessed = [...new Set(calls.filter((c) => level.get(c.name) === 3 && (c.answeredBy === 'file' || c.answeredBy === 'step')).map((c) => c.name))];
+    if (guessed.length && !s.tags.includes(TAG.estimated)) problems.push(`${s.id}: got answers made from the contract of ${guessed.join(', ')} (level 3) but has no ${TAG.estimated}; tag it, so the review shows the answers are not the real system's`);
+    for (const c of calls.filter((x) => x.answeredBy === 'none')) problems.push(`${s.id}: ${c.name} had no reply for ${c.method} ${c.path}${c.query ?? ''} (it got 501); add one in tests/bdd/stubs/${c.name}/`);
+    for (const p of r.pickles ?? []) if (p.outside?.error) notes.push(`${s.id}: the outside systems were not read (${p.outside.error})`);
+  }
   if (!runs.length) problems.push(`${feature.id}: no run on the old system for the scenarios as they are now`);
   return { entries: entryRows, unchecked, problems, notes: [...new Set(notes)] };
 }
@@ -227,6 +239,33 @@ export function dataDifferences(oldData, newData) {
   return out;
 }
 
+// What the systems sent to the outside systems (calls and mails) and the other
+// did not: [{ name, kind, onlyOld: [label], onlyNew: [label] }].
+const outsideLabel = (item) => ('subject' in item ? `mail 「${item.subject}」 to ${(item.to ?? []).join(', ')}` : `${item.method} ${item.path}${item.query ?? ''}`);
+export function outsideDifferences(po, pn) {
+  const a = po?.outside; const b = pn?.outside;
+  if (!a && !b) return [];
+  if (a?.error || b?.error || !a || !b) return [{ name: '', kind: 'error', onlyOld: [a?.error ?? (a ? 'recorded' : 'not recorded')], onlyNew: [b?.error ?? (b ? 'recorded' : 'not recorded')] }];
+  const out = [];
+  for (const kind of ['calls', 'mails']) {
+    const names = [...new Set([...Object.keys(a[kind] ?? {}), ...Object.keys(b[kind] ?? {})])].sort();
+    for (const name of names) {
+      const left = [...(a[kind]?.[name] ?? [])]; const right = [...(b[kind]?.[name] ?? [])];
+      const onlyNew = [];
+      for (const item of right) {
+        const i = left.findIndex((x) => outsideKey(x) === outsideKey(item));
+        if (i >= 0) left.splice(i, 1); else onlyNew.push(item);
+      }
+      if (left.length || onlyNew.length) {
+        // The same call or mail with other content reads better as one line.
+        const same = left.map(outsideLabel).filter((l) => onlyNew.map(outsideLabel).includes(l));
+        out.push({ name, kind, onlyOld: left.map((x) => `${outsideLabel(x)}${same.includes(outsideLabel(x)) ? ' (other content)' : ''}`), onlyNew: onlyNew.map((x) => `${outsideLabel(x)}${same.includes(outsideLabel(x)) ? ' (other content)' : ''}`), old: left, new: onlyNew });
+      }
+    }
+  }
+  return out;
+}
+
 // What the browser asked the system to change: reads (GET) differ whenever a
 // page becomes a single-page app with an API, so only the writes compare.
 const requestSet = (p) => [...new Set((p?.requests ?? []).filter((q) => !['GET', 'HEAD', 'OPTIONS'].includes(String(q.method).toUpperCase())).map((q) => `${q.method} ${q.path}`))];
@@ -252,8 +291,9 @@ export function compareRuns(feature, oldRun, newRun) {
       const ro2 = requestSet(po); const rn2 = requestSet(pn);
       const requests = both ? { onlyOld: ro2.filter((x) => !rn2.includes(x)), onlyNew: rn2.filter((x) => !ro2.includes(x)) } : { onlyOld: [], onlyNew: [] };
       const data = both ? dataDifferences(po.data, pn.data) : [];
-      const differs = flow.paths || flow.titles || requests.onlyOld.length > 0 || requests.onlyNew.length > 0 || data.length > 0;
-      return { values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both, flow, requests, data, differs };
+      const outside = both ? outsideDifferences(po, pn) : [];
+      const differs = flow.paths || flow.titles || requests.onlyOld.length > 0 || requests.onlyNew.length > 0 || data.length > 0 || outside.length > 0;
+      return { values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both, flow, requests, data, outside, differs };
     });
     out.push({ s, old: o, new: n, pickles });
   }
@@ -273,6 +313,7 @@ export function differenceLines(compared) {
         p.requests.onlyOld.length && `writes only on old: ${p.requests.onlyOld.join(', ')}`,
         p.requests.onlyNew.length && `writes only on new: ${p.requests.onlyNew.join(', ')}`,
         p.data.length && `data: ${p.data.map((d) => (d.what === 'snapshot' ? `snapshot (old: ${d.old}; new: ${d.new})` : `${d.table} ${d.what} ${d.old.length}/${d.new.length}`)).join(', ')}`,
+        ...(p.outside ?? []).map((d) => (d.kind === 'error' ? `outside systems (old: ${d.onlyOld[0]}; new: ${d.onlyNew[0]})` : `${d.name}: ${[d.onlyOld.length && `only on old ${d.onlyOld.join(', ')}`, d.onlyNew.length && `only on new ${d.onlyNew.join(', ')}`].filter(Boolean).join('; ')}`)),
       ].filter(Boolean);
       lines.push(`${c.s.id}${where}: ${what.join('; ')}`);
     }

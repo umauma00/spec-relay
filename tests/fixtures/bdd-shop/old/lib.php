@@ -2,6 +2,8 @@
 // A tiny legacy shop: the stand-in for an old system in the kit's own tests.
 // Its data lives in plain files under SHOP_DATA (cart.json, stock.json, orders.csv).
 mb_internal_encoding('UTF-8');
+mb_language('Japanese');
+date_default_timezone_set('Asia/Tokyo');
 function data_dir() { return getenv('SHOP_DATA') ?: __DIR__ . '/data'; }
 function load($name, $default) { $f = data_dir() . '/' . $name; return is_file($f) ? json_decode(file_get_contents($f), true) : $default; }
 function yen($n) { return number_format($n) . '円'; }
@@ -22,3 +24,14 @@ function items_table($cart) {
 function subtotal($cart) { $s = 0; foreach ($cart as $it) $s += $it['price'] * $it['qty']; return $s; }
 // The rule the scenarios check: 5,000 yen and over ships free.
 function shipping($sub) { return $sub >= 5000 ? 0 : 500; }
+// The date the shop thinks it is: clock.txt in its data folder when a test set
+// one (the "setting the system reads" of the kit's date step), else now.
+function shop_now() { $f = data_dir() . '/clock.txt'; return is_file($f) ? strtotime(trim(file_get_contents($f))) : time(); }
+// Over the year end (December 29 to January 3) nothing ships.
+function delivery_note($now) { $md = date('md', $now); return ($md >= '1229' || $md <= '0103') ? 'お届けは1月4日以降です' : 'お届けは3日後です'; }
+// The warehouse is another system: a JSON call when its address is set.
+function tell_warehouse($no, $total) {
+  $url = getenv('SHOP_WAREHOUSE_URL');
+  if (!$url) return;
+  @file_get_contents($url . '/shipments', false, stream_context_create(['http' => ['method' => 'POST', 'header' => "Content-Type: application/json\r\n", 'content' => json_encode(['order' => $no, 'total' => $total], JSON_UNESCAPED_UNICODE), 'ignore_errors' => true, 'timeout' => 5]]));
+}
