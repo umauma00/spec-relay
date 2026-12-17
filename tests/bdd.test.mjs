@@ -11,7 +11,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan } from '../scripts/bdd.mjs';
+import { baseUrl, startSystem } from '../scripts/system.mjs';
+import { chainProblem } from '../scripts/run.mjs';
 import { readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, ANSWERS_KIND, FEATURES_DIR } from '../scripts/bdd-model.mjs';
 import { renderReview } from '../scripts/bdd-review.mjs';
 
@@ -408,7 +410,7 @@ test('the review page waits until the scenarios passed on the old system, unless
 
 test('the review page is one file: no outside resources, each picture once, scenarios as the business reads them', () => {
   const root = repo();
-  write(root, 'migration/glossary.md', '| 用語 | 意味 |\n|---|---|\n| 送料 | 配送にかかる費用 |\n');
+  write(root, 'migration/survey/glossary.md', '| 用語 | 意味 |\n|---|---|\n| 送料 | 配送にかかる費用 |\n');
   fakeRun(root, 'old');
   const r = renderReview(root, 'ORD', { out: 'page.html' });
   assert.equal(r.code, 0, r.problems?.join('\n'));
@@ -458,6 +460,114 @@ test('text from the feature file cannot break out of the page', () => {
 // browser, and the new system started by the kit, once broken and once right.
 // Needs PHP and a browser: Edge on Windows, elsewhere one named by
 // SPEC_RELAY_E2E_CHANNEL (chrome) or SPEC_RELAY_E2E_EXECUTABLE (a path).
+// The survey and design documents setup copies, filled in for the shop.
+function documents(root) {
+  fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
+  write(root, 'migration/survey/context-map.md', '# コンテキストの地図\n\n| コンテキスト | 何をするところか | 主なフォルダー・ファイル | 持っているデータ | 使うコンテキスト |\n|---|---|---|---|---|\n| 受注 | 注文を受ける | `old/` | 注文 | |\n');
+  write(root, 'migration/survey/inventory.md', '# 入口の一覧\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カートを見る | `old/cart.php` |\n| `/confirm.php` | 画面 | 受注 | 注文を確定する | `old/confirm.php` |\n| `/export.php` | バッチ | 受注 | 注文を書き出す | `old/export.php` |\n');
+  write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
+  write(root, 'migration/design.md', '# 移行先の設計\n\n## 構成\n\n受注モジュール\n');
+}
+
+test('the survey is approved only when every entry point is in a feature, and a change after it shows', () => {
+  const root = repo();
+  // The templates as setup left them: nothing to approve yet.
+  fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
+  let r = approve(root, 'survey', quietly);
+  assert.equal(r.code, 1);
+  assert.match(r.problems.join('\n'), /migration\/plan\.md is still the kit's template/);
+  assert.match(r.problems.join('\n'), /lists no feature/);
+  assert.match(approve(root, 'design', quietly).problems.join(), /survey is not approved yet/);
+  assert.equal(approve(root, 'everything', quietly).code, 2);
+
+  documents(root);
+  r = approve(root, 'survey', quietly);
+  assert.equal(r.code, 1);
+  assert.match(r.problems.join(), /no feature of migration\/plan\.md takes .*\/export\.php/);
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('（まだ）', '`/export.php`').replace('| 2 | EXP |', '| 2 | ord |'));
+  assert.match(approve(root, 'survey', quietly).problems.join(), /the id ord is there twice/);
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('| 2 | ord |', '| 2 | EXP |'));
+  assert.deepEqual(readPlan(root).map((f) => [f.id, f.entries]), [['ORD', ['/cart.php', '/confirm.php']], ['EXP', ['/export.php']]]);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  assert.equal(approve(root, 'design', quietly).code, 0);
+  const approvals = JSON.parse(fs.readFileSync(path.join(root, 'migration/approvals.json'), 'utf8'));
+  assert.deepEqual(Object.keys(approvals), ['survey', 'design']);
+  assert.ok(approvals.survey.files['migration/survey/inventory.md']);
+
+  let st = status(root);
+  assert.equal(st.steps.survey.approved, true);
+  assert.deepEqual(st.steps.survey.changed, []);
+  // A Windows checkout's CRLF is not a change; an edit is.
+  const map = path.join(root, 'migration/survey/context-map.md');
+  fs.writeFileSync(map, fs.readFileSync(map, 'utf8').replace(/\n/g, '\r\n'));
+  assert.deepEqual(status(root).steps.survey.changed, []);
+  fs.appendFileSync(map, '| 出荷 | 送る | | | |\r\n');
+  st = status(root);
+  assert.deepEqual(st.steps.survey.changed, ['migration/survey/context-map.md']);
+});
+
+test('status follows plan.md: features not written yet, each step, and what comes next', () => {
+  const root = repo();
+  let st = status(root);
+  assert.match(st.next, /^survey:/);
+  documents(root);
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('（まだ）', '`/export.php`'));
+  approve(root, 'survey', quietly);
+  assert.match(status(root).next, /^target design:/);
+  approve(root, 'design', quietly);
+  st = status(root);
+  assert.deepEqual(st.rows.map((r) => [r.id, r.written, r.next]), [
+    ['ORD', true, 'run on the old system until every scenario passes'],
+    ['EXP', false, 'write the scenarios'],
+  ]);
+  assert.equal(st.next, 'ORD');
+  fakeRun(root, 'old');
+  assert.equal(status(root).rows[0].next, 'review: make the page and send it');
+  take(root, answers(root, '佐藤', { 'ORD-001': 'change' }));
+  assert.equal(status(root).rows[0].next, 'answer the review (change scenarios, or ask again)');
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(status(root).rows[0].next, 'agree');
+  agree(root, 'ORD', quietly);
+  assert.equal(status(root).rows[0].next, 'implement, then run on the new system');
+  fakeRun(root, 'new');
+  st = status(root);
+  assert.equal(st.rows[0].next, 'done');
+  assert.equal(st.next, 'EXP');
+  // A feature file that plan.md does not list still shows, marked as such.
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace(/\| 1 \| ORD .*\n/, ''));
+  assert.deepEqual(status(root).rows.map((r) => [r.id, r.planned ?? true]), [['EXP', true], ['ORD', false]]);
+});
+
+test('reopen sets an agreement aside, keeps it, and the feature goes back to the review', () => {
+  const root = repo();
+  assert.equal(reopen(root, 'ORD', quietly).code, 1);
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  assert.ok(readAgreed(root, 'ORD'));
+  assert.equal(reopen(root, 'ORD', quietly).code, 0);
+  assert.equal(readAgreed(root, 'ORD'), null);
+  assert.ok(fs.readdirSync(path.join(root, 'migration/review/ORD')).some((n) => /^agreed-\d{14}\.json$/.test(n)));
+  assert.equal(status(root).rows[0].next, 'agree');
+  assert.match((newRunProblems(root, ord(root), testsLock(root)) ?? []).join(), /not agreed/);
+});
+
+test('the systems: only this machine unless the person named a host, and --start never reuses a running system', async () => {
+  for (const ok of ['http://localhost:8080/', 'http://127.0.0.1:3000/app/', 'http://[::1]:8080/']) assert.ok(baseUrl(ok).url, ok);
+  assert.match(baseUrl('https://shop.example.com').problem, /--allow-host shop\.example\.com/);
+  assert.ok(baseUrl('https://test.shop.local', ['test.shop.local']).url);
+  assert.match(baseUrl('http://user:pw@localhost:8080').problem, /secret\(NAME\)/);
+  assert.match(baseUrl('http://localhost:8080/?a=1').problem, /query/);
+  assert.match(baseUrl('ftp://localhost').problem, /not an http/);
+  assert.match(baseUrl('nope').problem, /not a URL/);
+  // --start and --reset are one command each: PowerShell reports only the last part of a chain.
+  for (const one of ['npm run start', '& "C:/Program Files/php/php.exe" -S localhost:8080', 'php reset.php "a;b"', 'mvn spring-boot:run # comment; x']) assert.equal(chainProblem(one), null, one);
+  for (const chain of ['npm ci; npm start', 'a && b', 'a | b', 'cmd /c "a & b"', 'php -S x &']) assert.ok(chainProblem(chain), chain);
+  const answering = async () => ({ arrayBuffer: async () => new ArrayBuffer(0) });
+  const started = await startSystem('node -e ""', tempDir(), new URL('http://127.0.0.1:1/'), { send: answering });
+  assert.match(started.problem, /already answers/);
+});
+
 const REAL = process.env.SPEC_RELAY_E2E_REAL === '1';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const until = async (url) => { for (let i = 0; i < 100; i += 1) { if (await fetch(url).then(() => true, () => false)) return; await new Promise((r) => { setTimeout(r, 100); }); } throw new Error(`nothing answers at ${url}`); };

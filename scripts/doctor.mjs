@@ -12,7 +12,7 @@
 //       (the implementer's in the target root, where it writes during a port).
 //   node doctor.mjs --trial-check [--target DIR] [--client cli|vscode|app] [--json] [--lang ja|en]
 //       after that wave: checks what the trial subagents wrote, cleans up and
-//       records a passed trial in openspec/spec-relay/local/trial.json
+//       records a passed trial in migration/.local/trial.json
 //
 // Exit code 0: nothing blocks (warnings may remain), 1: something must be fixed
 // first, 2: bad usage. --json prints ASCII-only JSON (\uXXXX escapes), so a
@@ -20,9 +20,9 @@
 //
 // The checks change nothing in the repository. They write and remove one
 // temporary file to test write access. --trial removes what an earlier trial
-// left (openspec/spec-relay/work/trial/ and <target root>/spec-relay-trial.md);
+// left (migration/.work/trial/ and <target root>/spec-relay-trial.md);
 // --trial-check removes them again and records a passed trial in
-// openspec/spec-relay/local/trial.json (git-ignored).
+// migration/.local/trial.json (git-ignored).
 //
 // This file uses only syntax Node.js 14 can read, and loads the other kit
 // modules after the Node.js check, so an old Node.js gets that check's message
@@ -34,19 +34,20 @@ import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const NODE_MIN = '22.20.0';
-export const OPENSPEC_TESTED = '2.1.1';
+// Node.js 20 is out of support (April 2026); playwright-bdd and @playwright/test need 20 or later.
+export const NODE_MIN = '22.0.0';
 // Recommended client versions: fixes for parallel subagents and their permission
 // prompts (Copilot CLI 1.0.106-1.0.109); the Copilot harness is the VS Code default from 1.143.
 export const CLIENT_MIN = { cli: '1.0.109', vscode: '1.143.0' };
-export const TRIAL_DIR = 'openspec/spec-relay/work/trial';
-// Per machine and client, so it stays out of git (local/ has its own .gitignore).
-export const TRIAL_RECORD = 'openspec/spec-relay/local/trial.json';
+export const TRIAL_DIR = 'migration/.work/trial';
+// Per machine and client, so it stays out of git (migration/.gitignore lists .local/).
+export const TRIAL_RECORD = 'migration/.local/trial.json';
 const TRIAL_FILE = 'spec-relay-trial.md';
 export const ROLES = ['analyst', 'checker', 'implementer'];
 const CLIENTS = ['cli', 'vscode', 'app'];
-// Paths inside the kit's own archive folders repeat the capability name; past
-// this many characters in the repository path, Windows' 260-character limit is near.
+// Paths under migration/features/, tests/bdd/.features-gen/ and test-results/
+// repeat the feature's name; past this many characters in the repository path,
+// Windows' 260-character limit is near.
 const LONG_TARGET = 100;
 
 // "1.2.3" or "v1.2.3 (extra)" -> [1, 2, 3], or null.
@@ -70,38 +71,6 @@ function envValue(env, name) {
   return key === undefined ? '' : (env[key] || '');
 }
 
-const ON = ['1', 'true', 'yes', 'on'];
-const OFF = ['', '0', 'false', 'no', 'off'];
-// The trimmed, lower-case value of an environment variable, or undefined when it is not set.
-function setTo(env, name) {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
-  return key === undefined || env[key] === undefined ? undefined : String(env[key]).trim().toLowerCase();
-}
-
-// The same rules as OpenSpec 2.1.1 (src/telemetry, unchanged since 1.17.0): an opt-out in the
-// environment, CI, or `telemetry.enabled: false` in the global config.
-export function telemetryOff(env, platform, readFile) {
-  const telemetry = setTo(env, 'OPENSPEC_TELEMETRY');
-  if (telemetry !== undefined && !ON.includes(telemetry)) return 'OPENSPEC_TELEMETRY';
-  const dnt = setTo(env, 'DO_NOT_TRACK');
-  if (dnt !== undefined && !OFF.includes(dnt)) return 'DO_NOT_TRACK';
-  const ci = setTo(env, 'CI');
-  if (ci !== undefined && !OFF.includes(ci)) return 'CI';
-  const xdg = envValue(env, 'XDG_CONFIG_HOME');
-  const appData = envValue(env, 'APPDATA');
-  const dir = xdg ? path.join(xdg, 'openspec')
-    : platform === 'win32' ? path.join(appData || path.join(os.homedir(), 'AppData', 'Roaming'), 'openspec')
-      : path.join(os.homedir(), '.config', 'openspec');
-  const text = readFile(path.join(dir, 'config.json'));
-  if (text === null) return null;
-  try {
-    const config = JSON.parse(text);
-    return config && config.telemetry && config.telemetry.enabled === false ? 'config' : null;
-  } catch {
-    return 'config'; // OpenSpec treats an unreadable config as off
-  }
-}
-
 // Which toolchain a target language needs from step 5 on. Commands are tried
 // in order; the first that runs counts.
 const TOOLCHAINS = [
@@ -122,25 +91,12 @@ export function toolchainFor(language) {
 // Each returns { id, level: 'ok' | 'info' | 'warn' | 'fail', message, fix? }.
 // `ctx.t(ja, en)` picks the person's language.
 
-// The pinned OpenSpec (and its `skills` package) need 22.20.0; its @inquirer/*
-// packages declare node ^22.13.0 || >=23.5.0, so 23.0 to 23.4 is out of range
-// and npm ci warns (EBADENGINE) there.
-const NODE_DEPS = [['22.20.0', 22], ['23.5.0', Infinity]];
-
 export function checkNode(ctx) {
   const v = parseVersion(ctx.nodeVersion);
-  if (v && compareVersions(v, NODE_MIN) >= 0) {
-    const fits = NODE_DEPS.some(([min, major]) => compareVersions(v, min) >= 0 && (major === Infinity || v[0] === major));
-    if (fits) return { id: 'node', level: 'ok', message: `Node.js ${showVersion(v)}` };
-    return {
-      id: 'node', level: 'warn',
-      message: ctx.t(`Node.js ${showVersion(v)} では、OpenSpec が使うパッケージの一部が対象外です（22.20.0 以上の 22 系、または 23.5.0 以上）。導入の npm ci が警告を出し、npm の engine-strict が有効だと止まります。`, `with Node.js ${showVersion(v)}, some packages the pinned OpenSpec uses are out of range (22.x from 22.20.0, or 23.5.0 and later); npm ci warns, and stops when npm's engine-strict is on.`),
-      fix: ctx.t('`winget install OpenJS.NodeJS.LTS` で新しい LTS を入れることをおすすめします。', 'Updating to a current LTS is recommended (Windows: `winget install OpenJS.NodeJS.LTS`).'),
-    };
-  }
+  if (v && compareVersions(v, NODE_MIN) >= 0) return { id: 'node', level: 'ok', message: `Node.js ${showVersion(v)}` };
   return {
     id: 'node', level: 'fail',
-    message: ctx.t(`Node.js ${ctx.nodeVersion} は古すぎます。${NODE_MIN} 以上が必要です（OpenSpec の要件）。`, `Node.js ${ctx.nodeVersion} is too old: ${NODE_MIN} or later is required (OpenSpec needs it).`),
+    message: ctx.t(`Node.js ${ctx.nodeVersion} は古すぎます。${NODE_MIN} 以上が必要です（20 系はサポートが終わっています）。`, `Node.js ${ctx.nodeVersion} is too old: ${NODE_MIN} or later is required (20.x is out of support).`),
     fix: ctx.t('`winget install OpenJS.NodeJS.LTS` で新しい版を入れ、新しいターミナルを開いてからもう一度確かめてください（macOS・Linux は https://nodejs.org/ から）。',
       'Install a current version (Windows: `winget install OpenJS.NodeJS.LTS`; macOS and Linux: https://nodejs.org/), open a new terminal and check again.'),
   };
@@ -148,15 +104,12 @@ export function checkNode(ctx) {
 
 export function checkKit(ctx) {
   const needed = [
-    ...ctx.schemas.map((s) => `openspec-schemas/${s}/schema.yaml`),
-    'templates/openspec-config.yaml',
-    ...['setup', 'gate', 'status', 'merge', 'render', 'openspec', 'hook', 'finish', 'metrics', 'verify', 'compare', 'run', 'guide', 'http', 'e2e', 'e2e-config', 'known-files'].map((s) => `scripts/${s}.mjs`),
-    'scripts/known-files.json',
+    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review'].map((s) => `scripts/${s}.mjs`),
     'com.github.copilot/hooks/hooks.json',
-    ...['orchestrator', 'analyst', 'checker', 'implementer', 'guide-writer'].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
-    'skills/spec-relay/SKILL.md', 'skills/spec-relay-view/SKILL.md',
-    ...['package.json', 'package-lock.json', '.gitignore'].map((f) => `templates/openspec-tools/${f}`),
-    ...['package.json', 'package-lock.json', '.gitignore', 'playwright.config.mjs', 'support.mjs'].map((f) => `templates/e2e/${f}`),
+    ...['orchestrator', 'analyst', 'checker', 'implementer'].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
+    'skills/spec-relay/SKILL.md',
+    ...['plan.md', 'design.md', 'survey/inventory.md'].map((f) => `templates/migration/${f}`),
+    ...['package.json', 'package-lock.json', 'playwright.config.mjs'].map((f) => `templates/bdd/${f}`),
   ];
   const missing = needed.filter((rel) => !ctx.exists(path.join(ctx.kitRoot, rel)));
   if (!missing.length) return { id: 'kit', level: 'ok', message: `spec-relay ${ctx.kitVersion} (${ctx.kitRoot})` };
@@ -169,81 +122,44 @@ export function checkKit(ctx) {
   };
 }
 
-// OpenSpec is pinned per repository (openspec/spec-relay/tools, installed by
-// setup with npm ci). Before setup, only npm is needed; after it, the pinned
-// CLI must be installed there and run.
-export function checkOpenspec(ctx) {
-  const rerun = ctx.t('導入スクリプトをもう一度実行してください（`node "<キットのフォルダー>/scripts/setup.mjs" --target . --apply`。`npm ci` で入れ直します）。',
-    'Run setup again (`node "<kit>/scripts/setup.mjs" --target . --apply`; it reinstalls OpenSpec with `npm ci`).');
+// The scenario tools (playwright-bdd and @playwright/test) are pinned per
+// repository in tests/bdd (installed by setup with npm ci). Before setup, only
+// npm is needed; after it, they must be installed there.
+export function checkTools(ctx) {
+  const rerun = ctx.t('リポジトリで `node "<キットのフォルダー>/scripts/setup.mjs" --target . --apply` をもう一度実行してください（tests/bdd で `npm ci` を実行します）。',
+    'Run setup again (`node "<kit>/scripts/setup.mjs" --target . --apply`; it runs `npm ci` in tests/bdd).');
   if (!ctx.setUp) {
     const npm = ctx.exec('npm', ['--version'], { cwd: ctx.target, npmScript: 'npm/bin/npm-cli.js' });
     if (!npm.found || npm.status !== 0) {
       return {
-        id: 'openspec', level: 'fail',
-        message: npm.found ? ctx.t('npm が動きません（`npm --version` が失敗します）。導入スクリプトは npm で OpenSpec をこのリポジトリに入れます。', 'npm does not run (`npm --version` fails); setup installs OpenSpec into this repository with npm.')
-          : ctx.t('npm が見つかりません。導入スクリプトは npm で OpenSpec をこのリポジトリに入れます。', 'npm was not found; setup installs OpenSpec into this repository with npm.'),
-        fix: ctx.t('npm は Node.js に含まれています。`winget install OpenJS.NodeJS.LTS` で入れ、新しいターミナルを開いてください。', 'npm comes with Node.js: install it (`winget install OpenJS.NodeJS.LTS`) and open a new terminal.'),
+        id: 'bdd-tools', level: 'fail',
+        message: npm.found ? ctx.t('npm が動きません（`npm --version` が失敗します）。導入スクリプトは npm でシナリオの道具（playwright-bdd と Playwright）をこのリポジトリに入れます。', 'npm does not run (`npm --version` fails); setup installs the scenario tools (playwright-bdd and Playwright) into this repository with npm.')
+          : ctx.t('npm が見つかりません。導入スクリプトは npm でシナリオの道具（playwright-bdd と Playwright）をこのリポジトリに入れます。', 'npm was not found; setup installs the scenario tools (playwright-bdd and Playwright) into this repository with npm.'),
+        fix: ctx.t('Node.js を入れ直してください（`winget install OpenJS.NodeJS.LTS`）。npm は Node.js に含まれます。', 'Reinstall Node.js (Windows: `winget install OpenJS.NodeJS.LTS`); npm comes with it.'),
       };
     }
-    return { id: 'openspec', level: 'ok', message: ctx.t(`OpenSpec ${OPENSPEC_TESTED} は、導入のときにこのリポジトリ（openspec/spec-relay/tools）へ入れます（npm ${(npm.stdout || '').trim()}）。`, `setup installs OpenSpec ${OPENSPEC_TESTED} into this repository (openspec/spec-relay/tools) with npm ${(npm.stdout || '').trim()}.`) };
+    return { id: 'bdd-tools', level: 'ok', message: ctx.t(`シナリオの道具は、導入のときにこのリポジトリ（tests/bdd）へ入れます（npm ${(npm.stdout || '').trim()}）。`, `setup installs the scenario tools into this repository (tests/bdd) with npm ${(npm.stdout || '').trim()}.`) };
   }
-  // Never run a node_modules that came with the repository.
   const tracked = ctx.trackedModules ? ctx.trackedModules(ctx.target) : [];
   if (tracked.length) {
     return {
-      id: 'openspec', level: 'fail',
-      message: ctx.t(`git が openspec/spec-relay/tools/node_modules の中のファイルを管理しています（${tracked.length} 件）。キットはここから OpenSpec を起動するので、リポジトリに含まれたコードは実行しません。`, `git tracks ${tracked.length} file(s) under openspec/spec-relay/tools/node_modules; the kit runs OpenSpec from there, so it does not run code that came with the repository.`),
-      fix: ctx.t('`git rm -r --cached openspec/spec-relay/tools/node_modules` でリポジトリから外し、導入スクリプトをもう一度実行してください。', 'Remove them from the repository (`git rm -r --cached openspec/spec-relay/tools/node_modules`), then run setup again.'),
+      id: 'bdd-tools', level: 'fail',
+      message: ctx.t(`git が tests/bdd/node_modules の中のファイルを管理しています（${tracked.length} 件）。キットはここから Playwright を起動するので、リポジトリに含まれたコードは実行しません。`, `git tracks ${tracked.length} file(s) under tests/bdd/node_modules; the kit runs Playwright from there, so it does not run code that came with the repository.`),
+      fix: ctx.t('`git rm -r --cached tests/bdd/node_modules` でリポジトリから外し、導入スクリプトをもう一度実行してください。', 'Remove them from the repository (`git rm -r --cached tests/bdd/node_modules`), then run setup again.'),
     };
   }
-  const probe = ctx.probeOpenspec(ctx.target);
-  if (!probe.ok) {
-    if (probe.notInstalled && !probe.pinned) {
-      return {
-        id: 'openspec', level: 'fail',
-        message: ctx.t('このリポジトリには、キットが固定する OpenSpec（openspec/spec-relay/tools）がありません。0.6.0 以前のキットで導入したリポジトリです。', 'this repository has no pinned OpenSpec (openspec/spec-relay/tools); it was set up with kit 0.6.0 or older.'),
-        fix: ctx.t('キットの docs/UPGRADING.md の「0.6.0 から更新するとき」の手順に従ってください。', 'Follow "0.6.0 から更新するとき" in docs/UPGRADING.md of the kit.'),
-      };
-    }
+  const missing = ['playwright-bdd', '@playwright/test', '@cucumber/gherkin']
+    .filter((name) => !ctx.exists(path.join(ctx.target, 'tests/bdd/node_modules', name, 'package.json')));
+  if (missing.length) {
     return {
-      id: 'openspec', level: 'fail',
-      message: probe.notInstalled ? ctx.t('OpenSpec は openspec/spec-relay/tools に固定されていますが、まだ入っていません（clone した直後によく起きます）。', 'OpenSpec is pinned in openspec/spec-relay/tools but not installed there (common right after a clone).')
-        : ctx.t(`openspec/spec-relay/tools の OpenSpec が動きません: ${probe.reason}`, `the OpenSpec in openspec/spec-relay/tools does not run: ${probe.reason}`),
+      id: 'bdd-tools', level: 'fail',
+      message: ctx.t(`tests/bdd にシナリオの道具が入っていません（${missing.join(', ')}。clone した直後によく起きます）。`, `the scenario tools are not installed in tests/bdd (${missing.join(', ')}; common right after a clone).`),
       fix: rerun,
     };
   }
-  const v = parseVersion(probe.version);
-  if (!v) return { id: 'openspec', level: 'warn', message: ctx.t(`OpenSpec の版を読めません: ${probe.version}`, `cannot read the OpenSpec version: ${probe.version}`), fix: rerun };
-  const cmp = compareVersions(v, OPENSPEC_TESTED);
-  if (cmp === 0) return { id: 'openspec', level: 'ok', message: ctx.t(`OpenSpec ${showVersion(v)}（このリポジトリに固定）`, `OpenSpec ${showVersion(v)} (pinned in this repository)`) };
-  return {
-    id: 'openspec', level: 'fail',
-    message: ctx.t(`openspec/spec-relay/tools の OpenSpec は ${showVersion(v)} で、キットが確認した ${OPENSPEC_TESTED} と違います。`, `the OpenSpec in openspec/spec-relay/tools is ${showVersion(v)}, not ${OPENSPEC_TESTED}, the version the kit is tested with.`),
-    // Setup replaces an earlier kit's package files; a newer OpenSpec may come from a newer kit.
-    fix: ctx.t('導入スクリプトをもう一度実行してください（`node "<キットのフォルダー>/scripts/setup.mjs" --target . --apply`）。前の版のキットの package.json と package-lock.json は置き換わり、この版の OpenSpec が入ります。導入スクリプトがこの2つを「衝突」と表示したときは、誰かが書き換えたか、もっと新しい版のキットが置いたものです。ほかの人がキットを更新していれば（OpenSpec がこの版より新しいとき）自分のキットも更新し、そうでなければ元に戻すか消してから実行します。',
-      'Run setup again (`node "<kit>/scripts/setup.mjs" --target . --apply`): it replaces package.json and package-lock.json of an earlier kit version and installs this version\'s OpenSpec. If setup shows those two as a conflict, someone edited them or a newer kit wrote them: if someone updated the kit, update yours; otherwise restore or delete them first.'),
-  };
+  return { id: 'bdd-tools', level: 'ok', message: ctx.t('シナリオの道具（playwright-bdd・Playwright）が tests/bdd に入っています。', 'the scenario tools (playwright-bdd, Playwright) are installed in tests/bdd.') };
 }
 
-// The kit runs OpenSpec with OPENSPEC_TELEMETRY=0 unless the person set the
-// variable themselves (openspec.mjs, openspecEnv); then OpenSpec's own rules apply.
-export function checkTelemetry(ctx) {
-  const own = ctx.platform === 'win32' ? setTo(ctx.env, 'OPENSPEC_TELEMETRY') !== undefined : ctx.env.OPENSPEC_TELEMETRY !== undefined;
-  if (!own) {
-    return { id: 'telemetry', level: 'ok', message: ctx.t('キットが起動する OpenSpec は利用統計を送りません（既定で OPENSPEC_TELEMETRY=0 を渡します）。', 'OpenSpec run by the kit sends no usage statistics (the kit passes OPENSPEC_TELEMETRY=0 by default).') };
-  }
-  const off = telemetryOff(ctx.env, ctx.platform, ctx.readFile);
-  if (off) return { id: 'telemetry', level: 'ok', message: ctx.t(`OpenSpec の利用統計の送信は止まっています（${off}）。`, `OpenSpec usage statistics are off (${off}).`) };
-  return {
-    id: 'telemetry', level: 'info',
-    message: ctx.t('環境変数 OPENSPEC_TELEMETRY が設定されているので、キットの既定（0）より優先され、OpenSpec が匿名の利用統計（コマンド名と版）を送ります。コードや仕様の中身は送りません。', 'OPENSPEC_TELEMETRY is set, so it overrides the kit default (0) and OpenSpec sends anonymous usage statistics (command name and version); no code or spec content.'),
-    fix: ctx.t('止めるときは、環境変数 OPENSPEC_TELEMETRY を消すか 0 にします。',
-      'To turn it off, remove OPENSPEC_TELEMETRY or set it to 0.'),
-  };
-}
-
-// Windows PowerShell refuses Node's npm.ps1 shim under the default policy. The
-// kit runs OpenSpec and npm with node directly; a person typing npm needs npm.cmd.
 export function checkPowershell(ctx) {
   if (ctx.platform !== 'win32') return null;
   const shim = ctx.findInPath('npm.ps1');
@@ -315,7 +231,7 @@ export function checkGit(ctx) {
     if ((longpaths.stdout || '').trim().toLowerCase() !== 'true') {
       results.push({
         id: 'long-paths', level: 'warn',
-        message: ctx.t(`フォルダーのパスが ${ctx.target.length} 文字あります。archive の中ではパスが長くなり、Windows の 260 文字の制限に当たることがあります。`, `the folder path is ${ctx.target.length} characters long; paths inside the archive grow and may hit Windows' 260-character limit.`),
+        message: ctx.t(`フォルダーのパスが ${ctx.target.length} 文字あります。シナリオやテスト結果のフォルダーではパスが長くなり、Windows の 260 文字の制限に当たることがあります。`, `the folder path is ${ctx.target.length} characters long; paths under migration/features/ and the test results grow and may hit Windows' 260-character limit.`),
         fix: ctx.t('`C:\\work\\proj` のような短い場所に移すか、`git config --global core.longpaths true` で git の長いパスを有効にしてください。', 'Move the repository to a short path such as `C:\\work\\proj`, or let git use long paths: `git config --global core.longpaths true`.'),
       });
     }
@@ -350,7 +266,7 @@ export function checkTarget(ctx) {
   if (synced) {
     results.push({
       id: 'sync-folder', level: 'warn',
-      message: ctx.t(`${synced} で同期しているフォルダーの中です。同期中のファイルはロックされ、OpenSpec の archive（フォルダーの移動）が EPERM や EBUSY で失敗することがあります。`, `the folder is synchronised by ${synced}. Files being uploaded are locked, and OpenSpec's archive (a folder move) can fail with EPERM or EBUSY.`),
+      message: ctx.t(`${synced} で同期しているフォルダーの中です。同期中のファイルはロックされ、テストの結果や記録の書き込みが EPERM や EBUSY で失敗することがあります。`, `the folder is synchronised by ${synced}. Files being uploaded are locked, and writing test results and records can fail with EPERM or EBUSY.`),
       fix: ctx.t('同期しない場所（`C:\\work\\proj` など）にリポジトリを置くか、移行の間は同期を一時停止してください。', 'Keep the repository outside the synchronised folder (for example `C:\\work\\proj`), or pause synchronisation during the migration.'),
     });
   }
@@ -371,132 +287,37 @@ function syncedFolder(ctx) {
   return hit ? hit.replace(/ - .*/, '') : null;
 }
 
-const PERSONAL_DIRS_JA = '`%USERPROFILE%\\.agents\\skills` と `%USERPROFILE%\\.copilot\\skills`（macOS・Linux は `~/.agents/skills` と `~/.copilot/skills`）';
-const PERSONAL_DIRS_EN = '`%USERPROFILE%\\.agents\\skills` and `%USERPROFILE%\\.copilot\\skills` (`~/.agents/skills` and `~/.copilot/skills` on macOS and Linux)';
-
 // What setup left in the repository, and whether it still matches this kit.
 export function checkSetup(ctx) {
-  const configFile = path.join(ctx.target, 'openspec/config.yaml');
-  const config = ctx.readFile(configFile);
-  if (config === null) {
-    if (ctx.readFile(path.join(ctx.target, 'openspec/config.yml')) !== null) {
-      return [{ id: 'setup', level: 'warn', message: ctx.t('OpenSpec の設定 openspec/config.yml がすでにあります。導入スクリプトはここで止まります。', 'an OpenSpec config openspec/config.yml exists; setup stops on it.'), fix: ctx.t('キットの templates/openspec-config.yaml の内容を手で取り込んでください。', 'Merge the kit\'s templates/openspec-config.yaml into it by hand.') }];
-    }
-    return [{ id: 'setup', level: 'info', message: ctx.t('まだ導入していません。', 'spec-relay is not set up in this repository yet.'), fix: ctx.t('次は導入です（オーケストレーターが setup.mjs を実行します）。', 'Next: setup (the orchestrator runs setup.mjs).') }];
-  }
-  const text = ctx.normalizeText(config);
-  if (!text.includes(ctx.configMarker)) {
-    return [{ id: 'setup', level: 'warn', message: ctx.t('OpenSpec の設定 openspec/config.yaml がすでにあります。導入スクリプトはここで止まります。', 'an OpenSpec config openspec/config.yaml exists; setup stops on it.'), fix: ctx.t('キットの templates/openspec-config.yaml の内容を手で取り込んでください。', 'Merge the kit\'s templates/openspec-config.yaml into it by hand.') }];
-  }
   const results = [];
-  // setup.mjs records the kit version that last set the repository up.
-  const stamped = (() => { try { return JSON.parse(ctx.normalizeText(ctx.readFile(path.join(ctx.target, 'openspec/spec-relay/kit.json')) || '')).version; } catch { return null; } })();
-  const newer = typeof stamped === 'string' && parseVersion(stamped) && parseVersion(ctx.kitVersion) && compareVersions(stamped, ctx.kitVersion) > 0;
-  const differs = [];
-  for (const schema of ctx.schemas) {
-    const from = path.join(ctx.kitRoot, 'openspec-schemas', schema);
-    for (const rel of ctx.listFiles(from)) {
-      const theirs = ctx.readFile(path.join(ctx.target, 'openspec/schemas', schema, rel));
-      const ours = ctx.readFile(path.join(from, rel));
-      if (theirs === null || ctx.normalizeText(theirs) !== ctx.normalizeText(ours || '')) differs.push(`openspec/schemas/${schema}/${rel.replace(/\\/g, '/')}`);
-    }
-  }
-  if (newer) {
-    // Only a problem when that kit changed files this one would call edited.
+  if (ctx.exists(path.join(ctx.target, 'openspec/config.yaml')) || ctx.exists(path.join(ctx.target, 'openspec/spec-relay'))) {
     results.push({
-      id: 'kit-version', level: differs.length ? 'fail' : 'warn',
-      message: ctx.t(`このリポジトリは spec-relay ${stamped} で導入されていて、このキット（${ctx.kitVersion}）より新しい版です。ほかの人がキットを更新しています。`, `spec-relay ${stamped} set up this repository, newer than this kit (${ctx.kitVersion}); someone else updated the kit.`),
-      fix: ctx.t('キットを更新してください（プラグインの更新）。古いキットのまま導入スクリプトを実行したり、スキーマを消したりしないでください。', 'Update the kit (update the plugin). Do not run setup with the older kit or delete the schemas.'),
+      id: 'openspec-leftover', level: 'info',
+      message: ctx.t('openspec/ があります。spec-relay 0.x（OpenSpec を使う版）の成果物です。この版のキットは使いません。', 'openspec/ exists: files of spec-relay 0.x (the OpenSpec version). This kit does not use them.'),
+      fix: ctx.t('途中の移行を続けるなら、0.x のキットのままにしてください。新しく始めるなら、仕様は元のコードを読む助けとして残しても、消してもかまいません（docs/UPGRADING.md）。', 'To finish a migration in progress, keep the 0.x kit. To start over, keep the old specs as reading help or delete them (docs/UPGRADING.md).'),
     });
   }
-  if (differs.length && !newer) {
-    results.push({
-      id: 'schemas', level: 'fail',
-      message: ctx.t(`openspec/schemas のスキーマが、このキット（${ctx.kitVersion}）の版と違います: ${differs.slice(0, 3).join(', ')}${differs.length > 3 ? ` ほか ${differs.length - 3} 件` : ''}`,
-        `the schemas in openspec/schemas differ from this kit (${ctx.kitVersion}): ${differs.slice(0, 3).join(', ')}${differs.length > 3 ? ` and ${differs.length - 3} more` : ''}`),
-      fix: ctx.t('キットを更新したときは、導入スクリプトをもう一度実行してください（`node "<キットのフォルダー>/scripts/setup.mjs" --target . --apply`）。前の版のスキーマはそのまま新しい版に置き換わります。導入スクリプトが「衝突」と表示したファイルは、誰かが書き換えたか、もっと新しい版のキットが置いたものです。ほかの人がキットを更新していれば自分のキットも更新し、そうでなければ元に戻すか消してから実行します。キットの docs/UPGRADING.md の「〜から更新するとき」も読んでください（進行中の change で起きることが書いてあります）。違うスキーマのまま進めると、途中で成果物や確認が合わなくなります。',
-        'If you updated the kit, run setup again (`node "<kit>/scripts/setup.mjs" --target . --apply`): it replaces the schemas of an earlier version. A file it shows as a conflict was edited by someone or written by a newer kit: if someone updated the kit, update yours; otherwise restore or delete it first. Also read "〜から更新するとき" in docs/UPGRADING.md of the kit (what happens to changes in progress). With other schemas, artifacts and gates stop matching midway.'),
-    });
-  } else if (!newer) {
-    results.push({ id: 'schemas', level: 'ok', message: ctx.t(`スキーマはこのキットの版と同じです（${ctx.schemas.length} 個）。`, `the schemas match this kit (${ctx.schemas.length}).`) });
+  if (!ctx.setUp) {
+    results.push({ id: 'setup', level: 'info', message: ctx.t('まだ導入していません。', 'spec-relay is not set up in this repository yet.'), fix: ctx.t('次は導入です（オーケストレーターが setup.mjs を実行します）。', 'Next: setup (the orchestrator runs setup.mjs).') });
+    return results;
   }
-  const legacy = ctx.legacyFiles ? ctx.legacyFiles(ctx.target) : [];
-  if (legacy.length) {
-    const list = legacy.map((f) => path.relative(ctx.target, f).replace(/\\/g, '/'));
+  const config = ctx.config || {};
+  if (typeof config.kit === 'string' && parseVersion(config.kit) && parseVersion(ctx.kitVersion) && compareVersions(config.kit, ctx.kitVersion) > 0) {
     results.push({
-      id: 'legacy', level: 'fail',
-      message: ctx.t(`OpenSpec 1.x（または spec-relay 0.6.0）のファイルが .github/ に残っています: ${list.join(', ')}`,
-        `files from OpenSpec 1.x (or spec-relay 0.6.0) are still under .github/: ${list.join(', ')}`),
-      fix: ctx.t('リポジトリで `node "<キットのフォルダー>/scripts/openspec.mjs" update` を実行してから、導入スクリプトをもう一度実行してください。update のあとに残ったキットの古い案内は、導入スクリプトが消します（キットの docs/UPGRADING.md の「0.6.0 から更新するとき」）。キットはこの場所のスキルを無効にしないので、OpenSpec 標準の apply・archive・sync が残っているとレビューを飛ばせます。元フォルダーが `.` のときは、調査の gate がこれらを元コードとして数えます。',
-        'In the repository run `node "<kit>/scripts/openspec.mjs" update`, then setup again; setup removes the kit\'s old stubs that update leaves ("0.6.0 から更新するとき" in docs/UPGRADING.md of the kit). The kit no longer disables skills there, so generic apply, archive or sync left there skip the review; with the source root ".", the survey gate also counts these files as source code.'),
+      id: 'kit-version', level: 'warn',
+      message: ctx.t(`このリポジトリは spec-relay ${config.kit} で導入されていて、このキット（${ctx.kitVersion}）より新しい版です。ほかの人がキットを更新しています。`, `spec-relay ${config.kit} set up this repository, newer than this kit (${ctx.kitVersion}); someone else updated the kit.`),
+      fix: ctx.t('キットを更新してください（プラグインの更新）。古いキットのまま導入スクリプトを実行しないでください。', 'Update the kit (update the plugin). Do not run setup with the older kit.'),
     });
   }
-  const bypass = ctx.bypassFiles(ctx.target);
-  if (bypass.length) {
-    results.push({
-      id: 'workflows', level: 'fail',
-      message: ctx.t(`OpenSpec 標準のスキル（apply・archive・sync など）が元に戻っています（\`openspec update\` のあとによく起きます）: ${bypass.map((f) => path.relative(ctx.target, f).replace(/\\/g, '/')).join(', ')}`,
-        `OpenSpec's generic skills (apply, archive, sync ...) are back (usually after \`openspec update\`): ${bypass.map((f) => path.relative(ctx.target, f).replace(/\\/g, '/')).join(', ')}`),
-      fix: ctx.t('これらはレビューの確認を通らずに archive でき、PATH にある別の版の `openspec` を呼びます。導入スクリプトをもう一度実行してください（`node "<キットのフォルダー>/scripts/setup.mjs" --target . --apply`）。', 'They archive without the review gate and call whatever `openspec` is on PATH. Run setup again (`node "<kit>/scripts/setup.mjs" --target . --apply`).'),
-    });
-  }
-  const scope = ctx.skillsScope ? ctx.skillsScope(config) : 'project';
-  if (scope !== 'project') {
-    results.push({
-      id: 'skills-scope', level: 'fail',
-      message: scope === null
-        ? ctx.t('openspec/config.yaml に `skillsScope: project` がありません（0.21.0 以前に導入したか、スキルがホームフォルダーへ移されたときに OpenSpec が消しました）。OpenSpec 2.1 以降の `openspec update` は、スキルをホームフォルダーへ移すか尋ね、移すとキットが無効にしたスキルが元に戻ります。', 'openspec/config.yaml has no `skillsScope: project` (set up with 0.21.0 or earlier, or OpenSpec removed it when the skills moved to the home folder). From OpenSpec 2.1, `openspec update` offers to move the skills to the home folder, which brings back the skills the kit disabled.')
-        : ctx.t(`openspec/config.yaml の skillsScope が ${scope || '（空）'} です。キットはリポジトリの中のスキルしか無効にできません。`, `skillsScope in openspec/config.yaml is ${scope || '(empty)'}; the kit can disable skills only in this repository.`),
-      fix: scope === null
-        ? ctx.t('導入スクリプトをもう一度実行してください（`node "<キットのフォルダー>/scripts/setup.mjs" --target . --apply`）。この1行を足します。', 'Run setup again (`node "<kit>/scripts/setup.mjs" --target . --apply`); it adds the line.')
-        : ctx.t('`skillsScope: project` に直してから、導入スクリプトをもう一度実行してください。', 'Change it to `skillsScope: project`, then run setup again.'),
-    });
-  }
-  // The skills left the repository (an `openspec update` answered "Switch to
-  // global", or a global `openspec` 2.1+ ran here): setup has nothing to stub.
-  // Only once the pinned OpenSpec is installed: before that, the openspec check already fails.
-  const installed = ctx.exists(path.join(ctx.target, 'openspec/spec-relay/tools/node_modules/@fission-ai/openspec/package.json'));
-  if (installed && ctx.repoSkills && ctx.repoSkills(ctx.target).length === 0) {
-    results.push({
-      id: 'repo-skills', level: 'fail',
-      message: ctx.t('リポジトリの .agents/skills/ に OpenSpec のスキルがありません。ホームフォルダーへ移された（`openspec update` で「Switch to global」を選んだ、またはグローバルの `openspec` 2.1 以降をここで実行した）と考えられます。キットが無効にできるのはリポジトリの中のスキルだけです。',
-        'there are no OpenSpec skills in the repository\'s .agents/skills/; they were probably moved to the home folder (an `openspec update` answered "Switch to global", or a global `openspec` 2.1+ ran here). The kit can disable skills only in the repository.'),
-      fix: ctx.t('リポジトリで `node "<キットのフォルダー>/scripts/openspec.mjs" init --tools github-copilot --scope project .` を実行してから、導入スクリプトをもう一度実行してください。ホームフォルダーに残ったスキルは、下の personal-skills のとおりに扱います。',
-        'In the repository run `node "<kit>/scripts/openspec.mjs" init --tools github-copilot --scope project .`, then run setup again. Handle the skills left in the home folder as personal-skills below says.'),
-    });
-  }
-  const personal = ctx.personalBypassFiles ? ctx.personalBypassFiles(ctx.home) : [];
-  if (personal.length) {
-    // The same values the hook accepts (hook.mjs enforced()).
-    const hooks = /^(on|true|yes|enforce)$/i.test(ctx.cleanValue(ctx.configValue(ctx.target, 'Hook enforcement', 'off')));
-    const names = [...new Set(personal.map((f) => path.basename(path.dirname(f))))];
-    results.push({
-      id: 'personal-skills', level: hooks ? 'info' : 'warn',
-      message: ctx.t(`ホームフォルダーに OpenSpec 標準のスキルがあります（OpenSpec 2.1 以降の既定では、ほかのプロジェクトの \`openspec init\` がここに入れます）: ${names.join(', ')}。Copilot はこれをどのリポジトリでも読みます。同じ名前のスキルのどちらを使うかは公開されていないので、レビューの確認を通らない archive に使われるおそれがあります。`,
-        `OpenSpec's generic skills are in your home folder (from OpenSpec 2.1, \`openspec init\` in another project puts them there by default): ${names.join(', ')}. Copilot reads them in every repository, and which of two skills with the same name it uses is not documented, so they may be used to archive without the review gate.`),
-      fix: hooks
-        ? ctx.t('フックが有効なので、gate を通らない archive は拒否されます。', 'Hook enforcement is on, so an archive that fails the gate is denied.')
-        : ctx.t(`ほかのプロジェクトで OpenSpec を使っていなければ、${PERSONAL_DIRS_JA} の openspec-* のフォルダーを消してください。使っているなら、openspec/config.yaml の「Hook enforcement」を on にして、gate を通らない archive をフックで止めてください（docs/TROUBLESHOOTING.md の「フック」）。`,
-          `If you do not use OpenSpec in other projects, delete the openspec-* folders in ${PERSONAL_DIRS_EN}. If you do, set "Hook enforcement" in openspec/config.yaml to on, so the hook denies archives that fail the gate (docs/TROUBLESHOOTING.md, hooks).`),
-    });
-  }
-  const sourceRoot = ctx.cleanValue(ctx.configValue(ctx.target, 'Source root', '.'));
-  const sourceDir = path.resolve(ctx.target, sourceRoot);
-  if (!ctx.isDir(sourceDir)) {
+  const sourceRoot = String(config.sourceRoot || '.');
+  if (!ctx.isDir(path.resolve(ctx.target, sourceRoot))) {
     results.push({
       id: 'source-root', level: 'fail',
-      message: ctx.t(`openspec/config.yaml の元コードのフォルダー「${sourceRoot}」がありません。`, `the source root "${sourceRoot}" in openspec/config.yaml does not exist.`),
-      fix: ctx.t('フォルダーの名前を変えたり移したりした場合は、openspec/config.yaml の「Source root」を今のフォルダーに直してください。', 'If the folder was renamed or moved, correct "Source root" in openspec/config.yaml.'),
+      message: ctx.t(`migration/kit.json の元コードのフォルダー「${sourceRoot}」がありません。`, `the source root "${sourceRoot}" in migration/kit.json does not exist.`),
+      fix: ctx.t('フォルダーの名前を変えたり移したりした場合は、導入スクリプトを `--source-root <今のフォルダー>` を付けてもう一度実行してください。', 'If the folder was renamed or moved, run setup again with `--source-root <the folder now>`.'),
     });
   }
-  if (ctx.configValue(ctx.target, 'Parallel subagents', null) === null) {
-    results.push({
-      id: 'config', level: 'warn',
-      message: ctx.t('openspec/config.yaml に並列化の設定がありません（0.2.0 以前の導入）。既定値（4・2・session）で動きます。', 'openspec/config.yaml has no parallel settings (set up with 0.2.0 or earlier); the defaults (4, 2, session) apply.'),
-      fix: ctx.t('キットの docs/UPGRADING.md の「0.2.0 から更新するとき」の5行を context に足してください。', 'Add the five lines from "0.2.0 から更新するとき" in docs/UPGRADING.md of the kit to its context.'),
-    });
-  }
-  const tool = toolchainFor(ctx.cleanValue(ctx.configValue(ctx.target, 'Target language', '')));
+  const tool = toolchainFor(String(config.targetLanguage || ''));
   if (tool) results.push(checkToolchain(ctx, tool));
   results.push(checkTrialRecord(ctx));
   return results;
@@ -588,8 +409,9 @@ function readJson(text) {
 
 function configModels(ctx) {
   const models = {};
+  const saved = (ctx.config && ctx.config.models) || {};
   for (const role of ROLES) {
-    const value = ctx.cleanValue(ctx.configValue(ctx.target, `${role[0].toUpperCase()}${role.slice(1)} model`, 'session') || 'session');
+    const value = String(saved[role] || 'session').trim();
     models[role] = !value || value.toLowerCase() === 'session' ? 'session' : value;
   }
   return models;
@@ -599,8 +421,7 @@ export function runChecks(ctx) {
   const target = checkTarget(ctx);
   // Without the folder, the checks that run commands in it would only add confusing errors.
   if (!ctx.isDir(ctx.target)) return [checkNode(ctx), checkKit(ctx), ...target];
-  const openspec = checkOpenspec(ctx);
-  return [checkNode(ctx), checkKit(ctx), openspec, checkTelemetry(ctx), checkPowershell(ctx), checkClient(ctx)]
+  return [checkNode(ctx), checkKit(ctx), checkTools(ctx), checkPowershell(ctx), checkClient(ctx)]
     .concat(checkGit(ctx), target, checkSetup(ctx))
     .filter(Boolean);
 }
@@ -612,7 +433,7 @@ export function runChecks(ctx) {
 // permission prompts (and VS Code auto-approve patterns) as the real work.
 export function trialTasks(ctx) {
   const models = configModels(ctx);
-  const targetRoot = ctx.cleanValue(ctx.configValue(ctx.target, 'Target root', '')).replace(/\\/g, '/').replace(/\/+$/, '');
+  const targetRoot = String((ctx.config && ctx.config.targetRoot) || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
   return ROLES.map((role) => {
     const file = role === 'implementer' && targetRoot ? `${targetRoot}/${TRIAL_FILE}` : `${TRIAL_DIR}/${role}.md`;
     const line = `spec-relay trial: ${role}`;
@@ -639,8 +460,8 @@ export function checkTrial(ctx) {
       id: `trial-${task.role}`, level: 'fail',
       message: ctx.t(`${task.agent} の試運転が通りませんでした（${why}: ${task.file}）。`, `the trial of ${task.agent} failed (${why}: ${task.file}).`),
       fix: ctx.t(
-        `その呼び出しの返事を確かめてください。(1) エージェントが見つからない: キットのプラグインが入っているか、VS Code では Copilot ハーネスで使っているか。Copilot CLI では \`/subagents\` でサブエージェントが無効になっていないか。(2) モデルのエラー: openspec/config.yaml の「${task.role[0].toUpperCase()}${task.role.slice(1)} model」を \`session\` か、契約で使えるモデル名にする。(3) 許可を断った: ファイル編集（実装担当はコマンドの実行も）を許可して試運転をやり直す。直したらもう一度試運転します。`,
-        `Read that call's reply. (1) Agent not found: is the kit plugin installed, and in VS Code is chat on the Copilot harness? In Copilot CLI, are subagents turned on in \`/subagents\`? (2) A model error: set "${task.role[0].toUpperCase()}${task.role.slice(1)} model" in openspec/config.yaml to \`session\` or a model your plan offers. (3) A permission was declined: allow file edits (and, for the implementer, running commands) and run the trial again. Then run the trial again.`),
+        `その呼び出しの返事を確かめてください。(1) エージェントが見つからない: キットのプラグインが入っているか、VS Code では Copilot ハーネスで使っているか。Copilot CLI では \`/subagents\` でサブエージェントが無効になっていないか。(2) モデルのエラー: 導入スクリプトを \`--${task.role}-model session\`（または契約で使えるモデル名）を付けてもう一度実行する。(3) 許可を断った: ファイル編集（実装担当はコマンドの実行も）を許可して試運転をやり直す。直したらもう一度試運転します。`,
+        `Read that call's reply. (1) Agent not found: is the kit plugin installed, and in VS Code is chat on the Copilot harness? In Copilot CLI, are subagents turned on in \`/subagents\`? (2) A model error: run setup again with \`--${task.role}-model session\` (or a model your plan offers). (3) A permission was declined: allow file edits (and, for the implementer, running commands) and run the trial again. Then run the trial again.`),
     };
   });
   return results;
@@ -687,6 +508,7 @@ function cleanTrial(ctx) {
 function saveTrial(ctx) {
   const file = path.join(ctx.target, TRIAL_RECORD);
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // setup lists .local/ in migration/.gitignore; this covers a repository set up by hand.
   const ignore = path.join(path.dirname(file), '.gitignore');
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# spec-relay: results that belong to one machine; never committed.\n*\n');
   const saved = readJson(ctx.readFile(file)) || {};
@@ -735,9 +557,8 @@ const USAGE = `Usage: node scripts/doctor.mjs [--target DIR] [--client cli|vscod
 // setup, else the system locale.
 function pickLanguage(opts, readFile) {
   if (opts.lang) return opts.lang;
-  const config = readFile(path.join(opts.target, 'openspec/config.yaml')) || '';
-  const m = config.match(/^\s*Artifact language[^:\n]*:[ \t]*(.+?)\s*$/m);
-  if (m && !/\{\{/.test(m[1])) return /^(ja|japanese|日本語)/i.test(m[1].trim()) ? 'ja' : 'en';
+  const config = readJson(readFile(path.join(opts.target, 'migration/kit.json')));
+  if (config && (config.language === 'ja' || config.language === 'en')) return config.language;
   let locale = '';
   try { locale = Intl.DateTimeFormat().resolvedOptions().locale || ''; } catch { /* no Intl */ }
   if (!locale) locale = envValue(process.env, 'LANG');
@@ -757,9 +578,8 @@ function readFileOrNull(file) {
 
 // The real machine. Tests replace any of these.
 async function machineContext(opts, overrides = {}) {
-  const launcher = await import(pathToFileURL(path.join(KIT_ROOT, 'scripts/openspec.mjs')).href);
-  const setup = await import(pathToFileURL(path.join(KIT_ROOT, 'scripts/setup.mjs')).href);
-  const gate = await import(pathToFileURL(path.join(KIT_ROOT, 'scripts/gate.mjs')).href);
+  const launcher = await import(pathToFileURL(path.join(KIT_ROOT, 'scripts/command.mjs')).href);
+  const settings = await import(pathToFileURL(path.join(KIT_ROOT, 'scripts/config.mjs')).href);
   const platform = process.platform;
   const env = process.env;
   const pathDirs = () => envValue(env, 'PATH').split(path.delimiter).map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter((d) => d && path.isAbsolute(d));
@@ -768,8 +588,8 @@ async function machineContext(opts, overrides = {}) {
     nodeVersion: process.version,
     kitRoot: KIT_ROOT,
     kitVersion: (readJson(readFileOrNull(path.join(KIT_ROOT, 'package.json'))) || {}).version || '?',
-    schemas: setup.SCHEMAS, configMarker: setup.CONFIG_MARKER, normalizeText: setup.normalizeText,
-    bypassFiles: setup.bypassFiles, repoSkills: setup.repoSkills, legacyFiles: setup.legacyFiles, personalBypassFiles: setup.personalBypassFiles, skillsScope: setup.skillsScope, configValue: gate.configValue, cleanValue: gate.cleanValue,
+    config: settings.readConfig(opts.target),
+    normalizeText: (text) => String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
     machine: machineId(),
     exists: (file) => fs.existsSync(file),
     isDir: (dir) => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } },
@@ -813,12 +633,15 @@ async function machineContext(opts, overrides = {}) {
       // A timeout or a full buffer is "could not tell", never a result.
       return { found, status: r.error ? null : r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
     },
-    probeOpenspec: (cwd) => launcher.probeOpenspec({ cwd, timeout: 60000 }),
-    trackedModules: (root) => launcher.trackedModules(root),
+    // Files under tests/bdd/node_modules that git tracks (a commit that included them).
+    trackedModules: (root) => {
+      const r = launcher.runCommand(launcher.findCommand('git', {}), ['ls-files', '--', 'tests/bdd/node_modules'], { cwd: root, timeout: 20000 });
+      return r.status === 0 ? String(r.stdout || '').split(/\r?\n/).filter(Boolean) : [];
+    },
   };
   Object.assign(ctx, overrides);
   ctx.lang = ctx.lang || pickLanguage(opts, ctx.readFile);
-  if (ctx.setUp === undefined) ctx.setUp = ctx.normalizeText(ctx.readFile(path.join(ctx.target, 'openspec/config.yaml')) || '').includes(ctx.configMarker);
+  if (ctx.setUp === undefined) ctx.setUp = Boolean(ctx.config);
   ctx.t = (ja, en) => (ctx.lang === 'ja' ? ja : en);
   return ctx;
 }

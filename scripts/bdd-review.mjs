@@ -136,8 +136,12 @@ function scenarioCard(s, run, state, shots, dev) {
 }
 
 function glossary(root) {
+  // The survey's glossary (migration/survey/glossary.md), or one beside the features.
   let text = '';
-  try { text = fs.readFileSync(path.join(root, 'migration', 'glossary.md'), 'utf8'); } catch { return []; }
+  for (const rel of ['migration/survey/glossary.md', 'migration/glossary.md']) {
+    try { text = fs.readFileSync(path.join(root, rel), 'utf8'); break; } catch { /* the next one */ }
+  }
+  if (!text) return [];
   return text.split('\n').filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*-/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())).slice(1).filter((r) => r.length >= 2 && r[0]);
 }
 

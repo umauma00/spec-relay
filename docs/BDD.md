@@ -1,6 +1,6 @@
-# シナリオ中心の進め方（作り直しの1本目）
+# シナリオの書き方とコマンド
 
-> **状態：試作。** 今の工程（OpenSpec の仕様 → レビュー → 実装）はそのまま動きます。ここに書くのは、作り直しの1本目として足した `scripts/bdd.mjs` だけです。1つの機能を「シナリオを書く → 元のシステムで動かす → 業務の人がレビュー → 合意 → 新しいシステムで同じシナリオを動かす」まで通せます。図解・漏れ探し・新旧の DB や送信の差分・外部システムのモック・時刻・仕上げはまだありません（2本目以降）。SKILL とエージェントもまだこの進め方を知らないので、今は人か AI に、このページのコマンドを直接実行してもらいます。
+シナリオ、`scripts/bdd.mjs` のコマンド、レビューの HTML、合意の決まりの説明です。工程の全体は [WORKFLOW.md](WORKFLOW.md) にあります。ふだんはオーケストレーター（AI）がこのコマンドを実行するので、手で実行する必要はありません。
 
 考え方は1つです。**元のシステムを実際に動かして通ったシナリオを、業務の人がレビューして「このままでよい」と答えたら、それが仕様です。** 新しいシステムは、同じシナリオと同じテストのコードで判定します。
 
@@ -67,8 +67,9 @@ flowchart LR
 移行するリポジトリのフォルダーで実行します（PowerShell の例。`<kit>` はキットのフォルダー）。
 
 ```powershell
-node <kit>/scripts/bdd.mjs init                 # tests/bdd/ と migration/features/ を作る
-cd tests/bdd; npm ci; cd ../..                  # 固定した playwright-bdd と Playwright を入れる（1回だけ）
+# 導入スクリプト（setup.mjs）が tests/bdd/ と migration/features/ を作り、npm ci まで済ませます
+node <kit>/scripts/bdd.mjs approve survey       # 人が調査を承認したことを記録（どの入口もどれかの機能に入っているか確かめる）
+node <kit>/scripts/bdd.mjs approve design       # 人が移行先の設計を承認したことを記録
 
 # 元のシステム（必ずテスト用の写し）を起動しておき、そのアドレスを渡す
 node <kit>/scripts/bdd.mjs run old --base http://localhost:8080 --reset "<テスト DB を戻すコマンド>"
@@ -77,7 +78,8 @@ node <kit>/scripts/bdd.mjs import 回答.json 返信メール.txt   # フォル�
 node <kit>/scripts/bdd.mjs agree ORD
 node <kit>/scripts/bdd.mjs run new --base http://localhost:3000 --start "npm run start" --reset "<テスト DB を戻すコマンド>"
 node <kit>/scripts/bdd.mjs check ORD
-node <kit>/scripts/bdd.mjs status
+node <kit>/scripts/bdd.mjs status               # 調査・設計の承認と、plan.md の機能ごとの状態と次にやること
+node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ：合意を退けて（agreed-<日時>.json に残す）やり直す
 ```
 
 - `run` は Playwright を1並列・再試行なしで動かします。`--reset` のコマンドは、シナリオごとに実行の前に、移行するリポジトリのフォルダーで動きます（Windows では PowerShell）。`--feature ID` で機能を絞れます。本番らしいアドレスは拒否します（`--allow-host` で明示したときだけ通します）。

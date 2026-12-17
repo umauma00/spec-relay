@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "spec-relay",
-  "version": "0.34.0",
-  "description": "Spec-driven language migration with OpenSpec: extract specs from the code, review them, implement them in the new language.",
+  "version": "0.90.0",
+  "description": "Language migration through reviewed scenarios: write Japanese Gherkin scenarios from the old code, run them on the old system, have the business side review them on one HTML page, then build the new system until the same scenarios pass.",
   "author": { "name": "umauma00", "url": "https://github.com/umauma00" },
   "homepage": "https://github.com/umauma00/spec-relay",
   "repository": "https://github.com/umauma00/spec-relay",
   "license": "MIT",
-  "keywords": ["migration", "language-migration", "openspec", "spec-driven", "copilot-cli", "agent-plugins"]
+  "keywords": ["migration", "language-migration", "bdd", "gherkin", "playwright", "copilot-cli", "agent-plugins"]
 }

@@ -33,11 +33,20 @@
 //        feature is agreed as it is now and the old run used the tests as
 //        they are now (a test must pass on the old system before it may judge
 //        the new one). With --start the kit starts and stops the new system.
+//   node bdd.mjs reopen ID
+//        sets an agreement aside (kept as agreed-<time>.json) so that agreed
+//        scenarios may change; they go through the old system and the review again
+//   node bdd.mjs approve survey|design
+//        records that the person approved the survey (migration/survey/*.md
+//        and migration/plan.md) or the target design (migration/design.md):
+//        migration/approvals.json with each file's hash. The survey needs every
+//        entry point of survey/inventory.md in a feature of plan.md
 //   node bdd.mjs check ID
 //        whether the feature is done: agreed, and every scenario passed on the
 //        new system with the same tests that passed on the old one
 //   node bdd.mjs status [--json]
-//        every feature and how far it is
+//        the survey and the design, every feature of plan.md (and any other
+//        feature file) and how far it is, and what comes next
 //
 // Exits 0 when the command succeeded, 1 when it ran and the answer is no
 // (a failed scenario, an agreement not reached), 2 on bad usage.
@@ -46,8 +55,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { killTree, track, stopAllOnSignal } from './run.mjs';
-import { answers as systemAnswers, baseUrl, startSystem } from './http.mjs';
+import { chainProblem, killTree, track, stopAllOnSignal } from './run.mjs';
+import { answers as systemAnswers, baseUrl, startSystem } from './system.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, agreedFile, agreementProblems, answerState, excludedOn,
   gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
@@ -164,6 +173,10 @@ export async function run(root, side, opts, { out = console.log } = {}) {
   if (side !== 'old' && side !== 'new') return { code: 2, problems: ['run old or run new'] };
   if (!opts.base) problems.push('--base is required: the address of the running system');
   if (side === 'old' && opts.start) problems.push('--start is for the new system: start the old system (a test copy) yourself');
+  for (const [flag, command] of [['--start', opts.start], ['--reset', opts.reset]]) {
+    const chained = command ? chainProblem(command) : null;
+    if (chained) problems.push(`the ${flag} command ${chained}`);
+  }
   const lib = gherkinLib(root);
   if (lib.problem) return { code: 2, problems: [lib.problem] };
   const { features, problems: read } = readFeatures(root, lib);
@@ -389,29 +402,154 @@ export function check(root, feature, lock = testsLock(root)) {
   return { done: problems.length === 0, problems, notices };
 }
 
+// --- the plan, the survey and the target design -------------------------------------
+
+const APPROVALS = 'migration/approvals.json';
+const PLAN = 'migration/plan.md';
+// The cells of each row of the first Markdown table under a heading that matches.
+export function tableRows(text, heading) {
+  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+  let start = 0;
+  if (heading) {
+    start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && heading.test(l));
+    if (start < 0) return [];
+  }
+  const rows = [];
+  let inTable = false;
+  for (const l of lines.slice(start + (heading ? 1 : 0))) {
+    if (/^\s*\|/.test(l)) {
+      inTable = true;
+      if (/^\s*\|[\s:|-]+\|\s*$/.test(l)) continue;
+      rows.push(l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
+    } else if (inTable || /^#{1,6}\s/.test(l)) break;
+  }
+  return rows.slice(1).filter((r) => r.some(Boolean) && !r.some((c) => /^[（(]例[)）]/.test(c)));
+}
+const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
+
+// The features plan.md lists: [{ order, id, name, context, entries }].
+export function readPlan(root) {
+  let text;
+  try { text = fs.readFileSync(path.join(root, PLAN), 'utf8'); } catch { return []; }
+  return tableRows(text, /機能|features/i).map(([order, id, name, context, entries]) => ({ order: Number(order) || null, id: String(id ?? '').replace(/^@id:/, ''), name: name ?? '', context: context ?? '', entries: codes(entries) })).filter((f) => f.id);
+}
+
+const readFile = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n'); } catch { return null; } };
+const STEP_FILES = {
+  survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
+  design: () => ['migration/design.md'],
+};
+const filesHash = (root, files) => Object.fromEntries(files.map((rel) => { const t = readFile(root, rel); return [rel, t === null ? null : sha(t)]; }));
+export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8')); } catch { return {}; } };
+
+// What keeps the survey or the target design from being approved: [] when it may be.
+export function approvalProblems(root, step) {
+  const problems = [];
+  const files = STEP_FILES[step](root);
+  for (const rel of files) {
+    const text = readFile(root, rel);
+    if (text === null) { problems.push(`${rel} is missing (setup.mjs puts it there)`); continue; }
+    let kit = null;
+    try { kit = fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { /* not a template */ }
+    // A survey without outside systems keeps dependencies.md as it came; the map, the inventory, the plan and the design are never empty.
+    if (kit !== null && kit === text && /(plan|context-map|inventory|design)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
+  }
+  if (step === 'survey') {
+    const plan = readPlan(root);
+    if (!plan.length) problems.push(`${PLAN} lists no feature (the table under 「機能」)`);
+    const ids = new Map();
+    for (const f of plan) {
+      const key = safeName(f.id).toLowerCase();
+      if (ids.has(key)) problems.push(`${PLAN}: the id ${f.id} is there twice`);
+      ids.set(key, f);
+    }
+    // Every entry point of the inventory belongs to a feature, so none is forgotten.
+    const inventory = tableRows(readFile(root, 'migration/survey/inventory.md'), /./).map((r) => codes(r[0])[0] ?? r[0]).filter(Boolean);
+    if (!inventory.length) problems.push('migration/survey/inventory.md lists no entry point');
+    const planned = new Set(plan.flatMap((f) => f.entries));
+    const missing = inventory.filter((e) => !planned.has(e));
+    if (missing.length) problems.push(`entry points of migration/survey/inventory.md that no feature of ${PLAN} takes (its 入口 column, in backticks): ${missing.slice(0, 12).join(', ')}${missing.length > 12 ? ` and ${missing.length - 12} more` : ''}`);
+  }
+  if (step === 'design') {
+    const a = readApprovals(root).survey;
+    if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
+  }
+  return problems;
+}
+
+// Whether an approval still holds: { approved, changed: [files changed since] }.
+export function approvalState(root, step) {
+  const a = readApprovals(root)[step];
+  if (!a) return { approved: false, changed: [] };
+  const now = filesHash(root, STEP_FILES[step](root));
+  return { approved: true, at: a.at, changed: lockChanges(a.files, now) };
+}
+
+export function approve(root, step, { out = console.log } = {}) {
+  if (!STEP_FILES[step]) return { code: 2, problems: ['approve survey or approve design'] };
+  const problems = approvalProblems(root, step);
+  if (problems.length) return { code: 1, problems };
+  const all = readApprovals(root);
+  all[step] = { at: now(), files: filesHash(root, STEP_FILES[step](root)) };
+  fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
+  fs.writeFileSync(path.join(root, APPROVALS), `${JSON.stringify(all, null, 2)}\n`);
+  out(`${step}: approved (${Object.keys(all[step].files).length} file(s)). A later change to them shows in bdd.mjs status; approve again after the person has read it.`);
+  return { code: 0 };
+}
+
+// Takes an agreement back so that agreed scenarios can change: agreed.json is
+// kept as agreed-<time>.json, and the feature goes back to the review.
+export function reopen(root, id, { out = console.log } = {}) {
+  const file = agreedFile(root, id);
+  if (!fs.existsSync(file)) return { code: 1, problems: [`${id} is not agreed; nothing to reopen`] };
+  const kept = path.join(path.dirname(file), `agreed-${now().replace(/[^0-9]/g, '').slice(0, 14)}.json`);
+  fs.renameSync(file, kept);
+  out(`${id}: the agreement is set aside (${posix(path.relative(root, kept))}). Change the scenarios, run them on the old system, and ask the reviewers again.`);
+  return { code: 0 };
+}
+
+// Where each feature stands and what comes next.
 export function status(root) {
   const lib = gherkinLib(root);
-  const { features, problems } = readFeatures(root, lib);
+  const { features, problems } = lib.problem ? { features: [], problems: [] } : readFeatures(root, lib);
+  if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
   const lock = lib.problem ? null : testsLock(root);
-  const rows = features.map((f) => {
+  const plan = readPlan(root);
+  const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
+  const row = (f, planned) => {
+    if (!f) return { id: planned.id, name: planned.name, order: planned.order, written: false, next: 'write the scenarios' };
     const old = readRun(root, 'old', f.id);
     const nw = readRun(root, 'new', f.id);
     const state = answerState(f, readAnswers(root, f.id));
     const agreed = readAgreed(root, f.id);
     const onOld = f.scenarios.filter((s) => !excludedOn(s, 'old'));
-    const count = (run, list) => list.filter((s) => run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed').length;
-    const agreedNow = agreed && f.scenarios.every((s) => agreed.scenarios?.[s.id] === s.hash) && Object.keys(agreed.scenarios ?? {}).length === f.scenarios.length;
-    const done = lock && check(root, f, lock).done;
+    const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
+    const passed = (run, list) => list.filter((s) => run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed' && (!lock || run.lock === lock.hash)).length;
+    const agreedNow = Boolean(agreed) && f.scenarios.every((s) => agreed.scenarios?.[s.id] === s.hash) && Object.keys(agreed.scenarios ?? {}).length === f.scenarios.length;
+    const done = Boolean(lock && check(root, f, lock).done);
+    const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
+    const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
+    const next = done ? 'done'
+      : passed(old, onOld) < onOld.length ? 'run on the old system until every scenario passes'
+        : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
+          : 'implement, then run on the new system';
     return {
-      id: f.id, name: f.name, scenarios: f.scenarios.length,
-      old: `${count(old, onOld)}/${onOld.length}${old && lock && old.lock !== lock.hash ? ' (tests changed since)' : ''}`,
-      answered: `${f.scenarios.filter((s) => state[s.id].current.length).length}/${f.scenarios.length}`,
+      id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length,
+      old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
       agreed: agreedNow ? 'yes' : agreed ? 'changed since' : 'no',
-      new: nw ? `${count(nw, f.scenarios.filter((s) => !excludedOn(s, 'new')))}/${f.scenarios.filter((s) => !excludedOn(s, 'new')).length}` : '-',
-      done: Boolean(done),
+      new: nw ? `${passed(nw, onNew)}/${onNew.length}` : '-', done, next,
     };
-  });
-  return { rows, problems };
+  };
+  const rows = [
+    ...plan.map((p) => row(features.find((f) => safeName(f.id).toLowerCase() === safeName(p.id).toLowerCase()), p)),
+    ...features.filter((f) => !plan.some((p) => safeName(p.id).toLowerCase() === safeName(f.id).toLowerCase())).map((f) => row(f, null)),
+  ];
+  let next = null;
+  if (!steps.survey.approved) next = 'survey: fill in migration/survey/ and migration/plan.md, then the person reviews them (bdd.mjs approve survey)';
+  else if (!steps.design.approved) next = 'target design: fill in migration/design.md, then the person reviews it (bdd.mjs approve design)';
+  else if (rows.some((r) => !r.done)) next = rows.find((r) => !r.done).id;
+  else if (rows.length) next = 'every feature is done';
+  return { steps, rows, problems, next };
 }
 
 // --- the command line ---------------------------------------------------------------------
@@ -471,11 +609,24 @@ export async function main(argv) {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
-    if (!r.rows.length) console.log(`No feature files under ${FEATURES_DIR}/ yet.`);
-    for (const x of r.rows) console.log(`${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new}${x.done ? ' | done' : ''}`);
+    for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : 'not approved'}`);
+    if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
+    for (const x of r.rows) console.log(x.written ? `${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new} | next: ${x.next}${x.planned ? '' : ' (not in plan.md)'}` : `${x.id}  ${x.name}  | next: ${x.next}`);
+    if (r.next) console.log(`Next: ${r.next}`);
     return r.problems.length ? 1 : 0;
   }
-  say(['usage: bdd.mjs init | run old|new --base URL | review ID | import FILE... | agree ID | check ID | status   (see the top of scripts/bdd.mjs)']);
+  if (command === 'approve') {
+    const r = approve(root, rest[0]);
+    if (r.problems?.length) say([`${rest[0] ?? ''} cannot be approved yet:`, ...r.problems.map((p) => `  ${p}`)]);
+    return r.code;
+  }
+  if (command === 'reopen') {
+    if (!rest[0]) { say(['reopen needs the id of a feature']); return 2; }
+    const r = reopen(root, rest[0]);
+    if (r.problems?.length) say(r.problems);
+    return r.code;
+  }
+  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | review ID | import FILE... | agree ID | reopen ID | check ID | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }
 
