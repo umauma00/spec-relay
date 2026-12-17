@@ -98,6 +98,9 @@ test('paths are normalized, and the folders the kit writes cannot be the roots',
   const s = (argv) => settings(parseArgs(['--target', tempDir(), '--source-language', 'C#', '--target-language', 'TypeScript', ...argv]), null);
   assert.equal(s(['--target-root', '.\\apps\\new\\', '--source-root', 'src\\']).targetRoot, 'apps/new');
   assert.equal(s(['--target-root', 'ts', '--source-root', './']).sourceRoot, '.');
+  // A hand-edited kit.json may say true, as the hook reads it.
+  assert.equal(s(['--target-root', 'ts', '--hooks', 'true']).hooks, 'on');
+  assert.equal(s(['--target-root', 'ts', '--hooks', 'NO']).hooks, 'off');
   for (const [argv, message] of [
     [[], /--target-root is required/],
     [['--target-root', '.'], /must be a new folder/],

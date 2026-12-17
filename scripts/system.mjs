@@ -46,7 +46,9 @@ export async function startSystem(command, cwd, base, { waitMs = 60000, settleMs
   const untrack = track(child);
   child.stdout.on('data', keep); child.stderr.on('data', keep);
   child.on('error', (error) => { exited ??= error.message; });
-  child.on('exit', (code) => { exited ??= `exit code ${code}`; });
+  // Exit code 0 may be a launcher that started the server and returned
+  // (docker compose up -d, Start-Process): keep waiting for the answer then.
+  child.on('exit', (code) => { if (code !== 0) exited ??= `exit code ${code}`; });
   const stop = async () => {
     // Also after the command's own process ended: what it started may still run.
     killTree(child, platform);
@@ -57,8 +59,8 @@ export async function startSystem(command, cwd, base, { waitMs = 60000, settleMs
   };
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
-    if (exited !== null) { await stop(); return { problem: `the --start command ended before ${base.origin} answered (${exited}): ${command}`, output: tail() }; }
     if (await answers(base, send)) return { stop, tail };
+    if (exited !== null) { await stop(); return { problem: `the --start command ended before ${base.origin} answered (${exited}): ${command}`, output: tail() }; }
     await sleep(300);
   }
   await stop();

@@ -263,19 +263,75 @@ function asksSide(code) {
   return Boolean(ns && new RegExp(`\\b${ns[1]}\\.side\\b`).test(code));
 }
 
-// problems: what makes the lock untrustworthy: a link (its target is not
-// hashed), a step that asks which system it runs on.
-export function testsLock(root) {
-  const dir = path.join(root, BDD_DIR);
-  const files = {};
-  const problems = [];
+// The id of a feature file: the @id: among the tags above its 機能 line
+// (comments and blank lines may come first). Read without the parser, so the
+// hook and the lock can use it on a file that is half written.
+export function featureFileId(text) {
+  for (const line of String(text).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    if (!t.startsWith('@')) return null;
+    const m = t.match(/(?:^|\s)@id:(\S+)/);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+// Every feature file under migration/features/: [{ id, dir }] (dir relative to the repository).
+export function featureDirs(root) {
+  const found = [];
   const walk = (d) => {
     let entries = [];
     try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const e of entries) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (/\.feature$/i.test(e.name)) {
+        let text = '';
+        try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
+        const id = featureFileId(text);
+        if (id) found.push({ id, dir: posix(path.relative(root, d)) });
+      }
+    }
+  };
+  walk(path.join(root, FEATURES_DIR));
+  return found;
+}
+
+// The feature a file under tests/bdd/ belongs to: steps/<ID>.mjs and
+// everything under steps/<ID>/ are that feature's own steps; every other file
+// is shared by all features.
+export function stepOwner(rel, ids) {
+  const m = String(rel).match(/^steps\/([^/]+?)(?:\/.+|\.[^./]+)$/);
+  if (!m) return null;
+  const name = m[1].toLowerCase();
+  return ids.find((id) => safeName(id).toLowerCase() === name) ?? null;
+}
+
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+// problems: what makes the lock untrustworthy: a link (its target is not
+// hashed), a step that asks which system it runs on.
+// With a feature (its id), the lock leaves out the step files other features
+// own, so writing the next feature's steps does not unsettle one already run,
+// reviewed or agreed; without one it covers all of tests/bdd/.
+export function testsLock(root, feature = null) {
+  const dir = path.join(root, BDD_DIR);
+  const files = {};
+  const problems = [];
+  const id = feature && typeof feature === 'object' ? feature.id : feature;
+  const ids = id ? featureDirs(root).map((f) => f.id) : [];
+  const walk = (d) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort(byName)) {
       const full = path.join(d, e.name);
       const rel = posix(path.relative(dir, full));
       if (LOCK_SKIP_DIRS.has(e.name)) continue;
+      if (id) {
+        const owner = stepOwner(e.isDirectory() ? `${rel}/x` : rel, ids);
+        if (owner && safeName(owner).toLowerCase() !== safeName(id).toLowerCase()) continue;
+      }
       if (e.isSymbolicLink()) { problems.push(`${BDD_DIR}/${rel} is a link (or a junction): the kit cannot lock what it points to; put the file itself there`); continue; }
       if (e.isDirectory()) walk(full);
       else if (!LOCK_OPEN.has(rel) && e.isFile()) {
@@ -358,7 +414,7 @@ export const reviewedLocks = (state) => [...new Set(Object.values(state).flatMap
 // empty when it can be agreed. Every scenario needs at least one answer
 // "このままでよい" to its current text and no other answer to it; a scenario
 // that runs on the old system must have passed there as it is now.
-export function agreementProblems(root, feature, { answers = readAnswers(root, feature.id), oldRun = readRun(root, 'old', feature.id), lock = testsLock(root), acceptTestChanges = false } = {}) {
+export function agreementProblems(root, feature, { answers = readAnswers(root, feature.id), oldRun = readRun(root, 'old', feature.id), lock = testsLock(root, feature), acceptTestChanges = false } = {}) {
   const problems = [...lock.problems];
   const state = answerState(feature, answers);
   // The reviewers judged what the old system showed with the tests of their

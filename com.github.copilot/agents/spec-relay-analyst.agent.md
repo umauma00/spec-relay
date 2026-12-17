@@ -73,8 +73,12 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
   where a row is read) is a named function in `adapters/old.mjs`, and the
   step calls `adapter.<name>(...)`. Read login values with `secret('NAME')`,
   never from a file.
-- Before writing a step, search `tests/bdd/steps/` for the same sentence and
-  reuse it; never define a sentence twice. If you need an adapter function or
+- Your feature runs with the shared step files and its own
+  (`tests/bdd/steps/<ID>.mjs`), never another feature's. Before writing a
+  step, search the shared files and yours for the same sentence and reuse it;
+  never define a sentence twice there. A sentence another feature's file
+  defines is not visible to yours: write your own, or ask for it to move to
+  the shared steps in your report. If you need an adapter function or
   a shared step in a file you were not given, list it in your report with its
   name, arguments and what it must do.
 - Leave evidence the reviewers will look at: `evidence.shot(page, '<what it

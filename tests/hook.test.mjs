@@ -64,6 +64,8 @@ test('what the kit\'s scripts write is denied to every agent, the orchestrator t
     '[System.IO.File]::WriteAllText("migration/kit.json", "{}")',
   ]) assert.match(shell(dir, command), /written only by the kit's scripts/, command);
   assert.equal(shell(dir, 'Get-Content migration/review/ORD/agreed.json'), null);
+  assert.match(shell(dir, 'git checkout HEAD~1 -- migration/approvals.json'), /written only/);
+  assert.match(shell(dir, 'git restore migration\\review\\ORD'), /written only/);
   assert.equal(shell(dir, 'node "C:/kit/scripts/bdd.mjs" run old --base http://localhost:8080'), null);
 });
 
@@ -82,12 +84,15 @@ test('only the orchestrator records the person\'s decisions', () => {
     assert.equal(shell(dir, line, { agentType: 'spec-relay-orchestrator' }), null, command);
   }
   assert.equal(shell(dir, 'node "C:/kit/scripts/bdd.mjs" status', sub), null);
+  // Options before the command do not hide it.
+  assert.match(shell(dir, 'node "C:/kit/scripts/bdd.mjs" --root . approve survey', sub), /only the orchestrator/);
+  assert.match(shell(dir, 'node bdd.mjs --root "C:/a b" agree ORD', sub), /only the orchestrator/);
   assert.equal(recordsDecision('node bdd.mjs agreed'), false);
 });
 
 test('an agreed feature\'s folder is closed until it is reopened', () => {
   const dir = on();
-  write(dir, 'migration/features/受注/注文/注文.feature', '# language: ja\n@id:ORD\n機能: 注文\n');
+  write(dir, 'migration/features/受注/注文/注文.feature', '# language: ja\n# 元の @id:RET は返品\n@id:ORD\n機能: 注文\n');
   write(dir, 'migration/features/受注/返品/返品.feature', '# language: ja\n@id:RET\n機能: 返品\n');
   assert.equal(edit(dir, 'migration/features/受注/注文/注文.feature'), null);
   write(dir, 'migration/review/ORD/agreed.json', '{}\n');

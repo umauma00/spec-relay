@@ -15,7 +15,9 @@ const testDir = defineBddConfig({
   // bdd.mjs passes the feature files of the features it runs (a JSON list).
   features: env.SPEC_RELAY_BDD_FEATURES ? JSON.parse(env.SPEC_RELAY_BDD_FEATURES) : '../../migration/features/**/*.feature',
   featuresRoot: '../../migration/features',
-  steps: ['support.mjs', 'steps/**/*.mjs'],
+  // bdd.mjs runs one feature at a time with the shared steps and its own
+  // (steps/<ID>.mjs, steps/<ID>/): a JSON list of files.
+  steps: ['support.mjs', ...(env.SPEC_RELAY_BDD_STEPS ? JSON.parse(env.SPEC_RELAY_BDD_STEPS) : ['steps/**/*.mjs'])],
   outputDir: env.SPEC_RELAY_BDD_GEN || '.features-gen',
   tags: env.SPEC_RELAY_BDD_TAGS || undefined,
   language: 'ja',

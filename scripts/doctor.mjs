@@ -71,7 +71,7 @@ function envValue(env, name) {
   return key === undefined ? '' : (env[key] || '');
 }
 
-// Which toolchain a target language needs from step 5 on. Commands are tried
+// Which toolchain a target language needs from step 6 on (building the new system). Commands are tried
 // in order; the first that runs counts.
 const TOOLCHAINS = [
   { match: /\bjava\b|kotlin|scala|spring/i, name: 'JDK', commands: [['java', ['-version']], ['javac', ['-version']]], all: true, install: 'winget install Microsoft.OpenJDK.21' },
@@ -339,8 +339,8 @@ function checkToolchain(ctx, tool) {
   if (found.length) return { id: 'toolchain', level: 'ok', message: found.join('; ') };
   return {
     id: 'toolchain', level: 'warn',
-    message: ctx.t(`移行先の言語に使う ${tool.name} が見つかりません。工程 5（実装）のビルドとテストで必要になります。`, `${tool.name} for the target language was not found; step 5 (implementation) needs it to build and test.`),
-    fix: ctx.t(`実装を始める前に入れてください（例: \`${tool.install}\`。版は移行先の設計の conventions.md に合わせます）。入れたら新しいターミナルを開きます。`, `Install it before implementation starts (for example \`${tool.install}\`; match the version in the target design's conventions.md), then open a new terminal.`),
+    message: ctx.t(`移行先の言語に使う ${tool.name} が見つかりません。工程 6（新しいシステムを作る）のビルドとテストで必要になります。`, `${tool.name} for the target language was not found; step 6 (building the new system) needs it to build and test.`),
+    fix: ctx.t(`実装を始める前に入れてください（例: \`${tool.install}\`。版は移行先の設計 migration/design.md の「規約」に合わせます）。入れたら新しいターミナルを開きます。`, `Install it before implementation starts (for example \`${tool.install}\`; match the version in 規約 of migration/design.md), then open a new terminal.`),
   };
 }
 

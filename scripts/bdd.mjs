@@ -6,8 +6,10 @@
 //        copies the kit's template to tests/bdd/ (the pinned playwright-bdd and
 //        Playwright, the configuration, support.mjs, adapters/) and creates
 //        migration/features/; then run `npm ci` in tests/bdd once
-//   node bdd.mjs run old --base URL [--feature ID] [--reset "<command>"] [--allow-host HOST]
-//        runs the scenarios against the RUNNING old system (a test copy) and
+//   node bdd.mjs run old --base URL [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
+//        [--wait-seconds N] [--timeout-minutes N]
+//        runs the scenarios against the old system (a test copy; running, or
+//        started and stopped by the kit with --start) and
 //        writes migration/runs/old/<feature id>.json with each scenario's
 //        result and its evidence (screenshots, rows, mails). Scenarios tagged
 //        @変更, @元で未確認 or @手動 do not run on the old system.
@@ -28,11 +30,15 @@
 //        and no other answer; lists what stands in the way otherwise. Refused
 //        when tests/bdd/ changed after the page the answers came from was made,
 //        unless a person read the change (then the flag records it)
-//   node bdd.mjs run new --base URL [--start "<command>"] [--feature ID] [--reset "<command>"]
+//   node bdd.mjs run new --base URL [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
+//        [--wait-seconds N] [--timeout-minutes N]
 //        runs the same scenarios against the new system. Refused unless the
 //        feature is agreed as it is now and the old run used the tests as
 //        they are now (a test must pass on the old system before it may judge
-//        the new one). With --start the kit starts and stops the new system.
+//        the new one). With --start the kit starts and stops the new system;
+//        when scenarios fail, its output is kept in migration/.work/<side>-system.log.
+//   Each feature runs with the shared files of tests/bdd/ and its own steps
+//   (steps/<ID>.mjs, steps/<ID>/), never another feature's.
 //   node bdd.mjs reopen ID
 //        sets an agreement aside (kept as agreed-<time>.json) so that agreed
 //        scenarios may change; they go through the old system and the review again
@@ -41,6 +47,7 @@
 //        and migration/plan.md) or the target design (migration/design.md):
 //        migration/approvals.json with each file's hash. The survey needs every
 //        entry point of survey/inventory.md in a feature of plan.md
+//   (every command takes --root DIR, the repository; default: the current folder)
 //   node bdd.mjs check ID
 //        whether the feature is done: agreed, and every scenario passed on the
 //        new system with the same tests that passed on the old one
@@ -59,7 +66,7 @@ import { chainProblem, killTree, track, stopAllOnSignal } from './run.mjs';
 import { answers as systemAnswers, baseUrl, startSystem } from './system.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, agreedFile, agreementProblems, answerState, excludedOn,
-  gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
+  featureDirs, gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -172,7 +179,6 @@ export async function run(root, side, opts, { out = console.log } = {}) {
   const problems = [];
   if (side !== 'old' && side !== 'new') return { code: 2, problems: ['run old or run new'] };
   if (!opts.base) problems.push('--base is required: the address of the running system');
-  if (side === 'old' && opts.start) problems.push('--start is for the new system: start the old system (a test copy) yourself');
   for (const [flag, command] of [['--start', opts.start], ['--reset', opts.reset]]) {
     const chained = command ? chainProblem(command) : null;
     if (chained) problems.push(`the ${flag} command ${chained}`);
@@ -186,10 +192,12 @@ export async function run(root, side, opts, { out = console.log } = {}) {
   const base = opts.base ? baseUrl(opts.base, opts.allow) : {};
   if (base.problem) problems.push(base.problem);
   if (problems.length) return { code: 2, problems };
-  const lock = testsLock(root);
-  if (lock.problems.length) return { code: 2, problems: lock.problems };
+  const all = testsLock(root);
+  if (all.problems.length) return { code: 2, problems: all.problems };
+  // Each feature with the shared files and its own steps only.
+  const locks = new Map(chosen.map((f) => [f.id, testsLock(root, f)]));
   if (side === 'new') {
-    const blocked = chosen.flatMap((f) => newRunProblems(root, f, lock));
+    const blocked = chosen.flatMap((f) => newRunProblems(root, f, locks.get(f.id)));
     if (blocked.length) return { code: 1, problems: blocked };
   }
   const bddDir = path.join(root, BDD_DIR);
@@ -206,28 +214,41 @@ export async function run(root, side, opts, { out = console.log } = {}) {
     SPEC_RELAY_ROOT: root,
     SPEC_RELAY_BDD_OUT: evidenceDir,
     SPEC_RELAY_BDD_OUTPUT: path.join(work, 'test-results'),
-    SPEC_RELAY_BDD_FEATURES: JSON.stringify(chosen.map((f) => posix(path.relative(bddDir, path.join(root, f.file))))),
     SPEC_RELAY_BDD_TAGS: tagFilter(side),
     SPEC_RELAY_RESET: opts.reset ?? '',
   };
   const timeoutMs = Math.max(1, Number(opts.timeoutMinutes) || 60) * 60 * 1000;
   let system = null;
-  if (side === 'new' && opts.start) {
+  if (opts.start) {
     system = await startSystem(opts.start, root, base.url, { waitMs: (Number(opts.waitSeconds) || 60) * 1000 });
     if (system.problem) return { code: 1, problems: [system.problem, system.output].filter(Boolean) };
   } else if (!(await systemAnswers(base.url.href))) {
     return { code: 1, problems: [`nothing answers at ${base.url.href}: start the ${side === 'old' ? 'old system (a test copy, never production)' : 'new system, or pass --start'} first`] };
   }
-  let ran;
+  let timedOut = false;
+  const genFailed = [];
   try {
-    const gen = await runNode(bddgen, ['-c', 'playwright.config.mjs'], { cwd: bddDir, env, timeoutMs });
-    if (gen.code !== 0) return { code: 1, problems: ['bddgen could not turn the scenarios into tests (above: usually a step without a definition in tests/bdd/steps/)'] };
-    ran = await runNode(playwright, ['test', '-c', 'playwright.config.mjs', '--workers=1', '--retries=0', '--reporter=list'], { cwd: bddDir, env, timeoutMs });
+    for (const f of chosen) {
+      const steps = Object.keys(locks.get(f.id).files).filter((rel) => /^steps\/.+\.(?:m|c)?[jt]s$/.test(rel));
+      const fenv = {
+        ...env,
+        SPEC_RELAY_BDD_FEATURES: JSON.stringify([posix(path.relative(bddDir, path.join(root, f.file)))]),
+        SPEC_RELAY_BDD_STEPS: JSON.stringify(steps),
+      };
+      const gen = await runNode(bddgen, ['-c', 'playwright.config.mjs'], { cwd: bddDir, env: fenv, timeoutMs });
+      if (gen.code !== 0) { genFailed.push(f.id); continue; }
+      const ran = await runNode(playwright, ['test', '-c', 'playwright.config.mjs', '--workers=1', '--retries=0', '--reporter=list'], { cwd: bddDir, env: fenv, timeoutMs });
+      if (ran.timedOut) timedOut = true;
+    }
   } finally {
     if (system) await system.stop();
   }
+  if (genFailed.length) {
+    fs.rmSync(work, { recursive: true, force: true });
+    return { code: 1, problems: [`bddgen could not turn the scenarios of ${genFailed.join(', ')} into tests (above: usually a step without a definition, or one defined twice; a feature uses the shared steps and its own, steps/<ID>.mjs or steps/<ID>/, never another feature's)`] };
+  }
   const records = fs.readdirSync(evidenceDir).filter((n) => n.endsWith('.json')).map((n) => JSON.parse(fs.readFileSync(path.join(evidenceDir, n), 'utf8')));
-  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, base: base.url.href, lock }));
+  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, base: base.url.href, lock: locks.get(f.id) }));
   fs.rmSync(work, { recursive: true, force: true });
   const lines = [];
   let failed = 0;
@@ -242,8 +263,15 @@ export async function run(root, side, opts, { out = console.log } = {}) {
     }
   }
   lines.push(failed ? `${failed} scenario(s) did not pass on the ${side} system.${side === 'old' ? ' On the old system the scenario or its steps are wrong, never the old system: fix them and run again.' : ' Fix the new system; the scenarios and tests/bdd/ stay as agreed.'}` : `Every scenario passed on the ${side} system. Results: ${RUNS_DIR}/${side}/`);
+  // What the system the kit started printed: the implementer needs its errors.
+  if (failed && system?.tail) {
+    const log = path.join(root, 'migration', '.work', `${side}-system.log`);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, system.tail());
+    lines.push(`The ${side} system's own output: ${posix(path.relative(root, log))}`);
+  }
   for (const l of lines) out(l);
-  return { code: failed ? 1 : 0, results, timedOut: ran.timedOut };
+  return { code: failed ? 1 : 0, results, timedOut };
 }
 
 // The first line of a failure and what was expected and received, on one line.
@@ -360,7 +388,7 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const answers = readAnswers(root, id);
-  const lock = testsLock(root);
+  const lock = testsLock(root, feature);
   const blocked = agreementProblems(root, feature, { answers, lock, acceptTestChanges: testsChangedAfterReview });
   if (blocked.length) return { code: 1, problems: blocked };
   const state = answerState(feature, answers);
@@ -378,7 +406,7 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
 }
 
 // Whether a feature is done: { done, problems, notices }.
-export function check(root, feature, lock = testsLock(root)) {
+export function check(root, feature, lock = testsLock(root, feature)) {
   const problems = newRunProblems(root, feature, lock);
   const notices = [];
   const run = readRun(root, 'new', feature.id);
@@ -407,23 +435,27 @@ export function check(root, feature, lock = testsLock(root)) {
 const APPROVALS = 'migration/approvals.json';
 const PLAN = 'migration/plan.md';
 // The cells of each row of the first Markdown table under a heading that matches.
-export function tableRows(text, heading) {
-  const lines = String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+export function tableRows(text, heading, { all = false } = {}) {
+  const lines = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
   let start = 0;
   if (heading) {
     start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && heading.test(l));
     if (start < 0) return [];
   }
+  // Each table's rows without its header row; with `all`, every table in the text.
   const rows = [];
-  let inTable = false;
+  let table = null;
   for (const l of lines.slice(start + (heading ? 1 : 0))) {
     if (/^\s*\|/.test(l)) {
-      inTable = true;
       if (/^\s*\|[\s:|-]+\|\s*$/.test(l)) continue;
-      rows.push(l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()));
-    } else if (inTable || /^#{1,6}\s/.test(l)) break;
+      const cells = l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      if (table === null) table = []; else rows.push(cells);
+    } else if (table !== null) {
+      if (!all) break;
+      table = null;
+    } else if (!all && /^#{1,6}\s/.test(l)) break;
   }
-  return rows.slice(1).filter((r) => r.some(Boolean) && !r.some((c) => /^[（(]例[)）]/.test(c)));
+  return rows.filter((r) => r.some(Boolean) && !r.some((c) => /^[（(]例[)）]/.test(c)));
 }
 const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
 
@@ -431,15 +463,20 @@ const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) =
 export function readPlan(root) {
   let text;
   try { text = fs.readFileSync(path.join(root, PLAN), 'utf8'); } catch { return []; }
-  return tableRows(text, /機能|features/i).map(([order, id, name, context, entries]) => ({ order: Number(order) || null, id: String(id ?? '').replace(/^@id:/, ''), name: name ?? '', context: context ?? '', entries: codes(entries) })).filter((f) => f.id);
+  return tableRows(text, /機能|features/i).map(([order, id, name, context, entries]) => ({ order: Number(order) || null, id: String(id ?? '').replace(/`/g, '').trim().replace(/^@id:/, ''), name: name ?? '', context: context ?? '', entries: codes(entries) })).filter((f) => f.id);
 }
 
-const readFile = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n'); } catch { return null; } };
+const readFile = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'); } catch { return null; } };
 const STEP_FILES = {
   survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
   design: () => ['migration/design.md'],
 };
-const filesHash = (root, files) => Object.fromEntries(files.map((rel) => { const t = readFile(root, rel); return [rel, t === null ? null : sha(t)]; }));
+// plan.md counts by its 機能 table only: decisions written below it later do not unsettle the approval.
+const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
+  const t = readFile(root, rel);
+  if (t === null) return [rel, null];
+  return [rel, sha(rel === PLAN ? JSON.stringify(tableRows(t, /機能|features/i)) : t)];
+}));
 export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8')); } catch { return {}; } };
 
 // What keeps the survey or the target design from being approved: [] when it may be.
@@ -464,7 +501,7 @@ export function approvalProblems(root, step) {
       ids.set(key, f);
     }
     // Every entry point of the inventory belongs to a feature, so none is forgotten.
-    const inventory = tableRows(readFile(root, 'migration/survey/inventory.md'), /./).map((r) => codes(r[0])[0] ?? r[0]).filter(Boolean);
+    const inventory = tableRows(readFile(root, 'migration/survey/inventory.md'), null, { all: true }).map((r) => codes(r[0])[0] ?? r[0]).filter(Boolean);
     if (!inventory.length) problems.push('migration/survey/inventory.md lists no entry point');
     const planned = new Set(plan.flatMap((f) => f.entries));
     const missing = inventory.filter((e) => !planned.has(e));
@@ -473,6 +510,16 @@ export function approvalProblems(root, step) {
   if (step === 'design') {
     const a = readApprovals(root).survey;
     if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
+    // With DDL, the person's naming rule has to be applied, its exceptions listed.
+    const ddl = (readFile(root, 'migration/survey/database.md') ?? '').match(/^.*DDL のファイル[:：][ \t]*(.*)$/m)?.[1]?.replace(/<!--.*?-->/g, '').trim();
+    if (ddl && !/^(なし|ない|none|-|－)$/i.test(ddl)) {
+      const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
+      let kit = null;
+      try { kit = fs.readFileSync(path.join(KIT, 'templates', 'migration', 'design.md'), 'utf8').replace(/\r\n/g, '\n'); } catch { /* no template */ }
+      const mine = section(readFile(root, 'migration/design.md'));
+      if (mine === null) problems.push('migration/design.md has no 「## データベース」 section, and the survey lists DDL (survey/database.md)');
+      else if (kit !== null && mine === section(kit)) problems.push('migration/design.md 「データベース」 is still the template while the survey lists DDL: list the exceptions to the naming rule (or say there are none), and how the old logic in the database is handled');
+    }
   }
   return problems;
 }
@@ -486,7 +533,7 @@ export function approvalState(root, step) {
 }
 
 export function approve(root, step, { out = console.log } = {}) {
-  if (!STEP_FILES[step]) return { code: 2, problems: ['approve survey or approve design'] };
+  if (!Object.hasOwn(STEP_FILES, String(step))) return { code: 2, problems: ['approve survey or approve design'] };
   const problems = approvalProblems(root, step);
   if (problems.length) return { code: 1, problems };
   const all = readApprovals(root);
@@ -513,10 +560,12 @@ export function status(root) {
   const lib = gherkinLib(root);
   const { features, problems } = lib.problem ? { features: [], problems: [] } : readFeatures(root, lib);
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
-  const lock = lib.problem ? null : testsLock(root);
+  const globalLock = lib.problem ? null : testsLock(root);
+  if (globalLock) problems.push(...globalLock.problems);
   const plan = readPlan(root);
   const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
   const row = (f, planned) => {
+    const lock = f && globalLock ? testsLock(root, f) : null;
     if (!f) return { id: planned.id, name: planned.name, order: planned.order, written: false, next: 'write the scenarios' };
     const old = readRun(root, 'old', f.id);
     const nw = readRun(root, 'new', f.id);
@@ -546,7 +595,9 @@ export function status(root) {
   ];
   let next = null;
   if (!steps.survey.approved) next = 'survey: fill in migration/survey/ and migration/plan.md, then the person reviews them (bdd.mjs approve survey)';
+  else if (steps.survey.changed.length) next = `survey: changed after the approval (${steps.survey.changed.join(', ')}); the person reads the change and approves again (bdd.mjs approve survey)`;
   else if (!steps.design.approved) next = 'target design: fill in migration/design.md, then the person reviews it (bdd.mjs approve design)';
+  else if (steps.design.changed.length) next = 'target design: migration/design.md changed after the approval; the person reads the change and approves again (bdd.mjs approve design)';
   else if (rows.some((r) => !r.done)) next = rows.find((r) => !r.done).id;
   else if (rows.length) next = 'every feature is done';
   return { steps, rows, problems, next };
@@ -630,6 +681,7 @@ export async function main(argv) {
   return 2;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const invokedDirectly = () => { try { return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (invokedDirectly()) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => { console.error(error?.stack ?? String(error)); process.exitCode = 2; });
 }

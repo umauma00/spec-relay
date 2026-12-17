@@ -60,7 +60,7 @@ function reset() {
   if (!command) return;
   const [file, args] = process.platform === 'win32'
     // A failed cmdlet (Remove-Item, Copy-Item) sets $? but not an exit code.
-    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${command}; $ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }`]]
+    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${command}\n$ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }`]]
     : ['/bin/sh', ['-c', command]];
   const run = spawnSync(file, args, { cwd: env.SPEC_RELAY_ROOT || process.cwd(), encoding: 'utf8', windowsHide: true, timeout: 10 * 60 * 1000 });
   if (run.status !== 0) throw new Error(`the --reset command failed (${run.error?.message ?? `exit code ${run.status}`}): ${command}\n${(run.stderr || run.stdout || '').slice(-2000)}`);

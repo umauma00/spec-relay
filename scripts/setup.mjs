@@ -93,7 +93,10 @@ export function settings(opts, existing = readConfig(opts.target)) {
   const n = Number(out.parallel);
   if (!/^\d+$/.test(String(out.parallel)) || n < 1 || n > 32) throw new UsageError('--parallel must be a whole number from 1 to 32');
   out.parallel = n;
-  out.hooks = String(out.hooks).toLowerCase();
+  out.hooks = String(out.hooks).trim().toLowerCase();
+  // The values the hook also reads as on or off (config.mjs hooksOn), from a hand-edited kit.json.
+  if (['true', 'yes', 'enforce'].includes(out.hooks)) out.hooks = 'on';
+  if (['false', 'no'].includes(out.hooks)) out.hooks = 'off';
   if (!['on', 'off'].includes(out.hooks)) throw new UsageError('--hooks must be on or off');
   for (const role of ROLES) if (!/^[^\r\n#{}"'`]{1,80}$/.test(out.models[role])) throw new UsageError(`--${role}-model must be a model name on one line, or "session"`);
   for (const key of ['sourceRoot', 'targetRoot']) {

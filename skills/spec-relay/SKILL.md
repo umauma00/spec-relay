@@ -82,10 +82,16 @@ Most people use this kit on Windows, where your shell is PowerShell.
   by `bdd.mjs import`. **Agreement**: `migration/review/<ID>/agreed.json`,
   written by `bdd.mjs agree` when every scenario has 「このままでよい」 for
   its current text and no other answer.
-- **Test lock**: the hash of `tests/bdd/` (without `adapters/new.mjs` and
-  `paths.json`). A test that judges the new system must have passed on the old
-  one as it is: changing `tests/bdd/` after a review or an agreement sends the
-  feature back through the old run (and the review).
+- **Own and shared steps**: `tests/bdd/steps/<ID>.mjs` and everything under
+  `tests/bdd/steps/<ID>/` belong to feature `<ID>`; every other file in
+  `tests/bdd/` is shared by all features. A feature runs with the shared files
+  and its own steps only, never another feature's.
+- **Test lock**: per feature, the hash of the shared files and its own steps
+  (without `adapters/new.mjs` and `paths.json`). A test that judges the new
+  system must have passed on the old one as it is: changing a feature's own
+  steps after its review or agreement sends that feature back through the old
+  run and the review; changing a shared file sends every feature back. Keep
+  shared steps few and settle them with the first features.
 - **Approvals**: `migration/approvals.json`, written only by
   `bdd.mjs approve survey|design` after the person approved in the chat.
 - **Lessons**: `migration/lessons.md`, what the person's corrections taught
@@ -152,15 +158,15 @@ of a feature starts only after its agreement.
    `--checker-model "<model>"` for a different checker) without `--apply`,
    show the plan, and run it again with `--apply` after the person agrees. It
    writes `migration/kit.json`, the templates under `migration/`, and
-   `tests/bdd/` with the pinned playwright-bdd and Playwright (`npm ci`). On a
-   conflict, show it and ask; never overwrite, move or delete the person's
-   files to get past it. Then run the environment check again.
+   `tests/bdd/` with the pinned playwright-bdd and Playwright (`npm ci`). It
+   never overwrites a file that is already there. If it stops with a newer
+   kit, tell the person to update the kit. Then run the environment check again.
 5. **Subagent trial** (once; again when the check reports `trial` as `warn`).
    Tell the person that three subagents will each write one small file, and
    that allowing file edits for `migration/`, `tests/bdd/` and the target root
    for this session keeps later waves from stopping at a permission prompt.
    Run `node "<kit>/scripts/doctor.mjs" --trial` and start every task in
-   `tasks` at once: give its `task` text as it is to its `agent`, with its
+   `tasks` (at most `parallel` at once): give its `task` text as it is to its `agent`, with its
    `model` unless that is `session`. When all have returned, run
    `node "<kit>/scripts/doctor.mjs" --trial-check --client <client> --json`.
    On a `fail`, tell the person what that subagent replied and the `fix`. If
@@ -208,11 +214,14 @@ read the code and write the files.
   task as soon as one returns.
 - **One writer per file.** Give every task the exact paths it may write, and
   never give two running tasks the same path. Scenario tasks of different
-  features write different folders and different step files
-  (`tests/bdd/steps/<ID>.mjs`); shared steps (`tests/bdd/steps/common.mjs`)
-  and `tests/bdd/adapters/old.mjs` are written by one task at a time. A task
-  that needs an adapter function or a shared step while another task holds
-  that file lists it in its report, and a follow-up task adds it.
+  features write different folders and their own step files
+  (`tests/bdd/steps/<ID>.mjs`). Shared files (`tests/bdd/steps/common.mjs`,
+  `tests/bdd/adapters/old.mjs`, and for implementers `adapters/new.mjs` and
+  `paths.json`) are given to one task at a time. A task that needs a function
+  or a shared step in a file another task holds lists it in its report (name,
+  arguments, what it does), and a follow-up task adds it.
+- **Run after the wave.** Run `bdd.mjs` only when no task is writing a
+  feature file or a shared file: a half-written feature file stops every run.
 - **What every task names.** The settings (`migration/kit.json`), the survey
   files it needs, `migration/design.md` once approved, `migration/lessons.md`
   (analyst and implementer only, never the checker), the files to read, the
@@ -220,8 +229,9 @@ read the code and write the files.
 - **Never assign** a path under the source root, `migration/kit.json`,
   `migration/approvals.json`, `migration/runs/`, `migration/review/` or
   `migration/lessons.md`, and never a file of an agreed feature (its feature
-  folder, or `tests/bdd/` outside `adapters/new.mjs` and `paths.json`) unless
-  the person decided to reopen it (step 5).
+  folder or its own steps) unless the person decided to reopen it (step 5). A
+  shared file of `tests/bdd/` changes only when the person agrees that every
+  feature goes through the old run and the review again.
 - **Subagents never run `bdd.mjs`.** You run every `bdd.mjs` command and give
   the subagents what it printed.
 
@@ -329,8 +339,11 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
 ## 4. Run on the old system
 
 Run `node "<kit>/scripts/bdd.mjs" run old --base <address> --reset "<reset
-command>" --feature <ID>` with the values from design.md (the old system must
-be running; it is a test copy, never production).
+command>" --feature <ID>` with the values from design.md; add `--start "<start
+command>"` when design.md gives one (the kit starts the old system, waits for
+it and stops it). Without a start command, ask the person to start the test
+copy in their own terminal first: never start a server in the background
+yourself. It is a test copy, never production.
 
 - A failed scenario means **the scenario or its step is wrong**: the old
   system is the reference and is never changed. Give the failures (the
@@ -363,8 +376,10 @@ be running; it is a test copy, never production).
    - 「使っていない」: ask the person whether to drop the scenario (write it
      in 決めたこと) or keep it.
    - 「分からない」: ask the person who else can answer.
-   After any change, run the old system again and make a new page; earlier
-   「このままでよい」 answers on unchanged scenarios still count.
+   After any change, run the old system again and make a new page. Earlier
+   「このままでよい」 answers on unchanged scenarios still count while the
+   feature's tests are unchanged; when its steps or a shared file changed, the
+   new page asks those scenarios again too (and says why).
 3. If `agree` says the tests changed after the review, the safe path is to run
    old, make a new page and ask again. Only when the person read the change
    and says it checks no less, run `agree <ID> --tests-changed-after-review`.
@@ -374,18 +389,27 @@ be running; it is a test copy, never production).
 
 ## 6. Build the new system
 
-For a feature whose status says "implement":
+Before the first feature: one implementer task builds the **skeleton** of the
+new system from design.md: the build files, the shared configuration, the
+database schema (with the person's naming rule and the listed exceptions,
+such as the framework's session tables) and the start and reset commands of
+design.md 新しいシステムの動かし方. Then, for a feature whose status says
+"implement":
 
 1. **Implementer task.** Give it the feature folder, the steps, the run
    record of the old run (`migration/runs/old/<ID>.json`), design.md,
    lessons.md, the code behind the entry points, and the paths it may write:
-   its module under the target root, `tests/bdd/adapters/new.mjs` and
-   `tests/bdd/paths.json`. It never changes the feature files, the steps,
+   its module under the target root, and `tests/bdd/adapters/new.mjs` and
+   `tests/bdd/paths.json` when it holds them (one implementer at a time; see
+   Working in parallel). It never changes the feature files, the steps,
    `adapters/old.mjs` or anything else in `tests/bdd/`: they are what the
-   business agreed to.
+   business agreed to. A change the skeleton needs (a shared table, a build
+   setting) goes in its report, and you give it to the task that holds the
+   skeleton.
 2. Run `node "<kit>/scripts/bdd.mjs" run new --base <address> --start "<start
-   command>" --reset "<reset command>" --feature <ID>`. Give failures to one
-   implementer fix task, then run again. If the implementer reports that a
+   command>" --reset "<reset command>" --feature <ID>`. Give failures, and
+   the system log the run names when there is one, to one implementer fix
+   task, then run again. If the implementer reports that a
    scenario cannot pass without changing it, that is a question for the
    person, not a change it may make.
 3. Run `node "<kit>/scripts/bdd.mjs" check <ID>`. It names

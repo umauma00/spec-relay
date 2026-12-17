@@ -23,7 +23,7 @@ flowchart LR
 | `migration/runs/old/<機能 ID>.json`・`migration/runs/new/…` | 実行の結果と証拠（画面写真・行・メール） | `bdd.mjs run` |
 | `migration/review/<機能 ID>/` | レビューの HTML、取り込んだ回答（`answers/`）、合意（`agreed.json`） | `bdd.mjs review`・`import`・`agree` |
 
-`tests/bdd/` のうち `adapters/new.mjs` と `paths.json` 以外は、**レビューに出したら固定**です。
+`tests/bdd/` のうち `adapters/new.mjs` と `paths.json` 以外は、**レビューに出したら固定**です。固定は機能ごとです。機能だけのステップ（`steps/<機能 ID>.mjs` か `steps/<機能 ID>/` の中）は、その機能だけに効きます。ほかのファイル（共通のステップ、`adapters/old.mjs` など）は全機能に効くので、変えるとすべての機能で次のことが起きます。
 
 - レビューの HTML を作った後に変えると、`agree` が止まります。もう一度元のシステムで通し、HTML を作り直して聞き直します。人が変更を読んで「確かめる内容は減っていない」と判断したときだけ、`agree --tests-changed-after-review` で合意でき、変わったファイルが agreed.json に残ります。
 - 合意の後に変えると、もう一度元のシステムで通すまで新しいシステムでは実行できず、`check` が変わったファイルを知らせます（弱いテストに変えても通ってしまうため）。
@@ -71,7 +71,7 @@ flowchart LR
 node <kit>/scripts/bdd.mjs approve survey       # 人が調査を承認したことを記録（どの入口もどれかの機能に入っているか確かめる）
 node <kit>/scripts/bdd.mjs approve design       # 人が移行先の設計を承認したことを記録
 
-# 元のシステム（必ずテスト用の写し）を起動しておき、そのアドレスを渡す
+# 元のシステム（必ずテスト用の写し）のアドレスを渡す。起動コマンドがあれば --start で、なければ人が起動しておく
 node <kit>/scripts/bdd.mjs run old --base http://localhost:8080 --reset "<テスト DB を戻すコマンド>"
 node <kit>/scripts/bdd.mjs review ORD            # migration/review/ORD/review-ORD-<日時>.html
 node <kit>/scripts/bdd.mjs import 回答.json 返信メール.txt   # フォルダーを渡すと、中の .json・.txt・.eml をすべて
@@ -82,7 +82,7 @@ node <kit>/scripts/bdd.mjs status               # 調査・設計の承認と、
 node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ：合意を退けて（agreed-<日時>.json に残す）やり直す
 ```
 
-- `run` は Playwright を1並列・再試行なしで動かします。`--reset` のコマンドは、シナリオごとに実行の前に、移行するリポジトリのフォルダーで動きます（Windows では PowerShell）。`--feature ID` で機能を絞れます。本番らしいアドレスは拒否します（`--allow-host` で明示したときだけ通します）。
+- `run` は Playwright を1並列・再試行なしで動かします。`--reset` のコマンドは、シナリオごとに実行の前に、移行するリポジトリのフォルダーで動きます（Windows では PowerShell）。`--feature ID` で機能を絞れます。この PC 以外のアドレスは拒否します（人がテスト用と言ったものだけ、`--allow-host` で明示して通します）。失敗したときは `--start` の出力の末尾を `migration/.work/<old|new>-system.log` に残します。
 - 元のシステムで失敗したら、**誤っているのはシナリオかステップです。** 元のシステムは直しません。
 - `review` は、元のシステムで実行するシナリオがすべて、今の文面と今の `tests/bdd/` のまま通っていないと作りません（`--draft` で下書きとして作れます）。
 - `run new` は、合意がなく、合意の後にシナリオが変わり、または元のシステムでの最後の実行の後に `tests/bdd/` が変わっていると止まります。

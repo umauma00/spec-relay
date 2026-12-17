@@ -15,8 +15,9 @@ export function killTree(child, platform) {
 
 const running = new Set();
 
-// The PowerShell script that runs a command and exits with its status.
-export const windowsScript = (command) => `[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::InputEncoding = [Text.Encoding]::UTF8; ${command}; $ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }`;
+// The PowerShell script that runs a command and exits with its status. The
+// command ends its own line, so a trailing # comment cannot hide the status.
+export const windowsScript = (command) => `[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::InputEncoding = [Text.Encoding]::UTF8; ${command}\n$ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }`;
 
 // Adds a process another script started (a server under test) to the ones
 // Ctrl+C stops; returns the function that forgets it again.
@@ -58,6 +59,8 @@ export function chainProblem(command) {
     if (c === ';' || c === '|') return refuse(`chains commands (${command[i + 1] === c ? c + c : c})`);
     if (c === '&') {
       if (command[i + 1] === '&') return refuse('chains commands (&&)');
+      // A redirection (2>&1, >&2, &>file) is part of the one command.
+      if (command[i - 1] === '>' || command[i + 1] === '>') continue;
       // `& "tool.exe" args` (PowerShell's call operator) is one command; a later & runs the part before it in the background.
       if (command.slice(0, i).trim() !== '') return refuse('runs a part in the background (&)');
     }

@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KIT_ROOT, findRoot, folder, hooksOn, readConfig } from './config.mjs';
+import { featureDirs, safeName } from './bdd-model.mjs';
 
 // Tool names of the Copilot runtime (CLI hooks reference; VS Code's Copilot
 // harness and the Copilot app run the same runtime). hooks.json's matcher is
@@ -41,10 +42,15 @@ const RECORD_WRITES = [
   new RegExp(String.raw`>>?\s*["']?[^\s;|&]*${RECORDS}`, 'i'),
   new RegExp(String.raw`\[(?:system\.)?io\.file\]::\w+\([^)]*${RECORDS}`, 'i'),
   new RegExp(String.raw`(?:^|[\s;&|(])(?:node|python3?|py|perl|ruby|php)(?:\.exe)?\b[^;|&]*\s-(?:e|p|c|r)\b[^;|&]*${RECORDS}`, 'i'),
+  // git can put back an older record too.
+  new RegExp(String.raw`(?:^|[\s;&|(])git(?:\.exe)?\s+(?:checkout|restore|reset|mv|rm|apply|stash)\b[^;|&]*${RECORDS}`, 'i'),
 ];
 export const writesRecord = (command) => RECORD_WRITES.some((pattern) => pattern.test(command));
 // The bdd.mjs commands that record the person's decisions.
-export const recordsDecision = (command) => /bdd\.mjs["']?\s+(?:approve|import|agree|reopen)\b/i.test(command);
+// Options may come before the command (bdd.mjs --root . approve survey).
+const OPTION = String.raw`--[\w-]+(?:=\S+|\s+(?!--)(?:"[^"]*"|'[^']*'|\S+))?`;
+const DECISION = new RegExp(String.raw`bdd\.mjs["']?(?:\s+${OPTION})*\s+["']?(?:approve|import|agree|reopen)\b`, 'i');
+export const recordsDecision = (command) => DECISION.test(command);
 
 export const enforced = (root) => hooksOn(readConfig(root));
 
@@ -86,25 +92,9 @@ const inside = (rel) => rel !== '' && !rel.startsWith('../') && rel !== '..' && 
 function agreedFolders(root) {
   const dir = path.join(root, 'migration', 'review');
   let ids = [];
-  try { ids = fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, 'agreed.json'))); } catch { return []; }
+  try { ids = fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, 'agreed.json'))).map((n) => n.toLowerCase()); } catch { return []; }
   if (!ids.length) return [];
-  const found = [];
-  const walk = (d) => {
-    let entries = [];
-    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (/\.feature$/i.test(e.name)) {
-        const text = fs.readFileSync(full, 'utf8');
-        // The feature's own @id: is the first one in the file, above 機能.
-        const id = text.match(/@id:(\S+)/)?.[1];
-        if (id && ids.some((n) => n.toLowerCase() === id.replace(/[\\/:*?"<>|]+/g, '_').toLowerCase())) found.push(relTo(root, d));
-      }
-    }
-  };
-  walk(path.join(root, 'migration', 'features'));
-  return found;
+  return featureDirs(root).filter((f) => ids.includes(safeName(f.id).toLowerCase())).map((f) => f.dir);
 }
 
 // Why an agent may not write this path, or null.

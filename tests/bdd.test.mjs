@@ -14,7 +14,7 @@ import { tempDir, write } from './helpers.mjs';
 import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan } from '../scripts/bdd.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
-import { readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, ANSWERS_KIND, FEATURES_DIR } from '../scripts/bdd-model.mjs';
+import { readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
 import { renderReview } from '../scripts/bdd-review.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -283,7 +283,7 @@ test('a feature is done when every scenario passed on the new system; changed te
 test('a run refuses what it cannot do before starting anything', async () => {
   const root = repo();
   assert.match((await run(root, 'old', parseArgs([]), quietly)).problems.join(), /--base is required/);
-  assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--start', 'x']), quietly)).problems.join(), /--start is for the new system/);
+  assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--start', 'a; b']), quietly)).problems.join(), /--start command .*chains commands/);
   assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE']), quietly)).problems.join(), /no feature has the id NOPE/);
   assert.match((await run(root, 'old', parseArgs(['--base', 'https://shop.example.com']), quietly)).problems.join(), /example\.com/);
   const blocked = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), quietly);
@@ -566,6 +566,90 @@ test('the systems: only this machine unless the person named a host, and --start
   const answering = async () => ({ arrayBuffer: async () => new ArrayBuffer(0) });
   const started = await startSystem('node -e ""', tempDir(), new URL('http://127.0.0.1:1/'), { send: answering });
   assert.match(started.problem, /already answers/);
+});
+
+test('each feature locks the shared files and its own steps, so the next feature\'s steps do not unsettle it', () => {
+  const root = repo();
+  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n# 返品の受付\n@id:RET @推定\n機能: 返品を受け付ける\n\n  @id:RET-001\n  シナリオ: 返品を受け付ける\n    もし 返品する\n');
+  assert.equal(featureFileId('# c\n\n@id:RET @推定\n機能: x\n  # @id:NOPE\n'), 'RET');
+  assert.equal(featureFileId('機能: x\n@id:LATE\n'), null);
+  assert.equal(stepOwner('steps/RET.mjs', ['ORD', 'RET']), 'RET');
+  assert.equal(stepOwner('steps/ret/helpers.mjs', ['ORD', 'RET']), 'RET');
+  assert.equal(stepOwner('steps/order.mjs', ['ORD', 'RET']), null);
+  assert.equal(stepOwner('support.mjs', ['ORD', 'RET']), null);
+  fakeRun(root, 'old', { lock: testsLock(root, 'ORD') });
+  take(root, answers(root, '佐藤', allKeep, { lock: testsLock(root, 'ORD').hash }));
+  const before = testsLock(root, 'ORD').hash;
+  write(root, 'tests/bdd/steps/RET.mjs', "import { When } from '../support.mjs';\nWhen('返品する', async () => {});\n");
+  write(root, 'tests/bdd/steps/RET/more.mjs', '// more\n');
+  assert.equal(testsLock(root, 'ORD').hash, before, 'RET\'s own steps are not part of ORD\'s lock');
+  assert.ok(testsLock(root, 'RET').files['steps/RET.mjs']);
+  assert.equal(testsLock(root, 'RET').files['steps/order.mjs'] !== undefined, true, 'shared steps are in every lock');
+  assert.deepEqual(agreementProblems(root, ord(root)), []);
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  assert.deepEqual(newRunProblems(root, ord(root), testsLock(root, 'ORD')), []);
+  // A shared file is everyone's.
+  fs.appendFileSync(path.join(root, 'tests/bdd/support.mjs'), '// changed\n');
+  assert.notEqual(testsLock(root, 'ORD').hash, before);
+});
+
+test('after the tests changed, earlier 「このままでよい」 answers are asked again instead of folded', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  let html = fs.readFileSync(renderReview(root, 'ORD', { out: 'p1.html' }).file, 'utf8');
+  assert.equal((html.match(/data-settled="1"/g) ?? []).length, 3);
+  fs.appendFileSync(path.join(root, 'tests/bdd/steps/order.mjs'), '// a step changed\n');
+  fakeRun(root, 'old');
+  html = fs.readFileSync(renderReview(root, 'ORD', { out: 'p2.html' }).file, 'utf8');
+  assert.equal((html.match(/data-settled="1"/g) ?? []).length, 0);
+  assert.match(html, /確かめるテストが変わり/);
+  // Answered on the new page, the agreement needs no override.
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+});
+
+test('plan.md: backticked ids, a BOM, decisions below the table; inventory tables per context; DDL needs the database section', () => {
+  const root = repo();
+  documents(root);
+  write(root, 'migration/survey/inventory.md', '\uFEFF# 入口の一覧\n\n## 受注\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カート | `old/cart.php` |\n\n## 出力\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/export.php` | バッチ | 受注 | 書き出し | `old/export.php` |\n');
+  write(root, 'migration/plan.md', '\uFEFF# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | `ORD` | 注文 | 受注 | `/cart.php` |\n| 2 | EXP | 書き出し | 受注 | （まだ） |\n');
+  assert.deepEqual(readPlan(root).map((f) => f.id), ['ORD', 'EXP']);
+  assert.match(approve(root, 'survey', quietly).problems.join(), /\/export\.php/);
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('（まだ）', '`/export.php`'));
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  fs.appendFileSync(path.join(root, 'migration/plan.md'), '\n## 決めたこと\n\n- 2026-12-17 EXP は後に回す\n');
+  assert.deepEqual(status(root).steps.survey.changed, [], 'a decision below the table is not a change of the survey');
+  fs.appendFileSync(path.join(root, 'migration/survey/glossary.md'), '- 受注：注文を受けること\n');
+  assert.match(status(root).next, /^survey: changed after the approval/);
+  approve(root, 'survey', quietly);
+  // The survey lists DDL: the design's database section must say how the naming rule applies.
+  write(root, 'migration/survey/database.md', fs.readFileSync(path.join(KIT, 'templates/migration/survey/database.md'), 'utf8').replace('DDL のファイル：', 'DDL のファイル：`db/schema.sql`'));
+  approve(root, 'survey', quietly);
+  write(root, 'migration/design.md', fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8').replace('<!-- 移行先のフォルダーとモジュール。', '受注モジュール <!--'));
+  assert.match(approve(root, 'design', quietly).problems.join(), /「データベース」 is still the template/);
+  write(root, 'migration/design.md', fs.readFileSync(path.join(root, 'migration/design.md'), 'utf8').replace('| （例）`sessions` |', '| `sessions` |'));
+  assert.equal(approve(root, 'design', quietly).code, 0);
+  assert.equal(approve(root, 'constructor', quietly).code, 2);
+});
+
+test('the command line works when the kit is reached through a link', { skip: process.platform === 'win32' && 'symlinks need rights on Windows' }, () => {
+  const root = repo();
+  const link = path.join(tempDir('spec-relay-link-'), 'kit');
+  fs.symlinkSync(KIT, link, 'dir');
+  const r = spawnSync(process.execPath, [path.join(link, 'scripts', 'bdd.mjs'), 'status', '--root', root], { encoding: 'utf8' });
+  assert.match(r.stdout, /ORD/);
+});
+
+test('--start: a launcher that returns 0 is waited for; a redirect is one command', async () => {
+  for (const one of ['npm start 2>&1', 'npm start > out.log 2>&1', 'php -S localhost:8080 &> log.txt']) assert.equal(chainProblem(one), null, one);
+  let calls = 0;
+  const later = async () => { calls += 1; if (calls < 4) throw new Error('not yet'); return { arrayBuffer: async () => new ArrayBuffer(0) }; };
+  const started = await startSystem(`"${process.execPath}" -e ""`, tempDir(), new URL('http://127.0.0.1:1/'), { send: later, settleMs: 0, waitMs: 10000 });
+  assert.equal(started.problem, undefined, started.problem);
+  assert.equal(typeof started.tail, 'function');
+  const failing = await startSystem(`"${process.execPath}" -e "process.exit(3)"`, tempDir(), new URL('http://127.0.0.1:1/'), { send: async () => { throw new Error('no'); }, settleMs: 0, waitMs: 10000 });
+  assert.match(failing.problem, /ended before .* answered \(exit code 3\)/);
 });
 
 const REAL = process.env.SPEC_RELAY_E2E_REAL === '1';
