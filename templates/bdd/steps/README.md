@@ -14,7 +14,9 @@ When('注文確認へ進む', async ({ page }) => {
 
 - Find elements the way a user does: `getByRole`, `getByLabel`, `getByText`.
   The old and the new system use different ids and classes.
-- A ならば step checks something with `expect`. A step that checks nothing
-  proves nothing.
+- A ならば step checks something with the `expect` of `../support.mjs` (not
+  one imported from `@playwright/test`, not `node:assert`): the kit counts
+  its calls, and `bdd.mjs gaps` lists a ならば step that made none. A step
+  that checks nothing proves nothing.
 - What differs between the two systems goes in `adapters/`, never in an `if`
   on the side.

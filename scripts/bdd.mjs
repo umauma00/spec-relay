@@ -453,7 +453,8 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   const old = readRun(root, 'old', feature.id);
   if (old && run) {
     const lines = differenceLines(compareRuns(feature, old, run));
-    if (lines.length) notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.map((l) => `    ${l}`).join('\n')}`);
+    const SHOWN = 15;
+    if (lines.length) notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.slice(0, SHOWN).map((l) => `    ${l}`).join('\n')}${lines.length > SHOWN ? `\n    … and ${lines.length - SHOWN} more` : ''}`);
   }
   return { done: problems.length === 0, problems, notices };
 }
@@ -471,8 +472,14 @@ export function ddl(root, { old = [], new: nw = [] } = {}) {
   if (!nw.length) return { code: 2, problems: ['--new FILE|FOLDER is required: the new system\'s schema (its migrations, or a dump of the test database)'] };
   const missing = [...from, ...nw].filter((p) => !fs.existsSync(path.resolve(root, p)));
   if (missing.length) return { code: 2, problems: missing.map((p) => `${p}: not found`) };
-  const result = compareDdl(readDdl(from.map((p) => path.resolve(root, p))), readDdl(nw.map((p) => path.resolve(root, p))), allowedChanges(readFile(root, 'migration/design.md') ?? ''));
-  return { code: result.problems.length ? 1 : 0, ...result };
+  const before = readDdl(from.map((p) => path.resolve(root, p)));
+  const after = readDdl(nw.map((p) => path.resolve(root, p)));
+  const warnings = [...before.warnings.map((w) => `old: ${w}`), ...after.warnings.map((w) => `new: ${w}`)];
+  // Nothing read is no answer: "every old table is there" would hold for nothing.
+  if (!before.tables.size) return { code: 2, problems: [`no CREATE TABLE could be read in ${from.join(', ')}`, ...warnings] };
+  if (!after.tables.size) return { code: 2, problems: [`no CREATE TABLE could be read in ${nw.join(', ')}`, ...warnings] };
+  const result = compareDdl(before.tables, after.tables, allowedChanges(readFile(root, 'migration/design.md') ?? ''));
+  return { code: result.problems.length ? 1 : 0, ...result, warnings, counts: { old: before.tables.size, new: after.tables.size } };
 }
 
 // --- the plan, the survey and the target design -------------------------------------
@@ -717,6 +724,7 @@ export async function main(argv) {
       const g = gaps(root, f);
       for (const e of g.entries) console.log(`  ${e.manual ? '?' : e.reached ? '✓' : '✗'}  ${e.entry}${e.manual ? ' (not an address: a person checks that a scenario covers it)' : ''}`);
       if (!g.entries.length) console.log(`  (plan.md lists no entry point for ${f.id})`);
+      for (const n of g.notes) console.log(`Note: ${n}`);
       if (g.problems.length) { say([`${f.id} leaves out:`, ...g.problems.map((p) => `  ${p}`)]); return 1; }
       console.log(`${f.id}: every entry point that is an address was reached on the old system, and every 結果 step checks something.`);
       return 0;
@@ -731,6 +739,8 @@ export async function main(argv) {
   }
   if (command === 'ddl') {
     const r = ddl(root, opts);
+    for (const w of r.code === 2 ? [] : r.warnings ?? []) console.log(`Note: ${w}`);
+    if (r.counts) console.log(`Read ${r.counts.old} table(s) of the old DDL and ${r.counts.new} of the new schema.`);
     for (const a of r.allowed ?? []) console.log(`  allowed by design.md: ${a}`);
     if (r.problems?.length) { say([r.code === 1 ? 'The new schema differs from the old DDL (design.md keeps the old names and column counts; an exception goes in its table under 「データベース」):' : '', ...r.problems.map((p) => `  ${p}`)].filter(Boolean)); return r.code; }
     console.log('The new schema keeps every old table and column by name, and the column counts.');

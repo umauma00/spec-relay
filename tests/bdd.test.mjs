@@ -674,10 +674,15 @@ test('gaps: entry points by address and method, and 結果 steps that check noth
   assert.ok(!entryPattern('/orders/*').re.test('/orders/12/lines'));
   assert.ok(entryPattern('/admin/**').re.test('/admin/a/b'));
   assert.equal(entryPattern('post /orders?x=1').method, 'POST');
+  for (const entry of ['/orders/{id}', '/orders/:id', '/orders/<id>']) assert.ok(entryPattern(entry).test({ path: '/orders/12', method: 'GET' }), entry);
+  const confirm = entryPattern('/order.do?action=confirm');
+  assert.equal(confirm.test({ path: '/order.do', query: '?action=list', method: 'GET' }), false);
+  assert.equal(confirm.test({ path: '/order.do', query: '?id=3&action=confirm', method: 'GET' }), true);
   const a = sc('A-1', [['Context', 'カートに入っている'], ['Action', '確定する'], ['Outcome', '注文が残る'], ['Outcome', '画面に出る']]);
   const b = sc('A-2', [['Action', '見る']], { tags: ['@元で未確認'] });
   const feature = { id: 'A', scenarios: [a, b] };
-  const run = trailRun('old', [[a, { visits: [{ path: '/cart' }], requests: [{ method: 'POST', path: '/orders' }], checks: [0, 0, 2, 0] }]]);
+  const run = trailRun('old', [[a, { visits: [{ path: '/cart' }, { path: '/orders' }], requests: [{ method: 'GET', path: '/cart' }, { method: 'POST', path: '/orders' }], checks: [0, 0, 2, 0] }]]);
+  // The page a POST answers with is no GET of it: only the requests carry a method.
   const g = findGaps(feature, run, ['/cart', 'POST /orders', 'GET /orders', '/admin', 'メール受信']);
   assert.deepEqual(g.entries.map((e) => [e.reached, e.manual]), [[true, false], [true, false], [false, false], [false, false], [false, true]]);
   assert.deepEqual(g.unchecked, [{ id: 'A-1', step: '画面に出る' }]);
@@ -686,6 +691,8 @@ test('gaps: entry points by address and method, and 結果 steps that check noth
   assert.match(g.problems[2], /A-1: the 結果 step 「画面に出る」 checked nothing/);
   // A failed run, or one recorded before the checks were counted, says nothing about checks.
   assert.deepEqual(findGaps(feature, trailRun('old', [[a, { checks: [] }]])).unchecked, []);
+  assert.match(findGaps(feature, trailRun('old', [[a, { checks: [1] }]])).notes[0], /A-1: 1 step\(s\) counted, 4 in the scenario/);
+  assert.match(findGaps(feature, trailRun('old', [[a, { last: 'x.jpg', visits: [] }]])).notes[0], /A-1: used a browser but recorded no screen/);
 });
 
 test('old and new side by side: screens, requests and data beyond what the steps check', () => {
@@ -698,7 +705,16 @@ test('old and new side by side: screens, requests and data beyond what the steps
   const other = trailRun('new', [[a, { visits: [{ path: '/cart', title: 'カート' }, { path: '/finish', title: '完了' }], requests: [{ method: 'GET', path: '/orders' }], data: { changes: { orders: { added: [{ no: 'A-1', total: 105 }], removed: [] } } } }]]);
   const lines = differenceLines(compareRuns(feature, oldRun, other));
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^A-1: screens \/cart→\/done \/ new \/cart→\/finish; requests only on old: POST \/orders; requests only on new: GET \/orders; data: orders added 1\/1$/);
+  // Reads (GET) are not compared: a page that became a single-page app reads through an API.
+  assert.match(lines[0], /^A-1: screens \/cart→\/done \/ new \/cart→\/finish; writes only on old: POST \/orders; data: orders added 1\/1$/);
+  // A driver that gives "100" for 100 is not a difference; a run that failed is not compared.
+  const asText = trailRun('new', [[a, { visits: oldRun.scenarios['A-1'].pickles[0].visits, requests: [{ method: 'POST', path: '/orders' }], data: { changes: { orders: { added: [{ no: 'A-1', total: '100' }], removed: [] } } } }]]);
+  assert.deepEqual(differenceLines(compareRuns(feature, oldRun, asText)), []);
+  const failed = trailRun('new', [[a, { status: 'failed', visits: [{ path: '/cart' }] }]]);
+  failed.scenarios['A-1'].pickles[0].status = 'failed';
+  const notCompared = compareRuns(feature, oldRun, failed);
+  assert.equal(notCompared[0].pickles[0].compared, false);
+  assert.deepEqual(differenceLines(notCompared), []);
   const noSnapshot = trailRun('new', [[a, { visits: oldRun.scenarios['A-1'].pickles[0].visits, requests: [{ method: 'POST', path: '/orders' }] }]]);
   assert.match(differenceLines(compareRuns(feature, oldRun, noSnapshot))[0], /data: snapshot \(old: recorded; new: no snapshot\(\)\)/);
 });
@@ -736,6 +752,19 @@ CREATE TABLE tmp (a int); DROP TABLE IF EXISTS tmp;`);
   write(root, 'new/V10__drop.sql', 'ALTER TABLE orders DROP COLUMN no;');
   assert.deepEqual(ddl(root, { new: ['new'] }).problems, ['orders.no: not in the new schema', 'orders: 2 column(s) on the old system, 1 on the new']);
   assert.equal(ddl(root, { new: ['missing'] }).code, 2);
+  // Nothing read is no pass: SQL Server writes UTF-16, Japanese names, dialects.
+  write(root, 'db/empty.sql', '-- nothing here\n');
+  assert.equal(ddl(root, { old: ['db/empty.sql'], new: ['new'] }).code, 2);
+  fs.writeFileSync(path.join(root, 'db/ssms.sql'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('CREATE TABLE [dbo].[受注] ([受注番号] int, [合計] int)\r\nGO\r\n', 'utf16le')]));
+  write(root, 'new2/V1__a.sql', 'CREATE TABLE 受注 (受注番号 int, 合計 int);');
+  assert.deepEqual(ddl(root, { old: ['db/ssms.sql'], new: ['new2'] }).problems, []);
+  const w = [];
+  const odd = parseDdl("CREATE TABLE `a` (`x` int COMMENT 'it\\'s', `y` int) ENGINE=InnoDB;\nCREATE TABLE z (q int)\n/\nIF NOT EXISTS (SELECT 1) BEGIN CREATE TABLE t (a int, b int, c int, drop_flag int) END\nGO\nALTER TABLE t DROP COLUMN b, c;\nALTER TABLE a CHANGE COLUMN x x2 int;\nCREATE TABLE copy AS SELECT * FROM a;", new Map(), w);
+  assert.deepEqual([...odd].map(([k, t]) => [k, t.columns]), [['a', ['x2', 'y']], ['z', ['q']], ['t', ['a', 'drop_flag']]]);
+  assert.match(w.join(), /CREATE TABLE copy without a column list/);
+  // A column exception names its table.
+  const taxed = compareDdl(parseDdl('CREATE TABLE orders (id int, tax int); CREATE TABLE items (id int, tax int);'), parseDdl('CREATE TABLE orders (id int); CREATE TABLE items (id int);'), allowedChanges('## データベース\n\n| a | b | c |\n|---|---|---|\n| `orders.tax` | | |\n'));
+  assert.deepEqual(taxed.problems, ['items.tax: not in the new schema', 'items: 2 column(s) on the old system, 1 on the new']);
   assert.equal(ddl(tempDir(), { new: ['x'] }).code, 2);
 });
 
@@ -802,7 +831,7 @@ test('scenarios run on the old system, go through the review page and then judge
   const page = renderReview(root, 'ORD');
   assert.equal(page.code, 0, page.problems?.join('\n'));
   const reviewHtml = fs.readFileSync(page.file, 'utf8');
-  assert.match(reviewHtml, /<svg viewBox="[^"]+" class="dia screens"[^>]*aria-label="「注文を確定する」の画面の流れ：カート、注文確認、注文完了"/);
+  assert.match(reviewHtml, /<svg viewBox="[^"]+" width="\d+" height="\d+" class="dia screens"[^>]*aria-label="「注文を確定する」の画面の流れ：カート、注文確認、注文完了"/);
   assert.match(reviewHtml, /<span class="fl-sc first" title="\/cart\.php">カート<\/span><span class="fl-to" aria-hidden="true">→<\/span><span class="fl-sc" title="\/confirm\.php">注文確認<\/span>/);
   const { chromium } = createRequire(path.join(KIT, 'templates', 'bdd', 'package.json'))('@playwright/test');
   const channel = process.env.SPEC_RELAY_E2E_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
@@ -872,7 +901,10 @@ test('scenarios run on the old system, go through the review page and then judge
     const errors = [];
     tab.on('pageerror', (e) => errors.push(e.message));
     await tab.goto(pathToFileURL(compared.file).href);
+    // The pixels of a pair are compared when it comes into view.
+    for (const pair of await tab.locator('[data-pair]').all()) await pair.scrollIntoViewIfNeeded();
     await tab.waitForFunction(() => [...document.querySelectorAll('.px')].every((x) => /違う画素 [\d.]+%/.test(x.textContent)));
+    assert.equal(await tab.locator('img[data-shot]:not([src^="data:image/jpeg;base64,"])').count(), 0);
     assert.equal(await tab.locator('.px').count(), 4);
     assert.deepEqual(errors, []);
   } finally { await viewer.close(); }

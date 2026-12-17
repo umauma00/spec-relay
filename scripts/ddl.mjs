@@ -2,36 +2,82 @@
 // old system's DDL against the new system's, for the rule in design.md that
 // the new system keeps the old table names, column names and column counts.
 //
-// It reads SQL text only (CREATE TABLE, ALTER TABLE ... ADD/DROP/RENAME
-// COLUMN, RENAME TO, DROP TABLE, in file order, the files in name order so
-// that V1__, V2__ migrations apply in turn), from MySQL, PostgreSQL, SQL
-// Server, Oracle and SQLite (sp_rename in SQL Server is not read: write the
-// renamed table or column in design.md). Names compare without quotes, brackets, schema
-// and case. Types are not compared: the same meaning has other names in
-// another database.
+// It reads SQL text only (CREATE TABLE, ALTER TABLE ... ADD/DROP/RENAME/
+// CHANGE COLUMN, RENAME TO, DROP TABLE, in file order, the files in name order
+// so that V1__, V2__ migrations apply in turn), from MySQL, PostgreSQL, SQL
+// Server, Oracle and SQLite, in UTF-8, UTF-16 (what SQL Server Management
+// Studio writes) or Shift_JIS. Names compare without quotes, brackets, schema
+// and case, Japanese names included. Types are not compared: the same meaning
+// has other names in another database. What it cannot read (CREATE TABLE ...
+// AS SELECT, LIKE, sp_rename) it names in its warnings, so that a person
+// writes those tables in design.md instead of trusting a silent pass.
 import fs from 'node:fs';
 import path from 'node:path';
 
-const unquote = (name) => String(name ?? '').trim().replace(/^[`"[]|[`"\]]$/g, '');
-// The last part of schema.table, without quotes: the name as both sides know it.
-export const bareName = (name) => {
-  const parts = String(name ?? '').trim().match(/(?:`[^`]*`|"[^"]*"|\[[^\]]*\]|[^.\s])+/g) ?? [''];
-  return unquote(parts[parts.length - 1]).toLowerCase();
+const unquote = (name) => {
+  const t = String(name ?? '').trim();
+  if (/^\[.*\]$/s.test(t)) return t.slice(1, -1).replace(/\]\]/g, ']');
+  if (/^".*"$/s.test(t)) return t.slice(1, -1).replace(/""/g, '"');
+  if (/^`.*`$/s.test(t)) return t.slice(1, -1).replace(/``/g, '`');
+  return t;
 };
-const NAME = String.raw`(?:` + '`[^`]+`' + String.raw`|"[^"]+"|\[[^\]]+\]|[\w$#]+)(?:\s*\.\s*(?:` + '`[^`]+`' + String.raw`|"[^"]+"|\[[^\]]+\]|[\w$#]+))*`;
+// One identifier: quoted (`a`, "a", [a]) or bare, Japanese letters included.
+const PART = String.raw`(?:` + '`(?:[^`]|``)+`' + String.raw`|"(?:[^"]|"")+"|\[(?:[^\]]|\]\])+\]|[\p{L}\p{N}_$#@]+)`;
+const NAME = String.raw`${PART}(?:\s*\.\s*${PART})*`;
+const parts = (name) => String(name ?? '').trim().match(new RegExp(PART, 'gu')) ?? [''];
+// The last part of schema.table, without quotes: the name as both sides know it.
+export const bareName = (name) => { const p = parts(name); return unquote(p[p.length - 1]).toLowerCase(); };
+const re = (source) => new RegExp(source, 'iu');
 
-// The text without comments and string contents (a ';' or '(' inside a default value stays harmless).
+// The text without comments and string contents (a ';' or '(' inside a
+// default value stays harmless). MySQL also escapes a quote with a backslash;
+// elsewhere a backslash is a plain letter ('C:\\data\\').
 function clean(sql) {
+  const mysql = /`|\bENGINE\s*=|\bAUTO_INCREMENT\b/i.test(sql);
   let out = '';
   for (let i = 0; i < sql.length;) {
     const c = sql[i]; const d = sql[i + 1];
     if (c === '-' && d === '-') { const j = sql.indexOf('\n', i); i = j < 0 ? sql.length : j; continue; }
-    if (c === '#' && (i === 0 || sql[i - 1] === '\n')) { const j = sql.indexOf('\n', i); i = j < 0 ? sql.length : j; continue; }
+    if (c === '#' && mysql) { const j = sql.indexOf('\n', i); i = j < 0 ? sql.length : j; continue; }
     if (c === '/' && d === '*') { const j = sql.indexOf('*/', i + 2); i = j < 0 ? sql.length : j + 2; continue; }
-    if (c === "'") { let j = i + 1; while (j < sql.length && !(sql[j] === "'" && sql[j + 1] !== "'")) j += sql[j] === "'" ? 2 : 1; out += "''"; i = j + 1; continue; }
+    if (c === "'") {
+      let j = i + 1;
+      for (; j < sql.length; j += 1) {
+        if (mysql && sql[j] === '\\') { j += 1; continue; }
+        if (sql[j] === "'") { if (sql[j + 1] === "'") { j += 1; continue; } break; }
+      }
+      out += "''"; i = j + 1; continue;
+    }
     out += c; i += 1;
   }
   return out;
+}
+
+// A statement that starts a new object (never a column that happens to be called "drop").
+const OBJECT = String.raw`(?:CREATE|ALTER|DROP)\s+(?:[A-Za-z]+\s+){0,3}(?:TABLE|INDEX|VIEW|SEQUENCE|PROCEDURE|PROC|FUNCTION|TRIGGER|SCHEMA|DATABASE|TYPE)\b`;
+// The statements: split at ';', at a GO or a lone '/' line (SQL Server,
+// SQL*Plus), and before CREATE, ALTER and DROP at the start of a line (a
+// script without separators; a CREATE inside IF ... BEGIN ... END).
+function statements(text) {
+  return text
+    .replace(/^\s*(?:GO|\/)\s*$/gim, ';')
+    .replace(/\bBEGIN\s+(?=(?:CREATE|ALTER|DROP)\s)/gi, ';')
+    .replace(new RegExp(`^(?=[ \\t]*${OBJECT})`, 'gim'), ';')
+    .split(';')
+    .map((st) => st.trim().replace(/^BEGIN\s+/i, '').replace(/\s+END$/i, ''))
+    .filter(Boolean);
+}
+
+// Decodes a definition file: UTF-8, UTF-16 with or without a BOM, or Shift_JIS.
+export function decodeSql(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return new TextDecoder('utf-8').decode(bytes.subarray(3));
+  const head = bytes.subarray(0, 4000);
+  const zeros = head.filter((b) => b === 0).length;
+  if (head.length && zeros > head.length / 4) return new TextDecoder(head[0] === 0 ? 'utf-16be' : 'utf-16le').decode(bytes);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* not UTF-8 */ }
+  try { return new TextDecoder('shift_jis').decode(bytes); } catch { return new TextDecoder('utf-8').decode(bytes); }
 }
 
 // The parts of a column list, split at the commas outside parentheses.
@@ -46,48 +92,62 @@ function topLevel(body) {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
-const columnName = (def) => bareName(def.match(/^(`[^`]+`|"[^"]+"|\[[^\]]+\]|[^\s(]+)/)?.[1] ?? '');
+const columnName = (def) => bareName(def.match(new RegExp(`^${PART}`, 'u'))?.[0] ?? '');
 const CONSTRAINT = /^(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE(?:\s+(?:KEY|INDEX))?\s*[(`"[\w]|UNIQUE\s*\(|KEY|INDEX|FULLTEXT|SPATIAL|CHECK|EXCLUDE|PERIOD\s+FOR)\b/i;
 
-// The tables of SQL text: Map(name -> { name, columns: [names] }), applied in order.
-export function parseDdl(sql, tables = new Map()) {
+// The tables of SQL text: Map(name -> { name, columns: [names] }), applied in
+// order; what could not be read goes in `warnings`.
+export function parseDdl(sql, tables = new Map(), warnings = []) {
   const text = clean(String(sql ?? '').replace(/^\uFEFF/, ''));
-  for (const raw of text.split(/;|^\s*GO\s*$/im)) {
-    const st = raw.trim();
-    if (!st) continue;
-    let m = st.match(new RegExp(String.raw`^CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL\s+|LOCAL\s+)?(?:TEMPORARY|TEMP)\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(${NAME})\s*\(`, 'i'));
-    if (m) {
-      const open = st.indexOf('(', m.index + m[0].length - 1);
+  for (const st of statements(text)) {
+    let m = st.match(re(String.raw`^CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:GLOBAL\s+|LOCAL\s+|PRIVATE\s+)?(?:TEMPORARY|TEMP)\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(${NAME})\s*(\(|\S)`));
+    if (m && m[2] === '(') {
+      const open = m.index + m[0].length - 1;
       let depth = 0; let end = -1;
       for (let i = open; i < st.length; i += 1) { if (st[i] === '(') depth += 1; if (st[i] === ')') { depth -= 1; if (depth === 0) { end = i; break; } } }
-      const body = st.slice(open + 1, end < 0 ? st.length : end);
-      const columns = topLevel(body).filter((p) => !CONSTRAINT.test(p)).map(columnName);
-      tables.set(bareName(m[1]), { name: unquote(m[1].split('.').pop()), columns: columns.filter(Boolean) });
+      const defs = topLevel(st.slice(open + 1, end < 0 ? st.length : end));
+      if (defs.some((d) => /^LIKE\s/i.test(d))) { warnings.push(`CREATE TABLE ${unquote(parts(m[1]).pop())} (LIKE ...) not read: write its columns in design.md`); continue; }
+      const columns = defs.filter((d) => !CONSTRAINT.test(d)).map(columnName).filter(Boolean);
+      tables.set(bareName(m[1]), { name: unquote(parts(m[1]).pop()), columns });
       continue;
     }
-    m = st.match(new RegExp(String.raw`^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${NAME}(?:\s*,\s*${NAME})*)`, 'i'));
-    if (m) { for (const t of m[1].split(',')) tables.delete(bareName(t)); continue; }
-    m = st.match(new RegExp(String.raw`^(?:ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+RENAME\s+TO\s+(${NAME})|RENAME\s+TABLE\s+(${NAME})\s+TO\s+(${NAME}))`, 'i'));
-    if (m && (m[1] || m[3])) {
+    if (m) { warnings.push(`CREATE TABLE ${unquote(parts(m[1]).pop())} without a column list (AS SELECT, LIKE, PARTITION OF) not read: write its columns in design.md`); continue; }
+    m = st.match(re(String.raw`^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${NAME}(?:\s*,\s*${NAME})*)`));
+    if (m) { for (const t of m[1].split(/\s*,\s*/)) tables.delete(bareName(t)); continue; }
+    m = st.match(re(String.raw`^(?:ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+RENAME\s+TO\s+(${NAME})|RENAME\s+TABLE\s+(${NAME})\s+TO\s+(${NAME}))`));
+    if (m) {
       const from = bareName(m[1] ?? m[3]); const to = m[2] ?? m[4];
       const t = tables.get(from);
-      if (t) { tables.delete(from); tables.set(bareName(to), { ...t, name: unquote(to.split('.').pop()) }); }
+      if (t) { tables.delete(from); tables.set(bareName(to), { ...t, name: unquote(parts(to).pop()) }); }
       continue;
     }
-    m = st.match(new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+([\s\S]+)$`, 'i'));
+    if (/^EXEC(?:UTE)?\s+sp_rename\b/i.test(st)) { warnings.push('sp_rename not read: write the renamed table or column in design.md'); continue; }
+    m = st.match(re(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+([\s\S]+)$`));
     if (m) {
       const t = tables.get(bareName(m[1]));
       if (!t) continue;
+      // T-SQL lists several columns after one ADD or DROP COLUMN: "DROP COLUMN a, b".
+      let last = null;
       for (const action of topLevel(m[2])) {
-        let a = action.match(new RegExp(String.raw`^RENAME\s+(?:COLUMN\s+)?(${NAME})\s+TO\s+(${NAME})`, 'i'));
-        if (a) { t.columns = t.columns.map((c) => (c === bareName(a[1]) ? bareName(a[2]) : c)); continue; }
-        a = action.match(new RegExp(String.raw`^DROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(${NAME})`, 'i'));
-        if (a && !/^DROP\s+(?:CONSTRAINT|PRIMARY|FOREIGN|INDEX|KEY|CHECK|DEFAULT)\b/i.test(action)) { t.columns = t.columns.filter((c) => c !== bareName(a[1])); continue; }
+        let a = action.match(re(String.raw`^RENAME\s+(?:COLUMN\s+)?(${NAME})\s+TO\s+(${NAME})`));
+        if (a) { t.columns = t.columns.map((c) => (c === bareName(a[1]) ? bareName(a[2]) : c)); last = null; continue; }
+        a = action.match(re(String.raw`^CHANGE\s+(?:COLUMN\s+)?(${PART})\s+(${PART})`));
+        if (a) { t.columns = t.columns.map((c) => (c === bareName(a[1]) ? bareName(a[2]) : c)); last = null; continue; }
+        if (/^DROP\s+(?:CONSTRAINT|PRIMARY|FOREIGN|INDEX|KEY|CHECK|DEFAULT|PERIOD)\b/i.test(action)) { last = null; continue; }
+        a = action.match(re(String.raw`^DROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(${NAME})`));
+        if (a) { t.columns = t.columns.filter((c) => c !== bareName(a[1])); last = 'drop'; continue; }
         a = action.match(/^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([\s\S]+)$/i);
-        if (a && !CONSTRAINT.test(a[1].trim())) {
+        if (a) {
+          last = null;
+          if (CONSTRAINT.test(a[1].trim())) continue;
           const inner = a[1].trim().replace(/^\(([\s\S]*)\)$/, '$1');
           for (const def of topLevel(inner)) if (!CONSTRAINT.test(def)) { const c = columnName(def); if (c && !t.columns.includes(c)) t.columns.push(c); }
+          last = 'add';
+          continue;
         }
+        if (/^(?:ALTER|MODIFY)\b/i.test(action)) { last = null; continue; }
+        if (last === 'drop') { const c = columnName(action); t.columns = t.columns.filter((x) => x !== c); continue; }
+        if (last === 'add' && !CONSTRAINT.test(action)) { const c = columnName(action); if (c && !t.columns.includes(c)) t.columns.push(c); }
       }
     }
   }
@@ -104,10 +164,22 @@ export function sqlFiles(where) {
   return out;
 }
 
+// Every table of the files: { tables, warnings }.
 export function readDdl(paths) {
   const tables = new Map();
-  for (const p of paths) for (const f of sqlFiles(p)) parseDdl(fs.readFileSync(f, 'utf8'), tables);
-  return tables;
+  const warnings = [];
+  for (const p of paths) {
+    for (const f of sqlFiles(p)) {
+      const text = decodeSql(fs.readFileSync(f));
+      const said = (text.match(/\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:\w+\s+)?TABLE\b/gi) ?? []).length;
+      const before = tables.size;
+      const mine = [];
+      parseDdl(text, tables, mine);
+      warnings.push(...mine.map((w) => `${path.basename(f)}: ${w}`));
+      if (said && tables.size - before < said - mine.length && tables.size === before) warnings.push(`${path.basename(f)}: ${said} CREATE TABLE in the file, none read`);
+    }
+  }
+  return { tables, warnings };
 }
 
 // The exceptions design.md allows, from its table under 「## データベース」:
@@ -133,21 +205,29 @@ export function allowedChanges(designText) {
   return { gone, added };
 }
 
-// What differs by name: { problems: [lines], allowed: [lines], tables: { old, new } }.
+// What differs by name: { problems: [lines], allowed: [lines] }.
+// An exception names a table (`orders`, `dbo.orders`) or one column of one
+// table (`orders.tax`): a bare column name never excuses every table.
 export function compareDdl(oldTables, newTables, allowed = { gone: new Set(), added: new Set() }) {
   const problems = []; const ok = [];
   const say = (allowedHere, line) => (allowedHere ? ok : problems).push(line);
+  const known = new Set([...oldTables.keys(), ...newTables.keys()]);
+  const split = (entry) => entry.match(new RegExp(PART, 'gu'))?.map((x) => unquote(x).toLowerCase()) ?? [];
+  const tableIn = (set, table) => [...set].some((e) => { const p = split(e); return p[p.length - 1] === table && (p.length === 1 || !known.has(p[p.length - 2])); });
+  const columnIn = (set, table, column) => [...set].some((e) => { const p = split(e); return p.length >= 2 && p[p.length - 2] === table && p[p.length - 1] === column; });
+  const rule = (set) => ({ has: (k) => (k.includes('.') ? columnIn(set, ...k.split('.')) : tableIn(set, k)) });
+  const may = { gone: rule(allowed.gone), added: rule(allowed.added) };
   for (const [key, t] of oldTables) {
     const n = newTables.get(key);
-    if (!n) { say(allowed.gone.has(key), `table ${t.name}: not in the new schema`); continue; }
-    for (const c of t.columns) if (!n.columns.includes(c)) say(allowed.gone.has(`${key}.${c}`) || allowed.gone.has(c), `${t.name}.${c}: not in the new schema`);
-    for (const c of n.columns) if (!t.columns.includes(c)) say(allowed.added.has(`${key}.${c}`) || allowed.added.has(c), `${t.name}.${c}: only in the new schema`);
+    if (!n) { say(may.gone.has(key), `table ${t.name}: not in the new schema`); continue; }
+    for (const c of t.columns) if (!n.columns.includes(c)) say(may.gone.has(`${key}.${c}`), `${t.name}.${c}: not in the new schema`);
+    for (const c of n.columns) if (!t.columns.includes(c)) say(may.added.has(`${key}.${c}`), `${t.name}.${c}: only in the new schema`);
     if (t.columns.length !== n.columns.length) {
-      const explained = t.columns.filter((c) => !n.columns.includes(c)).every((c) => allowed.gone.has(`${key}.${c}`) || allowed.gone.has(c))
-        && n.columns.filter((c) => !t.columns.includes(c)).every((c) => allowed.added.has(`${key}.${c}`) || allowed.added.has(c));
+      const explained = t.columns.filter((c) => !n.columns.includes(c)).every((c) => may.gone.has(`${key}.${c}`))
+        && n.columns.filter((c) => !t.columns.includes(c)).every((c) => may.added.has(`${key}.${c}`));
       say(explained, `${t.name}: ${t.columns.length} column(s) on the old system, ${n.columns.length} on the new`);
     }
   }
-  for (const [key, n] of newTables) if (!oldTables.has(key)) say(allowed.added.has(key), `table ${n.name}: only in the new schema`);
+  for (const [key, n] of newTables) if (!oldTables.has(key)) say(may.added.has(key), `table ${n.name}: only in the new schema`);
   return { problems, allowed: ok };
 }

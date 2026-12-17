@@ -66,12 +66,15 @@ export function featureFlow(feature, run) {
   };
 }
 
-const W = 196; const H = 54; const GX = 28; const GY = 46; const PAD = 16;
+const W = 196; const H = 54; const GX = 28; const GY = 46; const PAD = 16; const SIDE = 56;
 const cut = (text, n) => { const chars = [...String(text ?? '')]; return chars.length > n ? `${chars.slice(0, n - 1).join('')}…` : chars.join(''); };
 
-// The screen flow as an SVG, top to bottom: each screen in the row after the
-// screens that lead to it (in the order the scenarios first reach them), a
-// move back up drawn dashed on the right. Returns '' when there is no screen.
+// The screen flow as an SVG at its own size (the page scrolls it sideways on a
+// phone rather than shrinking the words): each screen in the row after the
+// screens that lead to it, in the order the scenarios first reach them. A move
+// to the next row goes straight down; one that skips rows goes round the left;
+// a move back up or across a row goes round the right, dashed. Returns ''
+// when there is no screen.
 export function flowSvg(flow, { label = '画面の流れ' } = {}) {
   const { nodes, edges } = flow;
   if (!nodes.length) return '';
@@ -83,31 +86,43 @@ export function flowSvg(flow, { label = '画面の流れ' } = {}) {
   }
   const rows = [];
   for (const n of nodes) (rows[row.get(n.path)] ??= []).push(n);
-  const width = Math.max(...rows.map((r) => r.length)) * (W + GX) - GX + PAD * 2 + 40;
+  const inner = Math.max(...rows.map((r) => r.length)) * (W + GX) - GX;
+  const width = SIDE + inner + SIDE + PAD * 2;
   const at = new Map();
   rows.forEach((r, y) => r.forEach((n, x) => {
-    const left = PAD + (width - PAD * 2 - 40 - (r.length * (W + GX) - GX)) / 2 + x * (W + GX);
+    const left = PAD + SIDE + (inner - (r.length * (W + GX) - GX)) / 2 + x * (W + GX);
     at.set(n.path, { x: left, y: PAD + y * (H + GY) });
   }));
   const height = PAD * 2 + rows.length * (H + GY) - GY;
+  let lefts = 0; let rights = 0;
   const lines = edges.map((e) => {
     const a = at.get(e.from); const b = at.get(e.to);
     const names = `<title>${esc(e.scenarios.join('、'))}</title>`;
-    if (order.get(e.from) < order.get(e.to) && row.get(e.from) < row.get(e.to)) {
+    const down = order.get(e.from) < order.get(e.to) && row.get(e.from) < row.get(e.to);
+    if (down && row.get(e.to) - row.get(e.from) === 1) {
       const x1 = a.x + W / 2; const y1 = a.y + H; const x2 = b.x + W / 2; const y2 = b.y;
       const my = (y1 + y2) / 2;
       return `<path d="M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2 - 2}" class="d-line" marker-end="url(#fh)">${names}</path>`;
     }
-    // Back, or across the same row: around the right side.
-    const x1 = a.x + W; const y1 = a.y + H / 2; const x2 = b.x + W; const y2 = b.y + H / 2;
-    const bend = Math.max(x1, x2) + 30;
+    if (down) {
+      // Past the rows between: round the left, so it is not read as the chain.
+      const k = lefts++; const shift = (k % 3 - 1) * 8;
+      const x1 = a.x; const y1 = a.y + H / 2 + shift; const x2 = b.x; const y2 = b.y + H / 2 + shift;
+      const bend = Math.max(4, PAD + SIDE - 18 - (k % 3) * 12);
+      return `<path d="M${x1} ${y1} C${bend} ${y1} ${bend} ${y2} ${x2 - 2} ${y2}" class="d-line" marker-end="url(#fh)">${names}</path>`;
+    }
+    // Back, or across the same row: round the right, dashed.
+    const k = rights++; const shift = (k % 3 - 1) * 8;
+    const x1 = a.x + W; const y1 = a.y + H / 2 + shift; const x2 = b.x + W; const y2 = b.y + H / 2 - shift;
+    const bend = Math.min(width - 4, Math.max(x1, x2) + 22 + (k % 3) * 12);
     return `<path d="M${x1} ${y1} C${bend} ${y1} ${bend} ${y2} ${x2 + 2} ${y2}" class="d-line dash" marker-end="url(#fh)">${names}</path>`;
   }).join('');
   const boxes = nodes.map((n) => {
     const { x, y } = at.get(n.path);
     return `<g><title>${esc(`${n.title || n.path}（${n.path}）：${n.scenarios.join('、')}`)}</title><rect x="${x}" y="${y}" width="${W}" height="${H}" rx="3" class="d-box${n.starts ? ' main' : ''}"/><text x="${x + 12}" y="${y + 23}" class="d-name">${esc(cut(n.title || n.path, 12))}</text><text x="${x + 12}" y="${y + 43}" class="d-id">${esc(cut(n.path, 26))}</text></g>`;
   }).join('');
-  return `<svg viewBox="0 0 ${Math.round(width)} ${Math.round(height)}" class="dia screens" role="img" aria-label="${esc(label)}：${esc(nodes.map((n) => n.title || n.path).join('、'))}"><defs><marker id="fh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="d-head"/></marker></defs>${lines}${boxes}</svg>`;
+  const w = Math.round(width); const h = Math.round(height);
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="dia screens" role="img" aria-label="${esc(label)}：${esc(nodes.map((n) => n.title || n.path).join('、'))}"><defs><marker id="fh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="d-head"/></marker></defs>${lines}${boxes}</svg>`;
 }
 
 // The distinct screen flows of a scenario's runs (an outline's examples may
@@ -127,35 +142,50 @@ export function scenarioFlows(r) {
 // --- gaps -----------------------------------------------------------------------------
 
 const METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i;
-// An entry of plan.md as an address pattern, or null when it is not one (a batch, a mail).
+// An entry of plan.md as an address pattern, or null when it is not one (a
+// batch, a mail). `*` is one part of a path, `**` any number; {id}, :id and
+// <id> are one part too. A query in the entry (?action=confirm) must be in the
+// request as written.
 export function entryPattern(entry) {
   const text = String(entry ?? '').trim();
   const method = text.match(METHOD)?.[1]?.toUpperCase() ?? null;
-  const where = text.replace(METHOD, '').split(/[?#]/)[0].trim();
+  const [where, query = ''] = text.replace(METHOD, '').split('#')[0].trim().split('?');
   if (!where.startsWith('/')) return null;
-  const re = new RegExp(`^${where.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*')}/?$`, 'i');
-  return { method, re };
+  const glob = where
+    .replace(/\{[^/}]+\}|<[^/>]+>|(?<=\/):[^/]+/g, '\u0001')
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*').replace(/\u0001/g, '[^/]+');
+  const re = new RegExp(`^${glob}/?$`, 'i');
+  const params = [...new URLSearchParams(query)];
+  const queryOk = (search) => { const got = new URLSearchParams(search ?? ''); return params.every(([k, v]) => got.getAll(k).includes(v)); };
+  return { method, re, test: (x) => re.test(x.path) && queryOk(x.query) && (!method || method === String(x.method ?? '').toUpperCase()) };
 }
 
 // What the scenarios of a feature leave out: { entries: [{ entry, reached, manual }], unchecked: [{ id, step }], problems }.
 // `entries` are the feature's entry points from plan.md.
 export function findGaps(feature, oldRun, entries = []) {
   const runs = current(feature, oldRun);
-  const seen = runs.flatMap(({ r }) => (r.pickles ?? []).flatMap((p) => [...(p.visits ?? []).map((v) => ({ method: 'GET', path: v.path })), ...(p.requests ?? [])]));
+  // The requests the browser sent, with their method; a screen a single-page
+  // app shows without a request counts for an entry that names no method.
+  const sent = runs.flatMap(({ r }) => (r.pickles ?? []).flatMap((p) => p.requests ?? []));
+  const shown = runs.flatMap(({ r }) => (r.pickles ?? []).flatMap((p) => p.visits ?? []));
   const notRun = feature.scenarios.filter((s) => excludedOn(s, 'old'));
   const entryRows = entries.map((entry) => {
     const pattern = entryPattern(entry);
     if (!pattern) return { entry, reached: false, manual: true };
-    const reached = seen.some((x) => pattern.re.test(x.path) && (!pattern.method || pattern.method === String(x.method).toUpperCase()));
+    const reached = sent.some(pattern.test) || (!pattern.method && shown.some((v) => pattern.test({ ...v, method: null })));
     return { entry, reached, manual: false };
   });
   // A 結果 step that made no check passes on any system.
   const unchecked = [];
+  const notes = [];
   for (const { s, r } of runs) {
     const kinds = stepKinds(s);
     const empty = new Set();
     for (const p of r.pickles ?? []) {
-      if (p.status !== 'passed' || !Array.isArray(p.checks) || p.checks.length !== kinds.length) continue;
+      if (p.last && !(p.visits ?? []).length) notes.push(`${s.id}: used a browser but recorded no screen of the system (did it go to another address than --base?)`);
+      if (p.status !== 'passed' || !Array.isArray(p.checks)) continue;
+      if (p.checks.length !== kinds.length) { notes.push(`${s.id}: ${p.checks.length} step(s) counted, ${kinds.length} in the scenario; its checks were not compared (run it again with this kit's support.mjs)`); continue; }
       kinds.forEach((k, i) => { if (k.kind === 'Outcome' && !p.checks[i]) empty.add(k.text); });
     }
     for (const step of empty) unchecked.push({ id: s.id, step });
@@ -167,13 +197,15 @@ export function findGaps(feature, oldRun, entries = []) {
   }
   for (const u of unchecked) problems.push(`${u.id}: the 結果 step 「${u.step}」 checked nothing (no expect), so it passes on any system; make its step definition check what it says`);
   if (!runs.length) problems.push(`${feature.id}: no run on the old system for the scenarios as they are now`);
-  return { entries: entryRows, unchecked, problems };
+  return { entries: entryRows, unchecked, problems, notes: [...new Set(notes)] };
 }
 
 // --- the old and the new run ------------------------------------------------------------
 
 const lowerKeys = (row) => (row && typeof row === 'object' && !Array.isArray(row) ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v])) : row);
-const rowKey = (row) => { const r = lowerKeys(row); return JSON.stringify(r && typeof r === 'object' ? Object.keys(r).sort().map((k) => [k, r[k]]) : r); };
+// A number the database driver gives as text ("10") is the same value as 10.
+const plain = (v) => (v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
+const rowKey = (row) => { const r = lowerKeys(row); return JSON.stringify(r && typeof r === 'object' ? Object.keys(r).sort().map((k) => [k, plain(r[k])]) : plain(r)); };
 const tally = (rows) => { const m = new Map(); for (const row of rows ?? []) { const k = rowKey(row); m.set(k, (m.get(k) ?? 0) + 1); } return m; };
 const sameTally = (a, b) => a.size === b.size && [...a].every(([k, n]) => b.get(k) === n);
 
@@ -195,7 +227,9 @@ export function dataDifferences(oldData, newData) {
   return out;
 }
 
-const requestSet = (p) => [...new Set((p?.requests ?? []).map((q) => `${q.method} ${q.path}`))];
+// What the browser asked the system to change: reads (GET) differ whenever a
+// page becomes a single-page app with an API, so only the writes compare.
+const requestSet = (p) => [...new Set((p?.requests ?? []).filter((q) => !['GET', 'HEAD', 'OPTIONS'].includes(String(q.method).toUpperCase())).map((q) => `${q.method} ${q.path}`))];
 
 // Each scenario's runs on both systems side by side, with what differs beyond
 // the steps' own checks: [{ s, pickles: [{ values, old, new, flow, requests, data, differs }] }].
@@ -209,15 +243,17 @@ export function compareRuns(feature, oldRun, newRun) {
       const po = o?.pickles?.find((p) => p.line === sp.line) ?? null;
       const pn = n?.pickles?.find((p) => p.line === sp.line) ?? null;
       const fo = screenFlow(po); const fn = screenFlow(pn);
-      const flow = po && pn && !excludedOn(s, 'old') ? {
+      // Only two runs that both passed: a failure stops the run early, and the run says why.
+      const both = Boolean(po && pn && po.status === 'passed' && pn.status === 'passed' && !excludedOn(s, 'old'));
+      const flow = both ? {
         paths: fo.map((f) => f.path).join(' → ') !== fn.map((f) => f.path).join(' → '),
-        titles: fo.length === fn.length && fo.some((f, i) => (f.title || '') !== (fn[i].title || '')),
+        titles: fo.length === fn.length && fo.some((f, i) => f.title && fn[i].title && f.title !== fn[i].title),
       } : { paths: false, titles: false };
       const ro2 = requestSet(po); const rn2 = requestSet(pn);
-      const requests = po && pn && !excludedOn(s, 'old') ? { onlyOld: ro2.filter((x) => !rn2.includes(x)), onlyNew: rn2.filter((x) => !ro2.includes(x)) } : { onlyOld: [], onlyNew: [] };
-      const data = po && pn && !excludedOn(s, 'old') ? dataDifferences(po.data, pn.data) : [];
+      const requests = both ? { onlyOld: ro2.filter((x) => !rn2.includes(x)), onlyNew: rn2.filter((x) => !ro2.includes(x)) } : { onlyOld: [], onlyNew: [] };
+      const data = both ? dataDifferences(po.data, pn.data) : [];
       const differs = flow.paths || flow.titles || requests.onlyOld.length > 0 || requests.onlyNew.length > 0 || data.length > 0;
-      return { values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, flow, requests, data, differs };
+      return { values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both, flow, requests, data, differs };
     });
     out.push({ s, old: o, new: n, pickles });
   }
@@ -234,8 +270,8 @@ export function differenceLines(compared) {
       const what = [
         p.flow.paths && `screens ${p.oldFlow.map((f) => f.path).join('→') || '(none)'} / new ${p.newFlow.map((f) => f.path).join('→') || '(none)'}`,
         p.flow.titles && 'screen titles',
-        p.requests.onlyOld.length && `requests only on old: ${p.requests.onlyOld.join(', ')}`,
-        p.requests.onlyNew.length && `requests only on new: ${p.requests.onlyNew.join(', ')}`,
+        p.requests.onlyOld.length && `writes only on old: ${p.requests.onlyOld.join(', ')}`,
+        p.requests.onlyNew.length && `writes only on new: ${p.requests.onlyNew.join(', ')}`,
         p.data.length && `data: ${p.data.map((d) => (d.what === 'snapshot' ? `snapshot (old: ${d.old}; new: ${d.new})` : `${d.table} ${d.what} ${d.old.length}/${d.new.length}`)).join(', ')}`,
       ].filter(Boolean);
       lines.push(`${c.s.id}${where}: ${what.join('; ')}`);

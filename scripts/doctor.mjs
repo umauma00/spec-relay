@@ -319,7 +319,7 @@ export function checkSetup(ctx) {
     results.push({
       id: 'bdd-support', level: 'warn',
       message: ctx.t('tests/bdd/support.mjs が、このキットの版のものと違います。', 'tests/bdd/support.mjs differs from the one of this kit version.'),
-      fix: ctx.t(`キットの templates/bdd/support.mjs で置き換えてください。テストが変わるので、どの機能も元のシステムで実行し直します（docs/UPGRADING.md）。`, 'Replace it with the kit\'s templates/bdd/support.mjs. The tests change, so every feature runs on the old system again (docs/UPGRADING.md).'),
+      fix: ctx.t(`差分を見てから、キットの templates/bdd/support.mjs で置き換えてください。テストが変わるので、どの機能も元のシステムで実行し直します（docs/UPGRADING.md）。`, 'Look at the difference, then replace it with the kit\'s templates/bdd/support.mjs. The tests change, so every feature runs on the old system again (docs/UPGRADING.md).'),
     });
   }
   const sourceRoot = String(config.sourceRoot || '.');

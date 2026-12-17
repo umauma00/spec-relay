@@ -424,8 +424,7 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    Working in parallel). `adapters/new.mjs` gets the twin of every function
    in `adapters/old.mjs`, `snapshot()` included, with the same table and column
    names; `paths.json` lists every path the new system changed, form targets
-   and redirects too, so that the runs compare screen by screen (see
-   It never changes the feature files, the steps,
+   and redirects too, so that the runs compare screen by screen. It never changes the feature files, the steps,
    `adapters/old.mjs` or anything else in `tests/bdd/`: they are what the
    business agreed to. A change the skeleton needs (a shared table, a build
    setting) goes in its report, and you give it to the task that holds the

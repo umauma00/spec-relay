@@ -136,7 +136,7 @@ table.decide{border-collapse:collapse;font-size:16px}
 .fl-sc.first{background:var(--ai-bg);border-color:var(--ai)}
 .fl-to{color:var(--ink2)}
 .fl-when{font:12px var(--mono);color:var(--ink2);margin-right:6px}
-.dia.screens{max-width:720px;min-width:300px}
+.dia.screens{width:auto;max-width:none;height:auto}
 .ev{border-top:1px solid var(--hair);padding-top:10px;margin-bottom:16px}
 .ev-h{font:600 14px var(--ui);margin-bottom:8px}
 .ev-h small{font-weight:400;color:var(--ink2);margin-left:8px}

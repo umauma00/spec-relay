@@ -247,7 +247,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
 <nav class="toc" aria-label="シナリオの一覧"><div class="toc-h">シナリオ <span id="left"></span></div><ol>${toc}</ol></nav>
 <main>
 <div class="filter"><label><input type="checkbox" id="only-open"> まだ答えていないシナリオだけ表示</label></div>
-${screens ? `<section class="block" aria-labelledby="flow-h"><h2 id="flow-h">画面の流れ</h2><p class="note">いまのシステムでシナリオを動かしたときに通った画面です。色の付いた枠は、シナリオが始まる画面です。点線は前の画面に戻る動きです。</p><div class="scroll">${screens}</div></section>` : ''}
+${screens ? `<section class="block" aria-labelledby="flow-h"><h2 id="flow-h">画面の流れ</h2><p class="note">いまのシステムでシナリオを動かしたときに通った画面です。色の付いた枠は、シナリオが始まる画面です。点線は前の画面に戻る動きです。画面が多いときは横にずらして見られます。</p><div class="scroll">${screens}</div></section>` : ''}
 <section id="scenarios" aria-label="決まりとシナリオ">${groups}</section>
 <section class="block" aria-labelledby="miss-h"><h2 id="miss-h">書かれていない動きはありますか</h2><p class="note">例外的な使い方、月末や年度末だけの動き、ほかの部署の使い方など、上にない動きをご存じでしたらお書きください。</p><textarea id="missing" rows="4" aria-labelledby="miss-h"></textarea></section>
 ${terms.length ? `<section class="block" aria-labelledby="gl-h"><h2 id="gl-h">用語</h2><dl class="glossary">${terms.map(([t, d]) => `<div><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join('')}</dl></section>` : ''}

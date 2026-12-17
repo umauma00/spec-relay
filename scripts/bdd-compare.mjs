@@ -35,8 +35,12 @@ table{border-collapse:collapse;font-size:13px;margin:4px 0}td,th{border:1px soli
 .shots figure{margin:0}.shots img,.shots canvas{width:100%;border:1px solid var(--hair);display:block}.shots figcaption{font-size:12px;color:var(--ink2)}
 .none{color:var(--ink2)}`;
 
-// Compares the pixels of the two last screens in the browser (nothing to install).
-const JS = `for (const fig of document.querySelectorAll('[data-pair]')) {
+// Puts each screenshot in once (the file holds each image one time), and
+// compares the pixels of the two last screens in the browser when the pair
+// comes into view (nothing to install, no work for pairs nobody looks at).
+const JS = `const shots = JSON.parse(document.getElementById('shots').textContent);
+for (const img of document.querySelectorAll('img[data-shot]')) img.src = shots[img.dataset.shot];
+const compare = (fig) => {
   const [a, b] = fig.querySelectorAll('img');
   const canvas = fig.querySelector('canvas'); const note = fig.querySelector('.px');
   const go = () => {
@@ -56,7 +60,12 @@ const JS = `for (const fig of document.querySelectorAll('[data-pair]')) {
     note.textContent = '違う画素 ' + (100 * n / (w * h)).toFixed(1) + '%' + (a.naturalWidth !== b.naturalWidth || a.naturalHeight !== b.naturalHeight ? '（大きさが違います）' : '');
   };
   a.addEventListener('load', go); b.addEventListener('load', go); go();
-}`;
+};
+const pairs = document.querySelectorAll('[data-pair]');
+if ('IntersectionObserver' in window) {
+  const seen = new IntersectionObserver((list) => { for (const e of list) if (e.isIntersecting) { seen.unobserve(e.target); compare(e.target); } }, { rootMargin: '400px' });
+  for (const fig of pairs) seen.observe(fig);
+} else for (const fig of pairs) compare(fig);`;
 
 // The new system's own path where paths.json maps it, the old path beside it.
 const flowLine = (flow) => (flow.length ? `<div class="flow">${flow.map((f, i) => `${i ? '<i>→</i>' : ''}<span title="${esc(f.path)}">${esc(f.title || f.path)} <code>${esc(f.actual ?? f.path)}</code>${f.actual ? ` <small>（元の <code>${esc(f.path)}</code>）</small>` : ''}</span>`).join('')}</div>` : '<div class="none">画面なし</div>');
@@ -77,7 +86,15 @@ export function renderCompare(root, id, { out } = {}) {
   if (!oldRun || !newRun) return { code: 1, problems: [`${id}: run it on ${!oldRun ? 'the old' : 'the new'} system first (bdd.mjs run ${!oldRun ? 'old' : 'new'} --feature ${id})`] };
   const compared = compareRuns(feature, oldRun, newRun);
   const images = { old: runImages(root, 'old', id), new: runImages(root, 'new', id) };
-  const img = (side, file) => { if (!file) return null; try { return `data:image/jpeg;base64,${fs.readFileSync(path.join(images[side], path.basename(file))).toString('base64')}`; } catch { return null; } };
+  const shotKeys = new Map();
+  const img = (side, file) => {
+    if (!file) return null;
+    const id = `${side}/${path.basename(file)}`;
+    if (!shotKeys.has(id)) {
+      try { shotKeys.set(id, { key: `s${shotKeys.size + 1}`, uri: `data:image/jpeg;base64,${fs.readFileSync(path.join(images[side], path.basename(file))).toString('base64')}` }); } catch { return null; }
+    }
+    return shotKeys.get(id).key;
+  };
   const status = (r) => (!r ? '<span class="tag ng">未実行</span>' : r.status === 'passed' ? '<span class="tag ok">通過</span>' : `<span class="tag ng">${esc(STATUS[r.status] ?? r.status)}</span>`);
   let differing = 0;
   const cards = compared.map((c) => {
@@ -86,22 +103,25 @@ export function renderCompare(root, id, { out } = {}) {
     const pickles = c.pickles.map((p) => {
       const vals = p.values ? `<div class="vals">${Object.entries(p.values).map(([k, v]) => `${esc(k)} ${esc(v)}`).join('・')}</div>` : '';
       const flowNote = p.flow.paths ? '<div class="diff">画面の流れが違います</div>' : p.flow.titles ? '<div class="diff">画面のタイトルが違います</div>' : '';
-      const req = p.requests.onlyOld.length || p.requests.onlyNew.length ? `<div class="diff">送ったリクエストが違います。元だけ：${p.requests.onlyOld.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}／新だけ：${p.requests.onlyNew.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}</div>` : '';
+      const failed = !p.compared && p.old && p.new && (p.old.status !== 'passed' || p.new.status !== 'passed') ? '<div class="none">どちらかが通らなかったので、画面の流れ・書き込み・データは比べていません。</div>' : '';
+      const req = p.requests.onlyOld.length || p.requests.onlyNew.length ? `<div class="diff">書き込みのリクエスト（GET 以外）が違います。元だけ：${p.requests.onlyOld.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}／新だけ：${p.requests.onlyNew.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}</div>` : '';
       const data = p.data.map((d) => (d.what === 'snapshot'
         ? `<div class="diff">データの記録（snapshot）：元 ${esc(d.old)}／新 ${esc(d.new)}</div>`
         : `<div class="diff">データ <code>${esc(d.table)}</code> の${d.what === 'added' ? '増えた行' : '消えた行'}が違います<div class="two"><div class="side"><h3>元</h3>${rowsTable(d.old)}</div><div class="side"><h3>新</h3>${rowsTable(d.new)}</div></div></div>`)).join('');
       const a = img('old', p.old?.last); const b = img('new', p.new?.last);
-      const shots = a || b ? `<div class="shots"${a && b ? ' data-pair' : ''}><figure><img src="${a ?? ''}" alt="元の最後の画面"><figcaption>元の最後の画面</figcaption></figure><figure><img src="${b ?? ''}" alt="新の最後の画面"><figcaption>新の最後の画面</figcaption></figure>${a && b ? '<figure><canvas></canvas><figcaption class="px">違う画素を計算中…</figcaption></figure>' : ''}</div>` : '';
-      return `<div class="pk">${vals}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${flowNote}${req}${data}${shots}</div>`;
+      const shot = (key, caption) => (key ? `<figure><img data-shot="${key}" alt="${caption}"><figcaption>${caption}</figcaption></figure>` : `<figure><div class="none">${caption}はありません</div></figure>`);
+      const shots = a || b ? `<div class="shots"${a && b ? ' data-pair' : ''}>${shot(a, '元の最後の画面')}${shot(b, '新の最後の画面')}${a && b ? '<figure><canvas></canvas><figcaption class="px">表示すると違う画素を計算します</figcaption></figure>' : ''}</div>` : '';
+      return `<div class="pk">${vals}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${data}${shots}</div>`;
     }).join('');
     return `<section class="sc${differs ? ' differs' : ''}" id="sc-${esc(c.s.id)}"><h2><code>${esc(c.s.id)}</code> ${esc(c.s.name)}${differs ? '<span class="tag ng">差あり</span>' : ''}</h2>${pickles}</section>`;
   }).join('');
   const html = `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新旧の比較：${esc(feature.name)}</title><style>${CSS}</style></head>
 <body><h1>新旧の比較：${esc(feature.name)} <code>${esc(feature.id)}</code></h1>
-<p class="lead">同じシナリオを元と新のシステムで動かしたときの、ステップが確かめていない所の違いです。画面の流れ、ブラウザーが送ったリクエスト、データの変化（アダプターに snapshot() があるとき）、最後の画面。違いがあっても、それだけでは誤りとは限りません。わざとの違いか、ステップの見落としかを人が判断します。</p>
+<p class="lead">同じシナリオを元と新のシステムで動かしたときの、ステップが確かめていない所の違いです。画面の流れ、ブラウザーが送った書き込みのリクエスト（GET 以外）、データの変化（アダプターに snapshot() があるとき）、最後の画面。違いがあっても、それだけでは誤りとは限りません。わざとの違いか、ステップの見落としかを人が判断します。</p>
 <div class="sum"><div><b>${compared.length}</b>シナリオ</div><div><b>${differing}</b>差あり</div><div>元 ${esc(stamp(oldRun.at))}<br>新 ${esc(stamp(newRun.at))}</div></div>
 ${cards}
+<script type="application/json" id="shots">${JSON.stringify(Object.fromEntries([...shotKeys.values()].map((v) => [v.key, v.uri]))).replace(/</g, '\\u003c')}</script>
 <script>${JS}</script></body></html>
 `;
   const file = out ? path.resolve(root, out) : compareFile(root, id);
