@@ -22,6 +22,8 @@ jobs:
       # The tests install the pinned OpenSpec into each temporary repository with
       # npm ci. A global OpenSpec of another version must never be used.
       - run: npm install -g @fission-ai/openspec@1.17.0
+      # The scenario tests read the Gherkin files with the parser the template pins.
+      - run: npm ci --prefix templates/bdd --ignore-scripts --no-audit --no-fund
       - run: npm test
   old-node:
     # doctor.mjs must explain an old Node.js instead of stopping on a SyntaxError.
@@ -61,3 +63,8 @@ jobs:
         with:
           node-version: 22
       - run: node --test --test-name-pattern "Playwright runs" tests/e2e.test.mjs
+      # The scenarios for real: the old shop on PHP (the runner images have it),
+      # the review page answered in the browser, the new shop broken and right.
+      - run: php -v
+      - run: npm ci --prefix templates/bdd --ignore-scripts --no-audit --no-fund
+      - run: node --test --test-name-pattern "judge the new system" tests/bdd.test.mjs

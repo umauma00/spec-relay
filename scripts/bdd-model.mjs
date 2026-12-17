@@ -1,0 +1,325 @@
+// The scenarios of a migration as the kit sees them: the Japanese Gherkin
+// feature files under migration/features/, read with the Gherkin parser that
+// playwright-bdd installs in tests/bdd/ (the kit itself installs nothing), and
+// the records bdd.mjs keeps beside them:
+//
+//   migration/features/<context>/<feature>/*.feature   the agreed behaviour (one feature per folder)
+//   migration/runs/<old|new>/<feature id>.json          the last run on each system, with evidence
+//   migration/runs/<old|new>/<feature id>/*.jpg         its screenshots
+//   migration/review/<feature id>/answers/*.json        the answers the reviewers sent back
+//   migration/review/<feature id>/agreed.json           the scenarios as they were agreed
+//
+// A feature carries a tag @id:<ID>; each scenario its own @id:<ID>, unique in
+// the whole migration. The hash of a scenario covers everything a reviewer
+// reads: its name, its rule, its tags, and every step of every example as
+// Gherkin compiles it (the background included), so any change to what the
+// scenario says asks for a new answer.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+
+export const FEATURES_DIR = 'migration/features';
+export const RUNS_DIR = 'migration/runs';
+export const REVIEW_DIR = 'migration/review';
+export const BDD_DIR = 'tests/bdd';
+
+// Tags with a meaning for the kit. Any other tag is kept and shown as it is.
+export const TAG = {
+  change: '@変更', // the new system behaves differently on purpose: not run on the old system
+  unverified: '@元で未確認', // could not be run on the old system: the reason is in notes.md
+  manual: '@手動', // checked by a person (printouts and the like): not run on either system
+  estimated: '@推定', // an outside system answers from a contract, not from a recording
+};
+const ID = /^@id:(.+)$/;
+const posix = (p) => p.split(path.sep).join('/');
+export const sha = (text, size = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, size);
+
+// --- the parser -------------------------------------------------------------------
+
+// @cucumber/gherkin and @cucumber/messages from tests/bdd/node_modules, or
+// { problem } when they are not installed there yet.
+export function gherkinLib(root) {
+  const bdd = path.join(root, BDD_DIR);
+  if (!fs.existsSync(path.join(bdd, 'package.json'))) return { problem: `${BDD_DIR}/ is not there yet: run \`node <kit>/scripts/bdd.mjs init\` first` };
+  try {
+    const fromBdd = createRequire(path.join(bdd, 'package.json'));
+    let req = fromBdd;
+    try { req.resolve('@cucumber/gherkin'); } catch { req = createRequire(fromBdd.resolve('playwright-bdd')); }
+    return { gherkin: req('@cucumber/gherkin'), messages: req('@cucumber/messages') };
+  } catch {
+    return { problem: `the scenario tools are not installed in ${BDD_DIR}/: run \`npm ci\` in that folder once` };
+  }
+}
+
+// --- reading the features ---------------------------------------------------------
+
+function featureFiles(dir) {
+  const out = [];
+  const walk = (d) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (e.isDirectory()) { if (!e.name.startsWith('.') && e.name !== 'node_modules') walk(path.join(d, e.name)); } else if (/\.feature$/i.test(e.name)) out.push(path.join(d, e.name));
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+const stepKind = (type, previous) => (type === 'Context' || type === 'Action' || type === 'Outcome' ? type : previous ?? 'Context');
+const stepsOf = (steps) => {
+  let previous;
+  return steps.map((s) => {
+    previous = stepKind(s.keywordType, previous);
+    return {
+      kind: previous,
+      keyword: s.keyword.trim(),
+      text: s.text,
+      line: s.location.line,
+      table: s.dataTable ? s.dataTable.rows.map((r) => r.cells.map((c) => c.value)) : null,
+      docString: s.docString ? s.docString.content : null,
+    };
+  });
+};
+
+// Reads every feature file: { features, problems }. A problem is something
+// the kit cannot work with (no id, the same id twice, a file Gherkin cannot
+// read); nothing is run or reviewed while there is one.
+export function readFeatures(root, lib = gherkinLib(root)) {
+  if (lib.problem) return { features: [], problems: [lib.problem] };
+  const { Parser, AstBuilder, GherkinClassicTokenMatcher, compile } = lib.gherkin;
+  const { IdGenerator } = lib.messages;
+  const base = path.join(root, FEATURES_DIR);
+  const problems = [];
+  const features = [];
+  const seen = new Map();
+  const claim = (id, where) => {
+    if (seen.has(id)) problems.push(`${where}: the id @id:${id} is also used at ${seen.get(id)}; every feature and scenario needs its own`);
+    else seen.set(id, where);
+  };
+  const folders = new Map();
+  for (const file of featureFiles(base)) {
+    const rel = posix(path.relative(root, file));
+    const source = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    let doc;
+    const newId = IdGenerator.incrementing();
+    try { doc = new Parser(new AstBuilder(newId), new GherkinClassicTokenMatcher('ja')).parse(source); } catch (error) { problems.push(`${rel}: Gherkin cannot read it: ${String(error.message).split('\n')[0]}`); continue; }
+    if (!doc.feature) { problems.push(`${rel}: no 機能 (Feature) in the file`); continue; }
+    const pickles = compile(doc, rel, newId);
+    const f = doc.feature;
+    const featureId = f.tags.map((t) => t.name.match(ID)?.[1]).find(Boolean);
+    const where = `${rel}:${f.location.line}`;
+    if (!featureId) { problems.push(`${where}: the feature has no @id: tag (write @id:<ID> on the line above 機能)`); continue; }
+    claim(featureId, where);
+    const folder = posix(path.relative(base, path.dirname(file)));
+    if (folders.has(folder)) problems.push(`${rel}: ${FEATURES_DIR}/${folder}/ already holds ${folders.get(folder)}; keep one feature file per folder`);
+    folders.set(folder, rel);
+    const comments = doc.comments.map((c) => ({ line: c.location.line, text: c.text.trim().replace(/^#\s?/, '') })).filter((c) => !/^language\s*:/.test(c.text));
+    const nodeLine = new Map();
+    const featureBackground = f.children.find((c) => c.background)?.background ?? null;
+    const scenarios = [];
+    const rules = [];
+    const addScenario = (sc, rule, ruleBackground) => {
+      const own = sc.tags.map((t) => t.name);
+      const id = own.map((t) => t.match(ID)?.[1]).find(Boolean);
+      const at = `${rel}:${sc.location.line}`;
+      if (!id) { problems.push(`${at}: the scenario 「${sc.name}」 has no @id: tag`); return null; }
+      claim(id, at);
+      if (!sc.steps.length) problems.push(`${at}: the scenario 「${sc.name}」 has no steps`);
+      nodeLine.set(sc.id, sc.location.line);
+      const examples = sc.examples.map((ex) => {
+        const rows = ex.tableBody.map((r) => { nodeLine.set(r.id, r.location.line); return { line: r.location.line, values: r.cells.map((c) => c.value) }; });
+        return { name: ex.name, header: ex.tableHeader ? ex.tableHeader.cells.map((c) => c.value) : [], rows };
+      });
+      if (sc.examples.length && !examples.some((ex) => ex.rows.length)) problems.push(`${at}: the scenario outline 「${sc.name}」 has no example rows`);
+      const first = own.length ? sc.tags[0].location.line : sc.location.line;
+      const scenario = {
+        id,
+        name: sc.name,
+        description: (sc.description || '').trim(),
+        line: sc.location.line,
+        tags: own.filter((t) => !ID.test(t)),
+        rule: rule?.name ?? null,
+        outline: sc.examples.length > 0,
+        steps: stepsOf(sc.steps),
+        background: [...(featureBackground ? stepsOf(featureBackground.steps) : []), ...(ruleBackground ? stepsOf(ruleBackground.steps) : [])],
+        examples,
+        // Comments right above the scenario, such as `# 元: src/Order.cs:120`.
+        notes: comments.filter((c) => c.line < first && c.line >= first - 3).map((c) => c.text),
+        astId: sc.id,
+        pickles: [],
+      };
+      scenarios.push(scenario);
+      return scenario;
+    };
+    for (const child of f.children) {
+      if (child.scenario) {
+        const s = addScenario(child.scenario, null, null);
+        if (s) { let top = rules.find((r) => r.name === null); if (!top) { top = { name: null, description: '', scenarios: [] }; rules.unshift(top); } top.scenarios.push(s); }
+      } else if (child.rule) {
+        const rb = child.rule.children.find((c) => c.background)?.background ?? null;
+        const r = { name: child.rule.name, description: (child.rule.description || '').trim(), scenarios: [] };
+        for (const rc of child.rule.children) if (rc.scenario) { const s = addScenario(rc.scenario, child.rule, rb); if (s) r.scenarios.push(s); }
+        rules.push(r);
+      }
+    }
+    const byAst = new Map(scenarios.map((s) => [s.astId, s]));
+    for (const p of pickles) {
+      const s = byAst.get(p.astNodeIds[0]);
+      if (!s) continue;
+      const rowId = p.astNodeIds[1];
+      const line = rowId ? nodeLine.get(rowId) : s.line;
+      let values = null;
+      if (rowId) for (const ex of s.examples) { const row = ex.rows.find((r) => r.line === line); if (row) values = Object.fromEntries(ex.header.map((h, i) => [h, row.values[i]])); }
+      s.pickles.push({
+        line,
+        values,
+        steps: p.steps.map((st) => ({
+          type: st.type ?? null,
+          text: st.text,
+          table: st.argument?.dataTable ? st.argument.dataTable.rows.map((r) => r.cells.map((c) => c.value)) : null,
+          docString: st.argument?.docString ? st.argument.docString.content : null,
+        })),
+      });
+    }
+    for (const s of scenarios) {
+      s.hash = sha(JSON.stringify({ name: s.name, description: s.description, rule: s.rule, tags: [...s.tags].sort(), pickles: s.pickles.map((p) => p.steps) }));
+      s.text = scenarioText(s);
+      delete s.astId;
+    }
+    const context = folder.split('/')[0] || '';
+    features.push({
+      id: featureId,
+      name: f.name,
+      description: (f.description || '').trim(),
+      file: rel,
+      folder: `${FEATURES_DIR}/${folder}`,
+      context,
+      tags: f.tags.map((t) => t.name).filter((t) => !ID.test(t)),
+      rules,
+      scenarios,
+    });
+  }
+  return { features, problems };
+}
+
+// The scenario as lines of text, for showing what changed since an answer.
+export function scenarioText(s) {
+  const lines = [`シナリオ: ${s.name}`];
+  if (s.tags.length) lines.push(`タグ: ${s.tags.join(' ')}`);
+  for (const st of s.steps) {
+    lines.push(`${st.keyword} ${st.text}`);
+    if (st.table) for (const r of st.table) lines.push(`  | ${r.join(' | ')} |`);
+    if (st.docString !== null) lines.push(...st.docString.split('\n').map((l) => `  ${l}`));
+  }
+  for (const ex of s.examples) {
+    lines.push(`例: ${ex.name}`.trim());
+    lines.push(`  | ${ex.header.join(' | ')} |`);
+    for (const r of ex.rows) lines.push(`  | ${r.values.join(' | ')} |`);
+  }
+  return lines;
+}
+
+// Whether a scenario runs on a side, or the tag that keeps it off.
+export function excludedOn(scenario, side) {
+  if (scenario.tags.includes(TAG.manual)) return TAG.manual;
+  if (side === 'old' && scenario.tags.includes(TAG.change)) return TAG.change;
+  if (side === 'old' && scenario.tags.includes(TAG.unverified)) return TAG.unverified;
+  return null;
+}
+export const tagFilter = (side) => (side === 'old' ? `not ${TAG.manual} and not ${TAG.change} and not ${TAG.unverified}` : `not ${TAG.manual}`);
+
+// --- the tests the scenarios run with ---------------------------------------------
+
+// Everything in tests/bdd/ that decides whether a scenario passes: the steps,
+// the shared support, the old adapter, the configuration, the locked
+// dependencies, the test data. Not node_modules or what a run writes, and not
+// the two files the new system's implementer writes: adapters/new.mjs and
+// paths.json. { hash, files: { path: hash } }.
+const LOCK_SKIP_DIRS = new Set(['node_modules', '.features-gen', 'test-results', '.git']);
+const LOCK_OPEN = new Set(['adapters/new.mjs', 'paths.json']);
+export function testsLock(root) {
+  const dir = path.join(root, BDD_DIR);
+  const files = {};
+  const walk = (d) => {
+    let entries = [];
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(d, e.name);
+      const rel = posix(path.relative(dir, full));
+      if (e.isDirectory()) { if (!LOCK_SKIP_DIRS.has(e.name)) walk(full); } else if (!LOCK_OPEN.has(rel) && e.isFile()) {
+        // Line endings do not change what a test checks (git on Windows may turn LF into CRLF).
+        files[rel] = sha(fs.readFileSync(full).toString('latin1').replace(/\r\n/g, '\n'));
+      }
+    }
+  };
+  walk(dir);
+  return { hash: sha(JSON.stringify(files)), files };
+}
+export const lockChanges = (before = {}, after = {}) => [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((f) => before[f] !== after[f]).sort();
+
+// --- records ------------------------------------------------------------------------
+
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+export const runFile = (root, side, id) => path.join(root, RUNS_DIR, side, `${safeName(id)}.json`);
+export const runImages = (root, side, id) => path.join(root, RUNS_DIR, side, safeName(id));
+export const readRun = (root, side, id) => readJson(runFile(root, side, id));
+export const reviewDir = (root, id) => path.join(root, REVIEW_DIR, safeName(id));
+export const agreedFile = (root, id) => path.join(reviewDir(root, id), 'agreed.json');
+export const readAgreed = (root, id) => readJson(agreedFile(root, id));
+// A name that is safe as one file or folder name on Windows too.
+export const safeName = (text) => String(text).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^\.+/, '_').slice(0, 120) || '_';
+
+// Every answer file of a feature, oldest first.
+export function readAnswers(root, id) {
+  const dir = path.join(reviewDir(root, id), 'answers');
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch { return []; }
+  return names.map((n) => readJson(path.join(dir, n))).filter((a) => a && a.kind === ANSWERS_KIND && a.feature === id)
+    .sort((a, b) => String(a.exportedAt).localeCompare(String(b.exportedAt)));
+}
+export const ANSWERS_KIND = 'spec-relay-review-answers';
+export const CHOICES = { keep: 'このままでよい', change: '変えたい', unused: '使っていない', unsure: '分からない' };
+
+// For each scenario of a feature, the latest answer of each reviewer to the
+// scenario as it is now (the same hash), and whether anyone answered an
+// earlier version: { [id]: { current: [{ reviewer, choice, comment, at }], earlier: { text, at } | null } }.
+export function answerState(feature, answers) {
+  const out = {};
+  for (const s of feature.scenarios) out[s.id] = { current: [], earlier: null };
+  const latest = new Map();
+  for (const file of answers) {
+    for (const a of file.answers ?? []) {
+      const entry = out[a.id];
+      if (!entry) continue;
+      const s = feature.scenarios.find((x) => x.id === a.id);
+      if (a.hash === s.hash) latest.set(`${a.id}\u0000${file.reviewer}`, { reviewer: file.reviewer, choice: a.choice, comment: a.comment ?? '', at: file.exportedAt });
+      else if (Array.isArray(a.text)) entry.earlier = { text: a.text, at: file.exportedAt };
+    }
+  }
+  for (const [key, value] of latest) out[key.split('\u0000')[0]].current.push(value);
+  return out;
+}
+
+// What still stands between a feature and its agreement: a list of problems,
+// empty when it can be agreed. Every scenario needs at least one answer
+// "このままでよい" to its current text and no other answer to it; a scenario
+// that runs on the old system must have passed there as it is now.
+export function agreementProblems(root, feature, { answers = readAnswers(root, feature.id), oldRun = readRun(root, 'old', feature.id) } = {}) {
+  const problems = [];
+  const state = answerState(feature, answers);
+  for (const s of feature.scenarios) {
+    const { current } = state[s.id];
+    const label = `${s.id} 「${s.name}」`;
+    const others = current.filter((a) => a.choice !== 'keep');
+    if (others.length) for (const a of others) problems.push(`${label}: ${a.reviewer} answered 「${CHOICES[a.choice] ?? a.choice}」${a.comment ? `: ${a.comment}` : ''} (change the scenario and ask again, or delete it)`);
+    else if (!current.length) problems.push(`${label}: no reviewer has answered it as it is now`);
+    if (!excludedOn(s, 'old')) {
+      const r = oldRun?.scenarios?.[s.id];
+      if (!r || r.hash !== s.hash) problems.push(`${label}: not run on the old system as it is now (run \`bdd.mjs run old\`)`);
+      else if (r.status !== 'passed') problems.push(`${label}: failed on the old system`);
+    }
+  }
+  return problems;
+}
