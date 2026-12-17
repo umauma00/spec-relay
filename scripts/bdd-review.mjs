@@ -118,11 +118,16 @@ function answerBlock(s) {
   return `<fieldset class="ans" data-id="${esc(s.id)}"><legend>${question}</legend><div class="choices">${choices.map(([v, t, sub]) => `<label class="choice"><input type="radio" name="a-${esc(s.id)}" value="${v}"><span class="ct">${t}</span><span class="cs">${sub}</span></label>`).join('')}</div><label class="cm"><span>コメント（「変えたい」「分からない」のときはお書きください）</span><textarea rows="2" data-comment="${esc(s.id)}"></textarea></label></fieldset>`;
 }
 
-function scenarioCard(s, run, state, shots, dev) {
+// Answered 「このままでよい」 by everyone who answered this text, on a page made
+// with the tests as they are now: not asked again.
+const settledOn = (current, lock) => current.length > 0 && current.every((a) => a.choice === 'keep' && a.lock === lock);
+
+function scenarioCard(s, run, state, shots, dev, lock) {
   const [cls, label, note] = standing(s, run);
   const { current, earlier } = state[s.id];
   const keptBy = current.filter((a) => a.choice === 'keep').map((a) => a.reviewer);
-  const settled = keptBy.length && current.every((a) => a.choice === 'keep');
+  const settled = settledOn(current, lock);
+  const retest = !settled && current.length > 0 && current.every((a) => a.choice === 'keep');
   const others = current.filter((a) => a.choice !== 'keep');
   const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
   const unverified = s.tags.includes(TAG.unverified) ? '<div class="ev-none"><b>△ いまのシステムで動かしていません。</b>元のプログラムを読んで書いたシナリオです。業務でご存じの動きと合っているか、特にご確認ください。</div>' : '';
@@ -132,12 +137,17 @@ function scenarioCard(s, run, state, shots, dev) {
     // Already answered 「このままでよい」 for this text: folded, and not asked again.
     return `<article class="sc is-settled" id="sc-${esc(s.id)}" data-settled="1"><details><summary>${head}<span class="settled">ご回答済み（${keptBy.map(esc).join('、')}「このままでよい」）・開いて見る</span></summary>${body}${answerBlock(s)}</details></article>`;
   }
-  return `<article class="sc" id="sc-${esc(s.id)}">${head}${prior}${others.length ? '' : ''}${body}${answerBlock(s)}</article>`;
+  const again = retest ? '<p class="sc-note">前回のご回答の後で、このシナリオを確かめるテストが変わり、いまのシステムでもう一度動かしました。お手数ですが、もう一度お答えください。</p>' : '';
+  return `<article class="sc" id="sc-${esc(s.id)}">${head}${prior}${again}${body}${answerBlock(s)}</article>`;
 }
 
 function glossary(root) {
+  // The survey's glossary (migration/survey/glossary.md), or one beside the features.
   let text = '';
-  try { text = fs.readFileSync(path.join(root, 'migration', 'glossary.md'), 'utf8'); } catch { return []; }
+  for (const rel of ['migration/survey/glossary.md', 'migration/glossary.md']) {
+    try { text = fs.readFileSync(path.join(root, rel), 'utf8'); break; } catch { /* the next one */ }
+  }
+  if (!text) return [];
   return text.split('\n').filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*-/.test(l)).map((l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())).slice(1).filter((r) => r.length >= 2 && r[0]);
 }
 
@@ -157,7 +167,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const run = readRun(root, 'old', id);
   const notReady = feature.scenarios.filter((s) => !excludedOn(s, 'old') && !(run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed'));
-  const lock = testsLock(root);
+  const lock = testsLock(root, feature);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
   if (run && run.lock !== lock.hash && !draft) {
     return { code: 1, problems: [`${id}: tests/bdd/ changed after the last run on the old system, so the page would show what other tests saw. Run \`bdd.mjs run old\` again (or write a draft page with --draft).`] };
@@ -179,14 +189,14 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
       return shotMap.get(file).key;
     },
   };
-  const toAsk = feature.scenarios.filter((s) => { const c = state[s.id].current; return !(c.length && c.every((a) => a.choice === 'keep')); });
+  const toAsk = feature.scenarios.filter((s) => !settledOn(state[s.id].current, lock.hash));
   const counts = {
     all: feature.scenarios.length,
     seen: feature.scenarios.filter((s) => standing(s, run)[0] === 'st-ok').length,
     open: feature.scenarios.filter((s) => s.tags.includes(TAG.unverified)).length,
     changed: feature.scenarios.filter((s) => state[s.id].earlier && !state[s.id].current.length).length,
   };
-  const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev)).join('')}</section>`).join('');
+  const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev, lock.hash)).join('')}</section>`).join('');
   const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#sc-${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
   const terms = glossary(root);
   const css = fs.readFileSync(path.join(HERE, 'bdd-review', 'review.css'), 'utf8');

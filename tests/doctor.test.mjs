@@ -4,14 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
-  main, parseVersion, compareVersions, telemetryOff, checkTelemetry, toolchainFor, checkNode, checkOpenspec,
-  checkGit, checkTarget, checkClient, checkPowershell, TRIAL_RECORD, TRIAL_DIR, KIT_ROOT, OPENSPEC_TESTED,
+  main, parseVersion, compareVersions, toolchainFor, checkNode, checkTools,
+  checkGit, checkTarget, checkClient, checkPowershell, TRIAL_RECORD, TRIAL_DIR, KIT_ROOT,
 } from '../scripts/doctor.mjs';
 import { main as setup } from '../scripts/setup.mjs';
-import { findCommand, openspecEnv } from '../scripts/openspec.mjs';
-import { tempDir, write, quiet, isolateOpenspec, crlf } from './helpers.mjs';
-
-isolateOpenspec();
+import { findCommand } from '../scripts/command.mjs';
+import { tempDir, write, quiet } from './helpers.mjs';
 
 const en = { lang: 'en', t: (ja, english) => english };
 const ja = { lang: 'ja', t: (japanese) => japanese };
@@ -32,9 +30,8 @@ const tools = (answers = {}) => (name, args) => {
 
 function machine(dir, extra = {}) {
   return {
-    probeOpenspec: () => ({ ok: true, version: OPENSPEC_TESTED }),
     exec: tools(),
-    // An empty home folder: no personal OpenSpec skills.
+    trackedModules: () => [],
     home: tempDir('spec-relay-home-'),
     samePath: () => true,
     machine: 'test-machine',
@@ -59,12 +56,18 @@ async function doctor(argv, overrides) {
 }
 
 const byId = (json, id) => json.checks.find((c) => c.id === id);
-const SETUP = ['--source-language', 'C#', '--target-language', 'TypeScript', '--source-root', 'src', '--target-root', 'ts', '--skip-init', '--apply'];
+const SETUP = ['--source-language', 'C#', '--target-language', 'TypeScript', '--source-root', 'src', '--target-root', 'ts', '--skip-install', '--apply'];
 
 function setUpRepo(args = SETUP) {
   const dir = tempDir();
   write(dir, 'src/Invoice.cs', 'class Invoice {}\n');
   assert.equal(quiet(() => setup(['--target', dir, ...args])), 0);
+  return dir;
+}
+
+// What npm ci puts in tests/bdd: only the package.json files doctor looks for.
+function installed(dir) {
+  for (const name of ['playwright-bdd', '@playwright/test', '@cucumber/gherkin']) write(dir, `tests/bdd/node_modules/${name}/package.json`, '{}\n');
   return dir;
 }
 
@@ -79,10 +82,8 @@ test('versions compare numerically', () => {
 });
 
 test('an old Node.js gets one clear failure, before any other module loads', async () => {
-  // OpenSpec 2.1 (and its skills package) need 22.20.0.
-  for (const version of ['v22.11.0', 'v22.12.0', 'v22.19.9']) assert.equal(checkNode({ ...en, nodeVersion: version }).level, 'fail', version);
-  // Its @inquirer packages ask for ^22.13.0 || >=23.5.0.
-  for (const [version, level] of [['v22.20.0', 'ok'], ['v22.23.5', 'ok'], ['v23.4.0', 'warn'], ['v23.5.0', 'ok'], ['v24.0.0', 'ok'], ['v25.1.0', 'ok'], ['v26.0.0', 'ok']]) {
+  for (const version of ['v18.19.0', 'v20.19.5', 'v21.7.3', 'v22.0.0']) assert.equal(checkNode({ ...en, nodeVersion: version }).level, 'fail', version);
+  for (const [version, level] of [['v22.1.0', 'ok'], ['v22.23.5', 'ok'], ['v23.4.0', 'ok'], ['v24.0.0', 'ok'], ['v26.0.0', 'ok']]) {
     assert.equal(checkNode({ ...en, nodeVersion: version }).level, level, version);
   }
   const { code, json } = await doctor(['--target', tempDir(), '--json', '--lang', 'en'], { nodeVersion: 'v18.19.0' });
@@ -97,7 +98,7 @@ test('doctor.mjs uses no syntax newer than Node.js 14 reads', () => {
     assert.doesNotMatch(text, newer);
   }
   // The modules that need Node.js 22 are loaded only after the check.
-  assert.doesNotMatch(text, /^import .* from '\.\/(setup|gate|openspec)\.mjs'/m);
+  assert.doesNotMatch(text, /^import .* from '\.\/(setup|config|command|bdd)\.mjs'/m);
 });
 
 test('a fresh machine and folder: ready, with what is still to do', async () => {
@@ -105,76 +106,9 @@ test('a fresh machine and folder: ready, with what is still to do', async () => 
   const { code, json } = await doctor(['--target', dir, '--client', 'cli', '--json', '--lang', 'en'], machine(dir));
   assert.equal(code, 0, JSON.stringify(json, null, 2));
   assert.equal(json.ok, true);
-  for (const id of ['node', 'kit', 'openspec', 'client', 'git', 'git-repo', 'target']) assert.equal(byId(json, id).level, 'ok', id);
+  for (const id of ['node', 'kit', 'bdd-tools', 'client', 'git', 'git-repo', 'target']) assert.equal(byId(json, id).level, 'ok', id);
   assert.equal(byId(json, 'setup').level, 'info');
-  // The test environment turns telemetry off.
-  assert.equal(byId(json, 'telemetry').level, 'ok');
   assert.ok(json.checks.every((c) => c.level === 'ok' || c.fix), 'every problem says what to do');
-});
-
-test('OpenSpec: npm before setup, the pinned version after it', () => {
-  // Before setup only npm is needed; setup installs OpenSpec into the repository.
-  const before = (answers) => checkOpenspec({ ...en, target: '.', setUp: false, exec: tools(answers), probeOpenspec: () => { throw new Error('not probed before setup'); } });
-  assert.equal(before({}).level, 'ok');
-  assert.match(before({}).message, new RegExp(`installs OpenSpec ${OPENSPEC_TESTED.replace(/\./g, '\\.')} into this repository`));
-  const noNpm = before({ 'npm --version': { found: false } });
-  assert.equal(noNpm.level, 'fail');
-  assert.match(noNpm.fix, /winget install OpenJS\.NodeJS\.LTS/);
-  assert.equal(before({ 'npm --version': { found: true, status: 1, stdout: '' } }).level, 'fail');
-
-  const after = (probe) => checkOpenspec({ ...en, target: '.', setUp: true, probeOpenspec: () => probe });
-  assert.equal(after({ ok: true, version: OPENSPEC_TESTED }).level, 'ok');
-  // Any other version is not what the kit pins: someone changed the package files.
-  for (const version of ['1.17.0', '2.0.1', '3.0.0']) {
-    const other = after({ ok: true, version });
-    assert.equal(other.level, 'fail', version);
-    assert.match(other.fix, /setup again/);
-  }
-  // Right after a clone: pinned, not installed.
-  const clone = after({ ok: false, notInstalled: true, pinned: true, reason: 'x' });
-  assert.equal(clone.level, 'fail');
-  assert.match(clone.message, /right after a clone/);
-  assert.match(clone.fix, /npm ci/);
-  // A repository set up with 0.6.0 has no pinned OpenSpec.
-  assert.match(after({ ok: false, notInstalled: true, pinned: false, reason: 'x' }).fix, /0\.6\.0/);
-  assert.equal(after({ ok: false, reason: 'does not run' }).level, 'fail');
-  assert.equal(after({ ok: true, version: 'garbage' }).level, 'warn');
-});
-
-test('telemetry follows the same opt-outs as OpenSpec', () => {
-  const none = () => null;
-  assert.equal(telemetryOff({}, 'linux', none), null);
-  assert.equal(telemetryOff({ OPENSPEC_TELEMETRY: '0' }, 'linux', none), 'OPENSPEC_TELEMETRY');
-  assert.equal(telemetryOff({ OPENSPEC_TELEMETRY: '1' }, 'linux', none), null);
-  assert.equal(telemetryOff({ DO_NOT_TRACK: '1' }, 'linux', none), 'DO_NOT_TRACK');
-  assert.equal(telemetryOff({ DO_NOT_TRACK: '0' }, 'linux', none), null);
-  assert.equal(telemetryOff({ CI: 'true' }, 'linux', none), 'CI');
-  const config = (text) => (file) => (file.replace(/\\/g, '/').endsWith('Roaming/openspec/config.json') ? text : null);
-  assert.equal(telemetryOff({ APPDATA: 'C:\\Users\\a\\AppData\\Roaming' }, 'win32', config('{"telemetry":{"enabled":false}}')), 'config');
-  assert.equal(telemetryOff({ APPDATA: 'C:\\Users\\a\\AppData\\Roaming' }, 'win32', config('{"telemetry":{"noticeSeen":true}}')), null);
-});
-
-test('the kit runs OpenSpec with telemetry off unless the person set OPENSPEC_TELEMETRY', () => {
-  assert.equal(openspecEnv({ PATH: 'x' }).OPENSPEC_TELEMETRY, '0');
-  assert.equal(openspecEnv({ PATH: 'x' }).OPENSPEC_NO_UPDATE_CHECK, '1');
-  assert.equal(openspecEnv({ OPENSPEC_TELEMETRY: '1' }).OPENSPEC_TELEMETRY, '1');
-  // Windows names are case-insensitive: a person's own value is kept, not doubled.
-  const mixed = openspecEnv({ OpenSpec_Telemetry: '1' }, 'win32');
-  assert.equal(mixed.OpenSpec_Telemetry, '1');
-  assert.equal(mixed.OPENSPEC_TELEMETRY, undefined);
-  // Elsewhere OpenSpec reads only the upper-case name, so the kit default still applies.
-  assert.equal(openspecEnv({ openspec_telemetry: '1' }, 'linux').OPENSPEC_TELEMETRY, '0');
-  const none = () => null;
-  const check = (env) => checkTelemetry({ ...en, env, platform: 'linux', readFile: none });
-  assert.equal(check({}).level, 'ok');
-  assert.match(check({}).message, /by default/);
-  assert.equal(check({ OPENSPEC_TELEMETRY: '0' }).level, 'ok');
-  assert.equal(check({ OPENSPEC_TELEMETRY: '1' }).level, 'info');
-  assert.equal(check({ OPENSPEC_TELEMETRY: '1', DO_NOT_TRACK: '1' }).level, 'ok');
-  assert.match(check({ openspec_telemetry: '1' }).message, /by default/);
-  const win = (env) => checkTelemetry({ ...en, env, platform: 'win32', readFile: none });
-  assert.equal(win({ OpenSpec_Telemetry: '1' }).level, 'info');
-  assert.match(win({}).message, /by default/);
 });
 
 test('git: missing, refused, not a repository, a subfolder, long paths', () => {
@@ -233,6 +167,54 @@ test('PowerShell: a policy that blocks npm.ps1 is mentioned, never changed', () 
   assert.equal(checkPowershell(ctx([{ shell: 'Windows PowerShell', policy: 'Restricted' }], 'linux')), null);
 });
 
+test('scenario tools: npm before setup, installed in tests/bdd after it', () => {
+  const before = (answers) => checkTools({ ...en, target: '.', setUp: false, exec: tools(answers), exists: () => { throw new Error('not looked at before setup'); } });
+  assert.equal(before({}).level, 'ok');
+  const noNpm = before({ 'npm --version': { found: false } });
+  assert.equal(noNpm.level, 'fail');
+  assert.match(noNpm.fix, /winget install OpenJS\.NodeJS\.LTS/);
+  assert.equal(before({ 'npm --version': { found: true, status: 1, stdout: '' } }).level, 'fail');
+
+  const dir = setUpRepo();
+  const after = (extra = {}) => checkTools({ ...en, target: dir, setUp: true, exists: (f) => fs.existsSync(f), trackedModules: () => [], ...extra });
+  const clone = after();
+  assert.equal(clone.level, 'fail');
+  assert.match(clone.message, /right after a clone/);
+  assert.match(clone.fix, /npm ci/);
+  installed(dir);
+  assert.equal(after().level, 'ok');
+  // Code that came with the repository is never run.
+  const tracked = after({ trackedModules: () => ['tests/bdd/node_modules/playwright-bdd/package.json'] });
+  assert.equal(tracked.level, 'fail');
+  assert.match(tracked.fix, /git rm -r --cached tests\/bdd\/node_modules/);
+});
+
+test('after setup: a newer kit, the source root, the toolchain, the trial and old OpenSpec files', async () => {
+  const dir = installed(setUpRepo());
+  const run = async (extra) => (await doctor(['--target', dir, '--json', '--lang', 'en'], machine(dir, extra))).json;
+  let json = await run();
+  assert.equal(byId(json, 'bdd-tools').level, 'ok');
+  assert.equal(byId(json, 'toolchain').level, 'ok');
+  assert.equal(byId(json, 'trial').level, 'warn');
+  assert.equal(byId(json, 'kit-version'), undefined);
+  assert.equal(byId(json, 'openspec-leftover'), undefined);
+  assert.equal(json.ok, true);
+
+  const config = path.join(dir, 'migration/kit.json');
+  const saved = JSON.parse(fs.readFileSync(config, 'utf8'));
+  fs.writeFileSync(config, JSON.stringify({ ...saved, kit: '99.0.0' }));
+  assert.equal(byId(await run(), 'kit-version').level, 'warn');
+  fs.writeFileSync(config, JSON.stringify(saved));
+
+  write(dir, 'openspec/config.yaml', 'schema: spec-driven\n');
+  assert.equal(byId(await run(), 'openspec-leftover').level, 'info');
+
+  fs.rmSync(path.join(dir, 'src'), { recursive: true });
+  assert.equal(byId(await run(), 'source-root').level, 'fail');
+
+  assert.equal(byId(await run({ exec: tools({ 'npm --version': { found: false } }) }), 'toolchain').level, 'warn');
+});
+
 test('toolchains follow the target language', () => {
   assert.equal(toolchainFor('Java').name, 'JDK');
   assert.equal(toolchainFor('JavaScript').name, 'npm');
@@ -242,104 +224,9 @@ test('toolchains follow the target language', () => {
   assert.equal(toolchainFor('COBOL'), null);
 });
 
-test('after setup: schemas, restored workflows, source root, toolchain and the trial', async () => {
-  const dir = setUpRepo();
-  const run = async (extra) => (await doctor(['--target', dir, '--json', '--lang', 'en'], machine(dir, extra))).json;
-  let json = await run();
-  assert.equal(byId(json, 'schemas').level, 'ok');
-  assert.equal(byId(json, 'toolchain').level, 'ok');
-  assert.equal(byId(json, 'trial').level, 'warn');
-  assert.equal(json.ok, true);
-
-  // A Windows checkout turns the schemas into CRLF: still the same.
-  const schema = path.join(dir, 'openspec/schemas/spec-relay-extract/schema.yaml');
-  fs.writeFileSync(schema, crlf(fs.readFileSync(schema, 'utf8')));
-  assert.equal(byId(await run(), 'schemas').level, 'ok');
-  fs.appendFileSync(schema, '# edited\n');
-  json = await run();
-  assert.equal(byId(json, 'schemas').level, 'fail');
-  assert.equal(json.ok, false);
-  // A newer kit set the repository up: update the kit, not "your schemas differ".
-  write(dir, 'openspec/spec-relay/kit.json', JSON.stringify({ kit: 'spec-relay', version: '99.0.0' }));
-  json = await run();
-  assert.equal(byId(json, 'kit-version').level, 'fail');
-  assert.equal(byId(json, 'schemas'), undefined);
-  write(dir, 'openspec/spec-relay/kit.json', JSON.stringify({ kit: 'spec-relay', version: '0.1.0' }));
-  assert.equal(byId(await run(), 'kit-version'), undefined);
-
-  write(dir, '.agents/skills/openspec-archive-change/SKILL.md', '---\nname: openspec-archive-change\nmetadata:\n  generatedBy: "2.0.0"\n---\nRun openspec archive.\n');
-  assert.equal(byId(await run(), 'workflows').level, 'fail');
-  assert.equal(byId(await run(), 'legacy'), undefined);
-  write(dir, '.github/prompts/opsx-apply.prompt.md', 'Run openspec instructions apply\n');
-  assert.equal(byId(await run(), 'legacy').level, 'fail');
-  fs.rmSync(path.join(dir, '.github/prompts'), { recursive: true });
-
-  fs.rmSync(path.join(dir, 'src'), { recursive: true });
-  assert.equal(byId(await run(), 'source-root').level, 'fail');
-
-  assert.equal(byId(await run({ exec: tools({ 'npm --version': { found: false } }) }), 'toolchain').level, 'warn');
-});
-
-test('the skills stay in the repository: skillsScope, and OpenSpec skills in the home folder', async () => {
-  const dir = setUpRepo();
-  const file = path.join(dir, 'openspec/config.yaml');
-  const home = tempDir('spec-relay-home-');
-  const run = async () => (await doctor(['--target', dir, '--json', '--lang', 'en'], machine(dir, { home }))).json;
-  let json = await run();
-  assert.equal(byId(json, 'skills-scope'), undefined);
-  assert.equal(byId(json, 'personal-skills'), undefined);
-
-  // Set up with 0.21.0 or earlier: no skillsScope line.
-  const config = fs.readFileSync(file, 'utf8');
-  fs.writeFileSync(file, config.replace(/^skillsScope:.*\n/m, ''));
-  json = await run();
-  assert.equal(byId(json, 'skills-scope').level, 'fail');
-  assert.match(byId(json, 'skills-scope').fix, /setup\.mjs/);
-  assert.equal(json.ok, false);
-  fs.writeFileSync(file, config.replace(/^skillsScope:.*$/m, 'skillsScope: global'));
-  assert.match(byId(await run(), 'skills-scope').message, /is global/);
-  fs.writeFileSync(file, crlf(config.replace(/^skillsScope:.*$/m, "skillsScope: 'project' # kept")));
-  assert.equal(byId(await run(), 'skills-scope'), undefined);
-  fs.writeFileSync(file, config);
-
-  // The pinned OpenSpec is installed but the repository has no OpenSpec skills:
-  // they were moved to the home folder.
-  write(dir, 'openspec/spec-relay/tools/node_modules/@fission-ai/openspec/package.json', '{"version":"2.1.1"}');
-  json = await run();
-  assert.equal(byId(json, 'repo-skills').level, 'fail');
-  assert.match(byId(json, 'repo-skills').fix, /init --tools github-copilot --scope project/);
-  write(dir, '.agents/skills/openspec-propose/SKILL.md', '---\nname: openspec-propose\n---\n<!-- spec-relay: disabled -->\n');
-  assert.equal(byId(await run(), 'repo-skills'), undefined);
-
-  // `openspec init` in another project (2.1 default) left live skills in the home folder.
-  write(home, '.agents/skills/openspec-archive-change/SKILL.md', '---\nname: openspec-archive-change\nmetadata:\n  author: openspec\n  version: "1.0"\n---\nRun openspec archive.\n');
-  write(home, '.copilot/skills/openspec-apply-change/SKILL.md', '---\nname: openspec-apply-change\nmetadata:\n  author: openspec\n---\n');
-  write(home, '.agents/skills/my-own-skill/SKILL.md', '---\nname: my-own-skill\n---\n');
-  json = await run();
-  const personal = byId(json, 'personal-skills');
-  assert.equal(personal.level, 'warn');
-  assert.match(personal.message, /openspec-archive-change, openspec-apply-change/);
-  assert.doesNotMatch(personal.message, /my-own-skill/);
-  assert.match(personal.fix, /Hook enforcement/);
-  assert.equal(json.ok, true, 'a warning, not a failure');
-  // With the hooks on, the gate still stops an archive.
-  // The same values the hook accepts.
-  for (const value of ['on', 'yes', 'true']) {
-    fs.writeFileSync(file, config.replace(/^(\s*Hook enforcement[^:\n]*:[ \t]*)off/m, `$1${value}`));
-    assert.equal(byId(await run(), 'personal-skills').level, 'info', value);
-  }
-});
-
-test('a config from 0.2.0 has no parallel settings', async () => {
-  const dir = setUpRepo();
-  const file = path.join(dir, 'openspec/config.yaml');
-  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^  Parallel subagents.*\n/m, ''));
-  const { json } = await doctor(['--target', dir, '--json', '--lang', 'en'], machine(dir));
-  assert.equal(byId(json, 'config').level, 'warn');
-});
-
 test('the subagent trial: tasks, check, record, and when to run it again', async () => {
   const dir = setUpRepo([...SETUP, '--checker-model', 'claude-opus-5.5']);
+  installed(dir);
   assert.equal((await doctor(['--target', tempDir(), '--trial'], machine(dir))).code, 1, 'not set up: no trial');
 
   // A file left by an earlier trial must not count.
@@ -360,7 +247,7 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   let result = await check();
   assert.equal(result.code, 1);
   assert.deepEqual(result.json.checks.map((c) => c.level), ['ok', 'fail', 'fail']);
-  assert.match(result.json.checks[1].fix, /Checker model/);
+  assert.match(result.json.checks[1].fix, /--checker-model session/);
   assert.match(result.json.checks[2].message, /node --version/);
   assert.equal(fs.existsSync(path.join(dir, TRIAL_RECORD)), false);
   // A failed trial is cleaned up too; the next one starts with --trial.
@@ -375,7 +262,8 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   const runs = JSON.parse(fs.readFileSync(path.join(dir, TRIAL_RECORD), 'utf8')).runs;
   assert.deepEqual(Object.keys(runs), ['test-machine/cli']);
   assert.equal(runs['test-machine/cli'].models.checker, 'claude-opus-5.5');
-  assert.equal(fs.readFileSync(path.join(dir, path.dirname(TRIAL_RECORD), '.gitignore'), 'utf8').trim().split('\n').pop(), '*');
+  // migration/.gitignore keeps the record out of git.
+  assert.match(fs.readFileSync(path.join(dir, 'migration/.gitignore'), 'utf8'), /^\.local\/$/m);
   // The trial leaves nothing behind, not even the target root it created.
   assert.equal(fs.existsSync(path.join(dir, TRIAL_DIR)), false);
   assert.equal(fs.existsSync(path.join(dir, 'ts')), false);
@@ -397,13 +285,13 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   await doctor(['--target', dir, '--trial'], machine(dir));
   assert.equal(await trial(['--client', 'cli']), 'warn');
   await check();
-  const config = path.join(dir, 'openspec/config.yaml');
-  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('Checker model: claude-opus-5.5', 'Checker model: session'));
+  const config = path.join(dir, 'migration/kit.json');
+  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('"checker": "claude-opus-5.5"', '"checker": "session"'));
   assert.equal(await trial(['--client', 'cli']), 'warn');
 });
 
 test('the trial removes only the folders it created', async () => {
-  const dir = setUpRepo(['--source-language', 'PHP', '--target-language', 'Java', '--target-root', 'apps/new', '--skip-init', '--apply']);
+  const dir = setUpRepo(['--source-language', 'PHP', '--target-language', 'Java', '--target-root', 'apps/new', '--skip-install', '--apply']);
   const java = { 'java -version': { found: true, status: 0, stderr: 'openjdk version "21.0.2"' }, 'javac -version': { found: true, status: 0, stdout: 'javac 21.0.2' } };
   const plan = await doctor(['--target', dir, '--trial'], machine(dir, { exec: tools(java) }));
   for (const t of plan.json.tasks) write(dir, t.file, `${t.line}\nv22.12.0\n`);
@@ -431,7 +319,7 @@ test('review findings: git status, safe.directory, Box, network folders', async 
   const share = checkGit(ctx({ 'git rev-parse --show-toplevel': { found: true, status: 128, stderr: "fatal: detected dubious ownership in repository at '//server/share/proj'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory '%(prefix)///server/share/proj'\n" } }));
   assert.match(share[1].fix, /safe\.directory '%\(prefix\)\/\/\/server\/share\/proj'/);
   // After setup, uncommitted changes are normal.
-  assert.equal(checkGit({ ...ctx({ 'git status --porcelain': { found: true, status: 0, stdout: '?? openspec/\n' } }), setUp: true })[1].level, 'ok');
+  assert.equal(checkGit({ ...ctx({ 'git status --porcelain': { found: true, status: 0, stdout: '?? migration/\n' } }), setUp: true })[1].level, 'ok');
 
   const folder = (target, extra = {}) => checkTarget({ ...en, target, env: {}, home: 'C:\\Users\\a', platform: 'win32', isDir: () => true, tryWrite: () => null, ...extra }).map((c) => c.id);
   assert.deepEqual(folder('C:\\Users\\a\\Box\\proj'), ['target', 'sync-folder']);
@@ -444,7 +332,7 @@ test('the text report: one line per check and the fix under each problem', async
   const { code, text } = await doctor(['--target', dir, '--lang', 'ja'], machine(dir, { exec: tools({ 'npm --version': { found: false } }) }));
   assert.equal(code, 1);
   assert.match(text, /^FAIL  npm が見つかりません。/m);
-  assert.match(text, /^ {6}-> npm は Node\.js に含まれています。/m);
+  assert.match(text, /^ {6}-> .*npm は Node\.js に含まれます。/m);
   assert.match(text, /止まります: FAIL の 1 件/);
 });
 
@@ -469,16 +357,16 @@ test('on Windows a tool installed by npm runs as node + its script', () => {
 
 // The real machine, nothing replaced: in CI (Windows and Ubuntu) every tool the kit needs is installed.
 test('the real machine runs every check without an error', { timeout: 300000 }, async () => {
-  // In CI, a full setup: npm ci installs the pinned OpenSpec, so the openspec check can pass.
-  const dir = setUpRepo(process.env.CI ? SETUP.filter((a) => a !== '--skip-init') : SETUP);
+  // In CI, a full setup: npm ci installs the pinned scenario tools, so that check can pass.
+  const dir = setUpRepo(process.env.CI ? SETUP.filter((a) => a !== '--skip-install') : SETUP);
   // A git repository, so the real path comparison (git's C:/... against a short 8.3 temp path) runs.
   const git = spawnSync('git', ['init', '-q'], { cwd: dir });
   const { code, json } = await doctor(['--target', dir, '--client', 'cli', '--json', '--lang', 'en']);
   assert.ok(json, 'JSON output');
-  for (const id of ['node', 'kit', 'target', 'schemas', 'toolchain']) assert.equal(byId(json, id).level, 'ok', `${id}: ${JSON.stringify(byId(json, id))}`);
+  for (const id of ['node', 'kit', 'target', 'toolchain']) assert.equal(byId(json, id).level, 'ok', `${id}: ${JSON.stringify(byId(json, id))}`);
   if (git.status === 0) assert.equal(byId(json, 'git-repo').level, 'ok', JSON.stringify(byId(json, 'git-repo')));
   if (process.env.CI) {
-    assert.equal(byId(json, 'openspec').level, 'ok', JSON.stringify(byId(json, 'openspec')));
+    assert.equal(byId(json, 'bdd-tools').level, 'ok', JSON.stringify(byId(json, 'bdd-tools')));
     assert.equal(byId(json, 'git').level, 'ok');
     assert.equal(code, 0, JSON.stringify(json.checks.filter((c) => c.level === 'fail')));
   }

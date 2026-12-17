@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { KIT_ROOT } from '../scripts/setup.mjs';
+import { KIT_ROOT } from '../scripts/config.mjs';
 
 const read = (rel) => fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8');
 
@@ -25,13 +25,13 @@ test('plugin, marketplace and package versions match', () => {
   }
 });
 
-test('the license is stated the same everywhere, and the README counts the pinned OpenSpec packages as the lockfile does', () => {
+test('the license is stated the same everywhere, and the README counts the pinned scenario packages as the lockfile does', () => {
   assert.match(read('LICENSE'), /^MIT License\n\nCopyright \(c\) \d{4} /);
   assert.equal(JSON.parse(read('plugin.json')).license, 'MIT');
   assert.equal(JSON.parse(read('package.json')).license, 'MIT');
-  // What the kit has npm install next to a migration: no license outside the permissive ones the README names.
+  // What setup has npm install next to a migration: no license outside the permissive ones the README names.
   const counts = {};
-  for (const [name, pkg] of Object.entries(JSON.parse(read('templates/openspec-tools/package-lock.json')).packages)) {
+  for (const [name, pkg] of Object.entries(JSON.parse(read('templates/bdd/package-lock.json')).packages)) {
     if (name) counts[pkg.license ?? 'none'] = (counts[pkg.license ?? 'none'] ?? 0) + 1;
   }
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -42,7 +42,7 @@ test('the license is stated the same everywhere, and the README counts the pinne
 test('agents have names matching their files and valid relative links', () => {
   const dir = 'com.github.copilot/agents';
   const files = fs.readdirSync(path.join(KIT_ROOT, dir));
-  assert.deepEqual(files.sort(), ['spec-relay-analyst.agent.md', 'spec-relay-checker.agent.md', 'spec-relay-guide-writer.agent.md', 'spec-relay-implementer.agent.md', 'spec-relay-orchestrator.agent.md']);
+  assert.deepEqual(files.sort(), ['spec-relay-analyst.agent.md', 'spec-relay-checker.agent.md', 'spec-relay-implementer.agent.md', 'spec-relay-orchestrator.agent.md']);
   for (const file of files) {
     const text = read(path.join(dir, file));
     const meta = frontmatter(text);
@@ -60,39 +60,38 @@ test('the skill is hidden and the kit files it names exist', () => {
   const meta = frontmatter(text);
   assert.equal(meta.name, 'spec-relay');
   assert.equal(meta['user-invocable'], 'false');
-  for (const rel of ['scripts/setup.mjs', 'scripts/gate.mjs', 'scripts/status.mjs', 'scripts/merge.mjs', 'scripts/verify.mjs', 'scripts/compare.mjs', 'docs/COMPARE.md', 'scripts/doctor.mjs', 'docs/WORKFLOW.md', 'openspec-schemas']) {
+  for (const [, link] of text.matchAll(/\]\((\.[^)#]+)\)/g)) {
+    assert.ok(fs.existsSync(path.resolve(KIT_ROOT, 'skills/spec-relay', link)), `broken link ${link}`);
+  }
+  for (const rel of ['scripts/setup.mjs', 'scripts/doctor.mjs', 'scripts/bdd.mjs', 'docs/WORKFLOW.md', 'docs/BDD.md', 'docs/DATABASE.md']) {
     assert.ok(text.includes(rel.split('/').pop()), `skill does not mention ${rel}`);
     assert.ok(fs.existsSync(path.join(KIT_ROOT, rel)), `${rel} is missing`);
   }
+  // Every bdd.mjs command the skill runs exists.
+  const usage = read('scripts/bdd.mjs');
+  for (const [, command] of text.matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
+  // Nothing of the OpenSpec flow is left in what the agents read.
+  for (const file of ['skills/spec-relay/SKILL.md', ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
+    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|review\.md|capabilit/i, file);
+  }
 });
 
-test('the view skill names the renderer, which exists', () => {
-  const text = read('skills/spec-relay-view/SKILL.md');
-  const meta = frontmatter(text);
-  assert.equal(meta.name, 'spec-relay-view');
-  assert.ok(meta.description);
-  assert.ok(text.includes('scripts/render.mjs'));
-  assert.ok(fs.existsSync(path.join(KIT_ROOT, 'scripts/render.mjs')));
+test('the person\'s database rule is in the design template, the skill and the implementer', () => {
+  assert.match(read('templates/migration/design.md'), /テーブル名・カラム名・カラムの数を元とできるだけ同じにします/);
+  assert.match(read('skills/spec-relay/SKILL.md'), /table names, column names and the number of columns/);
+  assert.match(read('com.github.copilot/agents/spec-relay-implementer.agent.md'), /table\s+names, column names and number of columns/);
 });
 
-test('the templates have the headings and columns the gate reads', async () => {
-  const { headedRows, section, column } = await import('../scripts/gate.mjs');
-  const header = (text) => headedRows(text.replace(/<!--[\s\S]*?-->/g, 'x'))[0]?.header ?? [];
-  const inventory = read('openspec-schemas/spec-relay-survey/templates/inventory.md');
-  assert.ok(column(header(inventory), /^handling$/) >= 0, 'inventory template has a Handling column');
-  const ui = read('openspec-schemas/spec-relay-target/templates/ui.md');
-  assert.ok(column(header(section(ui, /^screens$/i) ?? ''), /^policy$/) >= 0, 'ui.md template has ## Screens with a Policy column');
-  assert.notEqual(section(ui, /^carried files\b/i), null, 'ui.md template has ## Carried files');
-  const design = read('openspec-schemas/spec-relay-port/templates/design.md');
-  assert.notEqual(section(design, /^carried files\b/i), null, 'port design template has ## Carried files');
-  assert.ok(column(header(section(design, /^screens$/i) ?? ''), /^policy/) >= 0, 'port design template has a Policy column');
-  assert.match(read('openspec-schemas/spec-relay-target/templates/review.md'), /^## 4\. Screens\n- \[ \] U1 /m);
-  const database = read('openspec-schemas/spec-relay-survey/templates/database.md');
-  for (const heading of [/^databases$/i, /^logic in the database$/i, /^missing definitions$/i, /^snapshot$/i]) assert.notEqual(section(database, heading), null, `database.md template has ${heading}`);
-  assert.ok(column(header(section(database, /^databases$/i) ?? ''), /^definitions?$/) >= 0, 'database.md template has a Definitions column');
-  const data = read('openspec-schemas/spec-relay-target/templates/data.md');
-  for (const heading of [/^schema policy$/i, /^database logic$/i, /^exceptions$/i, /^data access mapping$/i, /^schema changes$/i, /^test database$/i]) assert.notEqual(section(data, heading), null, `data.md template has ${heading}`);
-  assert.ok(column(header(section(data, /^database logic$/i) ?? ''), /^handling$/) >= 0, 'data.md template has a Handling column');
-  assert.match(read('openspec-schemas/spec-relay-target/templates/review.md'), /^## 5\. Data\n- \[ \] D0 /m);
-  assert.match(read('openspec-schemas/spec-relay-survey/templates/review.md'), /^## 4\. Databases\n- \[ \] D1 [\s\S]*- \[ \] D90 /m);
+test('the plan and inventory templates have the columns bdd.mjs reads', async () => {
+  const { tableRows } = await import('../scripts/bdd.mjs');
+  // The example rows are skipped, so a fresh template lists no feature.
+  assert.deepEqual(tableRows(read('templates/migration/plan.md'), /機能/), []);
+  assert.match(read('templates/migration/plan.md'), /^\| 順番 \| ID \| 機能 \| コンテキスト \| 入口 \|$/m);
+  assert.match(read('templates/migration/survey/inventory.md'), /^\| 入口 \| 種類 \| コンテキスト \| 何をするか \| 元のファイル \|$/m);
+});
+
+test('doctor names every kit file setup and the agents need, and they exist', async () => {
+  const { checkKit } = await import('../scripts/doctor.mjs');
+  const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (ja, en) => en });
+  assert.equal(result.level, 'ok', result.message);
 });
