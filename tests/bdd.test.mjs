@@ -645,10 +645,12 @@ test('--start: a launcher that returns 0 is waited for; a redirect is one comman
   for (const one of ['npm start 2>&1', 'npm start > out.log 2>&1', 'php -S localhost:8080 &> log.txt']) assert.equal(chainProblem(one), null, one);
   let calls = 0;
   const later = async () => { calls += 1; if (calls < 4) throw new Error('not yet'); return { arrayBuffer: async () => new ArrayBuffer(0) }; };
-  const started = await startSystem(`"${process.execPath}" -e ""`, tempDir(), new URL('http://127.0.0.1:1/'), { send: later, settleMs: 0, waitMs: 10000 });
+  // Plain `node`: in PowerShell a quoted path followed by arguments needs `&`.
+  const started = await startSystem('node -e "0"', tempDir(), new URL('http://127.0.0.1:1/'), { send: later, settleMs: 0, waitMs: 10000 });
   assert.equal(started.problem, undefined, started.problem);
   assert.equal(typeof started.tail, 'function');
-  const failing = await startSystem(`"${process.execPath}" -e "process.exit(3)"`, tempDir(), new URL('http://127.0.0.1:1/'), { send: async () => { throw new Error('no'); }, settleMs: 0, waitMs: 10000 });
+  await started.stop();
+  const failing = await startSystem('node -e "process.exit(3)"', tempDir(), new URL('http://127.0.0.1:1/'), { send: async () => { throw new Error('no'); }, settleMs: 0, waitMs: 10000 });
   assert.match(failing.problem, /ended before .* answered \(exit code 3\)/);
 });
 

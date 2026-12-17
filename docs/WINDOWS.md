@@ -6,7 +6,7 @@ spec-relay は Windows を主な実行環境として扱います。GitHub Actio
 
 | 必要なもの | 入れ方の例 | 確認 |
 |---|---|---|
-| Node.js 22 以上（npm を含む） | `winget install OpenJS.NodeJS.LTS` | `node --version`、`npm.cmd --version` |
+| Node.js 22.1 以上（npm を含む。22.0 の npm は PowerShell で動きません） | `winget install OpenJS.NodeJS.LTS` | `node --version`、`npm.cmd --version` |
 | Git for Windows | `winget install Git.Git` | `git --version` |
 | playwright-bdd・Playwright | 入れる必要はありません。導入スクリプトが移行するリポジトリの `tests\bdd\` に `npm ci` で入れます。ブラウザーは Windows 11 の Edge を使います | 環境チェックの `bdd-tools` |
 | GitHub Copilot | CLI は `npm install -g @github/copilot`（1.0.109 以降）、または VS Code（1.143 以降、Copilot ハーネス）・Copilot app | `copilot --version` |

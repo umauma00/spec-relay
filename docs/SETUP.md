@@ -33,7 +33,7 @@ node "C:\path\to\spec-relay\scripts\doctor.mjs" --target . --client cli
 
 | 対象 | 確かめること | 足りないとき |
 |---|---|---|
-| Node.js | 22 以上（古い Node.js でも、このメッセージは出ます） | FAIL |
+| Node.js | 22.1 以上（古い Node.js でも、このメッセージは出ます） | FAIL |
 | キット | スクリプト・エージェント・テンプレートがそろっているか | FAIL |
 | シナリオの道具 | 導入前は npm があるか。導入後は `tests/bdd` に playwright-bdd と Playwright が入っているか、git が `node_modules` を管理していないか | FAIL |
 | PowerShell | 実行ポリシーで `npm` が止まるか（`npm.cmd` を案内） | INFO |

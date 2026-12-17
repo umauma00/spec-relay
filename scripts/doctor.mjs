@@ -35,7 +35,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Node.js 20 is out of support (April 2026); playwright-bdd and @playwright/test need 20 or later.
-export const NODE_MIN = '22.0.0';
+// 22.0.0 ships npm 10.5.1, whose npm.ps1 runs a global npm that is not there:
+// `npm` fails in PowerShell, the users' shell. 22.1.0 (npm 10.7.0) checks first.
+export const NODE_MIN = '22.1.0';
 // Recommended client versions: fixes for parallel subagents and their permission
 // prompts (Copilot CLI 1.0.106-1.0.109); the Copilot harness is the VS Code default from 1.143.
 export const CLIENT_MIN = { cli: '1.0.109', vscode: '1.143.0' };

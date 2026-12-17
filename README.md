@@ -31,7 +31,7 @@ flowchart LR
 
 | 必要なもの | Windows での入れ方の例 |
 |---|---|
-| Node.js 22 以上（npm を含む） | `winget install OpenJS.NodeJS.LTS` |
+| Node.js 22.1 以上（npm を含む） | `winget install OpenJS.NodeJS.LTS` |
 | GitHub Copilot：CLI 1.0.109 以降、VS Code 1.143 以降（Copilot ハーネス）、または Copilot app | CLI は `npm install -g @github/copilot` |
 | 元のシステムのテスト用の写し（動かせるもの。本番は不可） | 移行するシステムによる |
 | playwright-bdd 9.2.1・Playwright 1.64.1 | 入れる必要はありません。導入スクリプトが移行するリポジトリの `tests/bdd/` に固定して入れます。Windows では入っている Edge を使います |

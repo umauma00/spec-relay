@@ -11,8 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        # 22.0.0 is the lowest Node.js the kit supports (doctor's NODE_MIN).
-        node: ['22.0.0', 22, 24]
+        # 22.1.0 is the lowest Node.js the kit supports (doctor's NODE_MIN).
+        node: ['22.1.0', 22, 24]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

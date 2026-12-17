@@ -82,8 +82,8 @@ test('versions compare numerically', () => {
 });
 
 test('an old Node.js gets one clear failure, before any other module loads', async () => {
-  for (const version of ['v18.19.0', 'v20.19.5', 'v21.7.3']) assert.equal(checkNode({ ...en, nodeVersion: version }).level, 'fail', version);
-  for (const [version, level] of [['v22.0.0', 'ok'], ['v22.23.5', 'ok'], ['v23.4.0', 'ok'], ['v24.0.0', 'ok'], ['v26.0.0', 'ok']]) {
+  for (const version of ['v18.19.0', 'v20.19.5', 'v21.7.3', 'v22.0.0']) assert.equal(checkNode({ ...en, nodeVersion: version }).level, 'fail', version);
+  for (const [version, level] of [['v22.1.0', 'ok'], ['v22.23.5', 'ok'], ['v23.4.0', 'ok'], ['v24.0.0', 'ok'], ['v26.0.0', 'ok']]) {
     assert.equal(checkNode({ ...en, nodeVersion: version }).level, level, version);
   }
   const { code, json } = await doctor(['--target', tempDir(), '--json', '--lang', 'en'], { nodeVersion: 'v18.19.0' });
