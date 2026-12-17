@@ -650,7 +650,8 @@ test('--start: a launcher that returns 0 is waited for; a redirect is one comman
   assert.equal(started.problem, undefined, started.problem);
   assert.equal(typeof started.tail, 'function');
   await started.stop();
-  const failing = await startSystem('node -e "process.exit(3)"', tempDir(), new URL('http://127.0.0.1:1/'), { send: async () => { throw new Error('no'); }, settleMs: 0, waitMs: 10000 });
+  // A cold powershell.exe on a CI runner can take more than 10 seconds to start.
+  const failing = await startSystem('node -e "process.exit(3)"', tempDir(), new URL('http://127.0.0.1:1/'), { send: async () => { throw new Error('no'); }, settleMs: 0, waitMs: 90000 });
   assert.match(failing.problem, /ended before .* answered \(exit code 3\)/);
 });
 
