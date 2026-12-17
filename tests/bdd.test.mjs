@@ -1,0 +1,550 @@
+// The scenarios of a migration (scripts/bdd.mjs): reading the feature files,
+// the business review page, the answers, the agreement, the lock on the tests
+// and the old -> new runs. The parser comes from templates/bdd/node_modules:
+// run `npm ci --prefix templates/bdd --ignore-scripts` once before `npm test`.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { tempDir, write } from './helpers.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status } from '../scripts/bdd.mjs';
+import { readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, ANSWERS_KIND, FEATURES_DIR } from '../scripts/bdd-model.mjs';
+import { renderReview } from '../scripts/bdd-review.mjs';
+
+const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MODULES = path.join(KIT, 'templates', 'bdd', 'node_modules');
+const SHOP = path.join(KIT, 'tests', 'fixtures', 'bdd-shop');
+const FEATURE = `${FEATURES_DIR}/受注/注文確定/注文確定.feature`;
+const quietly = { out: () => {} };
+
+// A migration's repository with the kit's template, the shop's feature and
+// steps, and the template's installed packages linked in (not copied).
+function repo() {
+  if (!fs.existsSync(path.join(MODULES, 'playwright-bdd'))) throw new Error('run `npm ci --prefix templates/bdd --ignore-scripts` once first');
+  const root = tempDir('spec-relay-bdd-');
+  init(root);
+  fs.cpSync(path.join(SHOP, 'target'), root, { recursive: true });
+  fs.symlinkSync(MODULES, path.join(root, 'tests', 'bdd', 'node_modules'), 'junction');
+  return root;
+}
+const features = (root) => readFeatures(root);
+const ord = (root) => features(root).features.find((f) => f.id === 'ORD');
+const edit = (root, from, to) => {
+  const file = path.join(root, FEATURE);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.includes(from), `the feature file has no ${from}`);
+  fs.writeFileSync(file, text.replace(from, to));
+};
+
+// A run record as `bdd.mjs run` writes it, every scenario with the given status.
+function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsLock(root) } = {}) {
+  const f = ord(root);
+  const images = runImages(root, side, f.id);
+  fs.mkdirSync(images, { recursive: true });
+  if (shot) fs.writeFileSync(path.join(images, 'aaaa.jpg'), Buffer.from('fake jpeg'));
+  const scenarios = Object.fromEntries(f.scenarios.map((s) => [s.id, {
+    name: s.name, hash: s.hash, status: st,
+    pickles: s.pickles.map((p) => ({ line: p.line, values: p.values, status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [] })),
+  }]));
+  fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
+  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', side, feature: f.id, at: new Date().toISOString(), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, scenarios }));
+}
+
+let clock = Date.parse('2026-12-17T00:00:00Z');
+// An answer file as the review page writes it.
+function answers(root, reviewer, choices, { feature = ord(root), lock = testsLock(root).hash } = {}) {
+  clock += 1000;
+  return {
+    kind: ANSWERS_KIND, version: 1, feature: feature.id, name: feature.name, reviewer, exportedAt: new Date(clock).toISOString(), lock,
+    answers: feature.scenarios.filter((s) => choices[s.id]).map((s) => ({ id: s.id, hash: s.hash, text: s.text, choice: choices[s.id], comment: choices[s.id] === 'keep' ? '' : 'コメント' })),
+    missing: '',
+  };
+}
+function take(root, data) {
+  const file = path.join(tempDir('spec-relay-answers-'), 'a.json');
+  fs.writeFileSync(file, JSON.stringify(data));
+  return importAnswers(root, [file], quietly);
+}
+const allKeep = { 'ORD-001': 'keep', 'ORD-002': 'keep', 'ORD-003': 'keep' };
+
+// --- reading the features ---------------------------------------------------------------
+
+test('init copies the template once and never overwrites a file', () => {
+  const root = tempDir('spec-relay-bdd-');
+  const first = init(root);
+  for (const f of ['tests/bdd/package.json', 'tests/bdd/package-lock.json', 'tests/bdd/playwright.config.mjs', 'tests/bdd/support.mjs', 'tests/bdd/adapters/old.mjs', 'tests/bdd/adapters/new.mjs', 'tests/bdd/.gitignore', 'migration/.gitignore']) assert.ok(first.made.includes(f), f);
+  assert.equal(fs.existsSync(path.join(root, FEATURES_DIR)), true);
+  write(root, 'tests/bdd/support.mjs', 'mine');
+  assert.deepEqual(init(root).made, []);
+  assert.equal(fs.readFileSync(path.join(root, 'tests/bdd/support.mjs'), 'utf8'), 'mine');
+});
+
+test('without the installed tools the kit says what to run', () => {
+  const root = tempDir('spec-relay-bdd-');
+  assert.match(readFeatures(root).problems[0], /bdd\.mjs init/);
+  init(root);
+  assert.match(readFeatures(root).problems[0], /npm ci/);
+});
+
+test('a Japanese feature file: rules, scenario outlines, rows, notes', () => {
+  const root = repo();
+  const { features: list, problems } = features(root);
+  assert.deepEqual(problems, []);
+  assert.equal(list.length, 1);
+  const f = list[0];
+  assert.equal(f.id, 'ORD');
+  assert.equal(f.name, '注文を確定する');
+  assert.equal(f.context, '受注');
+  assert.deepEqual(f.rules.map((r) => r.name), ['合計が 5,000 円以上なら送料は無料', '在庫が足りない商品があると注文確認に進めない', '確定すると注文番号が発行される']);
+  const [one, two, three] = f.scenarios;
+  assert.equal(one.outline, true);
+  assert.deepEqual(one.pickles.map((p) => p.values), [{ 単価: '4,999', 送料: '500円' }, { 単価: '5,000', 送料: '0円' }]);
+  assert.deepEqual(one.pickles[1].steps.map((s) => s.text), ['カートに単価 5,000 円の「コピー用紙」が 1 個入っている', '注文確認へ進む', '送料は 0円 と表示される']);
+  assert.deepEqual(one.notes, ['元: old/lib.php:shipping()']);
+  assert.deepEqual(two.steps.map((s) => s.kind), ['Context', 'Context', 'Action', 'Outcome']);
+  assert.equal(three.rule, '確定すると注文番号が発行される');
+  assert.equal(new Set(f.scenarios.map((s) => s.hash)).size, 3);
+});
+
+test('the hash of a scenario follows what it checks, not its comments', () => {
+  const root = repo();
+  const before = Object.fromEntries(ord(root).scenarios.map((s) => [s.id, s.hash]));
+  edit(root, '# 元: old/lib.php:shipping()', '# 元: old/lib.php:12');
+  assert.deepEqual(Object.fromEntries(ord(root).scenarios.map((s) => [s.id, s.hash])), before);
+  edit(root, '| 5,000 | 0円   |', '| 5,001 | 0円   |');
+  let now = ord(root).scenarios;
+  assert.notEqual(now[0].hash, before['ORD-001']);
+  assert.equal(now[1].hash, before['ORD-002']);
+  edit(root, '@id:ORD-002', '@id:ORD-002 @手動');
+  now = ord(root).scenarios;
+  assert.notEqual(now[1].hash, before['ORD-002']);
+  // A background step counts for every scenario under it.
+  edit(root, '  ルール: 合計が', '  背景:\n    前提 会員としてログインしている\n\n  ルール: 合計が');
+  assert.ok(ord(root).scenarios.every((s, i) => s.hash !== now[i].hash));
+});
+
+test('what the kit cannot work with is named, file and line', () => {
+  const root = repo();
+  edit(root, '@id:ORD-003\n', '');
+  edit(root, '@id:ORD-002', '@id:ORD-001');
+  write(root, `${FEATURES_DIR}/受注/注文確定/二つ目.feature`, '# language: ja\n機能: 二つ目\n  シナリオ: 空\n');
+  write(root, `${FEATURES_DIR}/受注/テンプレート/t.feature`, '# language: ja\n@id:T\n機能: t\n  @id:T-1\n  シナリオテンプレート: 行がない\n    前提 <a> がある\n\n    例:\n      | a |\n');
+  const { problems } = features(root);
+  const text = problems.join('\n');
+  assert.match(text, /注文確定\.feature:\d+: the scenario 「注文を確定すると注文番号が表示され、注文が残る」 has no @id: tag/);
+  assert.match(text, /the id @id:ORD-001 is also used at/);
+  assert.match(text, /二つ目\.feature:2: the feature has no @id: tag/);
+  assert.match(text, /t\.feature:5: the scenario outline 「行がない」 has no example rows/);
+});
+
+test('the tests lock leaves out what a run writes and what the new system\'s implementer writes', () => {
+  const root = repo();
+  const before = testsLock(root);
+  assert.ok(before.files['steps/order.mjs']);
+  assert.ok(before.files['adapters/old.mjs']);
+  assert.equal(before.files['adapters/new.mjs'], undefined);
+  assert.equal(before.files['paths.json'], undefined);
+  assert.ok(!Object.keys(before.files).some((f) => f.startsWith('node_modules/')));
+  write(root, 'tests/bdd/adapters/new.mjs', 'export default { changed: true };\n');
+  write(root, 'tests/bdd/paths.json', '{}\n');
+  write(root, 'tests/bdd/.features-gen/x.spec.js', 'x');
+  write(root, 'tests/bdd/test-results/x.txt', 'x');
+  assert.equal(testsLock(root).hash, before.hash);
+  // Git on Windows may check the files out with CRLF.
+  const steps = path.join(root, 'tests/bdd/steps/order.mjs');
+  fs.writeFileSync(steps, fs.readFileSync(steps, 'utf8').replace(/\n/g, '\r\n'));
+  assert.equal(testsLock(root).hash, before.hash);
+  fs.appendFileSync(steps, '// weaker\n');
+  assert.notEqual(testsLock(root).hash, before.hash);
+});
+
+test('the command line options', () => {
+  assert.deepEqual(parseArgs(['run', 'old', '--base', 'http://x', '--feature', 'A', '--feature', 'B', '--allow-host', 'Test.Local', '--wait-seconds', '5']), { positional: ['run', 'old'], features: ['A', 'B'], allow: ['test.local'], base: 'http://x', waitSeconds: '5' });
+  assert.equal(parseArgs(['run', '--base']).problem, '--base needs a value');
+  assert.equal(parseArgs(['--nope']).problem, 'unknown option --nope');
+  assert.equal(parseArgs(['review', 'ORD', '--dev']).dev, true);
+});
+
+// --- answers and agreement --------------------------------------------------------------
+
+test('answers come back as the file the page writes or as a copied block in a mail', () => {
+  const data = { kind: ANSWERS_KIND, version: 1, feature: 'ORD', name: '注文を確定する', reviewer: '営業部 佐藤', exportedAt: '2026-12-17T01:00:00.000Z', answers: [{ id: 'ORD-001', hash: 'h', choice: 'change', comment: '5,000 円ちょうども送料を取る' }], missing: '' };
+  assert.deepEqual(parseAnswers(`\uFEFF${JSON.stringify(data, null, 2)}`).answers, data);
+  const json = JSON.stringify(data);
+  const lines = Buffer.from(json, 'utf8').toString('base64').match(/.{1,64}/g);
+  // A reply quotes the block with "> " and Outlook writes CRLF.
+  const mail = ['お疲れさまです。', '', ...['-----BEGIN SPEC-RELAY ANSWERS-----', ...lines, `-----END SPEC-RELAY ANSWERS ${fnv(json)}-----`].map((l) => `> ${l}`), ''].join('\r\n');
+  assert.deepEqual(parseAnswers(mail).answers, data);
+  const broken = mail.replace(lines[1], `${lines[1].slice(0, 10)}A${lines[1].slice(11)}`);
+  assert.match(parseAnswers(broken).problem, /checksum does not match/);
+  assert.match(parseAnswers('hello').problem, /neither an answer file/);
+  assert.match(parseAnswers(JSON.stringify({ ...data, kind: 'other' })).problem, /not an answer file/);
+  assert.match(parseAnswers(JSON.stringify({ ...data, reviewer: ' ' })).problem, /no reviewer name/);
+});
+
+test('the latest answer of each reviewer to the scenario as it is now is what counts', () => {
+  const root = repo();
+  const f = ord(root);
+  const first = answers(root, '佐藤', { 'ORD-001': 'keep', 'ORD-002': 'change' });
+  const second = answers(root, '佐藤', { 'ORD-002': 'keep' });
+  const other = answers(root, '鈴木', { 'ORD-002': 'unsure' });
+  let state = answerState(f, [first, second, other]);
+  assert.deepEqual(state['ORD-002'].current.map((a) => [a.reviewer, a.choice]), [['佐藤', 'keep'], ['鈴木', 'unsure']]);
+  assert.deepEqual(state['ORD-003'], { current: [], earlier: null });
+  // After the scenario changes, the answers to its earlier text no longer count.
+  edit(root, '残り 10）', '残り 10 個）');
+  state = answerState(ord(root), [first, second]);
+  assert.deepEqual(state['ORD-002'].current, []);
+  assert.ok(state['ORD-002'].earlier.text.some((l) => l.includes('残り 10）')));
+});
+
+test('agreement needs 「このままでよい」 for every scenario and every run scenario passed on the old system', () => {
+  const root = repo();
+  assert.equal(take(root, answers(root, '佐藤', { 'ORD-001': 'keep', 'ORD-002': 'change' })).code, 0);
+  let r = agree(root, 'ORD', quietly);
+  assert.equal(r.code, 1);
+  const text = r.problems.join('\n');
+  assert.match(text, /ORD-002 「在庫が足りないと理由が表示されてカートに戻る」: 佐藤 answered 「変えたい」: コメント/);
+  assert.match(text, /ORD-003 .*: no reviewer has answered it as it is now/);
+  assert.match(text, /ORD-001 .*: not run on the old system as it is now/);
+  fakeRun(root, 'old', { status: 'failed' });
+  assert.match(agree(root, 'ORD', quietly).problems.join('\n'), /ORD-001 .*: failed on the old system/);
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  r = agree(root, 'ORD', quietly);
+  assert.equal(r.code, 0, r.problems?.join('\n'));
+  const agreed = readAgreed(root, 'ORD');
+  assert.deepEqual(agreed.reviewers, ['佐藤']);
+  assert.deepEqual(Object.keys(agreed.scenarios), ['ORD-001', 'ORD-002', 'ORD-003']);
+  // A scenario that does not run on the old system (@変更) is agreed on the answers alone.
+  edit(root, '@id:ORD-003', '@id:ORD-003 @変更');
+  assert.deepEqual(agreementProblems(root, ord(root), { answers: [answers(root, '佐藤', allKeep)] }), []);
+});
+
+test('import refuses answers for a feature nobody has and leaves out unknown scenarios', () => {
+  const root = repo();
+  const data = answers(root, '佐藤', allKeep);
+  assert.match(take(root, { ...data, feature: 'NOPE' }).problems[0], /the answers are for NOPE, which no feature file has/);
+  data.answers.push({ id: 'ORD-999', hash: 'x', choice: 'keep' }, { id: 'ORD-001', hash: 'x', choice: 'maybe' });
+  const lines = [];
+  assert.equal(importAnswers(root, [(() => { const f = path.join(tempDir(), 'a.json'); fs.writeFileSync(f, JSON.stringify(data)); return f; })()], { out: (l) => lines.push(l) }).code, 0);
+  assert.match(lines[0], /^ORD: 佐藤 — 3 answer\(s\)$/);
+});
+
+test('the new system runs only against agreed scenarios that passed on the old system with the tests as they are now', () => {
+  const root = repo();
+  const lock = () => testsLock(root);
+  assert.match(newRunProblems(root, ord(root), lock()).join(), /ORD: not agreed yet/);
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  agree(root, 'ORD', quietly);
+  assert.deepEqual(newRunProblems(root, ord(root), lock()), []);
+  // The implementer's own files may change; the steps may not.
+  write(root, 'tests/bdd/adapters/new.mjs', 'export default {};\n');
+  assert.deepEqual(newRunProblems(root, ord(root), lock()), []);
+  fs.appendFileSync(path.join(root, 'tests/bdd/steps/order.mjs'), '// weaker\n');
+  assert.match(newRunProblems(root, ord(root), lock()).join(), /tests\/bdd\/ changed after the last run on the old system \(steps\/order\.mjs\)/);
+  fakeRun(root, 'old');
+  assert.deepEqual(newRunProblems(root, ord(root), lock()), []);
+  edit(root, '残り 10）', '残り 10 個）');
+  const problems = newRunProblems(root, ord(root), lock()).join('\n');
+  assert.match(problems, /ORD-002: changed after the agreement; ask the reviewers about it again/);
+  assert.match(problems, /ORD-002: did not pass on the old system as it is now/);
+});
+
+test('a feature is done when every scenario passed on the new system; changed tests are pointed out', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  agree(root, 'ORD', quietly);
+  assert.match(check(root, ord(root)).problems.join(), /not run on the new system yet/);
+  fakeRun(root, 'new', { status: 'failed' });
+  assert.match(check(root, ord(root)).problems.join('\n'), /ORD-001: did not pass on the new system as it is now/);
+  fakeRun(root, 'new');
+  let r = check(root, ord(root));
+  assert.equal(r.done, true, r.problems.join('\n'));
+  assert.deepEqual(r.notices, []);
+  assert.equal(status(root).rows[0].done, true);
+  // The steps changed after the agreement and passed on the old system again: done, but shown.
+  fs.appendFileSync(path.join(root, 'tests/bdd/steps/order.mjs'), '// changed\n');
+  fakeRun(root, 'old');
+  fakeRun(root, 'new');
+  r = check(root, ord(root));
+  assert.equal(r.done, true);
+  assert.match(r.notices.join(), /changed after the agreement: steps\/order\.mjs/);
+});
+
+test('a run refuses what it cannot do before starting anything', async () => {
+  const root = repo();
+  assert.match((await run(root, 'old', parseArgs([]), quietly)).problems.join(), /--base is required/);
+  assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--start', 'x']), quietly)).problems.join(), /--start is for the new system/);
+  assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE']), quietly)).problems.join(), /no feature has the id NOPE/);
+  assert.match((await run(root, 'old', parseArgs(['--base', 'https://shop.example.com']), quietly)).problems.join(), /example\.com/);
+  const blocked = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), quietly);
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.problems.join(), /not agreed yet/);
+});
+
+test('tests changed after the review page was made stop the agreement unless a person read the change', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  assert.equal(renderReview(root, 'ORD', { out: 'page.html' }).code, 0);
+  take(root, answers(root, '佐藤', allKeep));
+  // A step that checks less passes the old system just as well.
+  const steps = path.join(root, 'tests/bdd/steps/order.mjs');
+  fs.writeFileSync(steps, fs.readFileSync(steps, 'utf8').replace(/await expect\(page\.locator\(':is\(th, dt\)[^\n]*\n/, ''));
+  fakeRun(root, 'old');
+  const refused = agree(root, 'ORD', quietly);
+  assert.equal(refused.code, 1);
+  assert.match(refused.problems.join(), /tests\/bdd\/ changed after the review page the answers came from was made/);
+  // The review page also waits for the old system to run with the tests as they are.
+  fs.appendFileSync(steps, '// again\n');
+  assert.match(renderReview(root, 'ORD', { out: 'page2.html' }).problems.join(), /changed after the last run on the old system/);
+  fakeRun(root, 'old');
+  assert.equal(agree(root, 'ORD', { ...quietly, testsChangedAfterReview: true }).code, 0);
+  assert.deepEqual(readAgreed(root, 'ORD').testsChangedAfterReview, ['steps/order.mjs']);
+  fakeRun(root, 'new');
+  assert.match(check(root, ord(root)).notices.join('\n'), /changed after the review and was agreed with --tests-changed-after-review: steps\/order\.mjs/);
+});
+
+test('a step may not ask which system it runs on, and a link in tests/bdd cannot be locked', () => {
+  const root = repo();
+  write(root, 'tests/bdd/steps/side.mjs', "import { Then, side } from '../support.mjs';\nThen('何か', async () => { if (side === 'new') return; });\n");
+  assert.match(testsLock(root).problems.join(), /steps\/side\.mjs uses `side` or SPEC_RELAY_SIDE/);
+  write(root, 'tests/bdd/steps/side.mjs', "import * as s from '../support.mjs';\nconst skip = s.side === 'new';\n");
+  assert.match(testsLock(root).problems.join(), /steps\/side\.mjs uses/);
+  write(root, 'tests/bdd/steps/side.mjs', "// the side does not matter here\nconst text = 'one side';\n");
+  assert.deepEqual(testsLock(root).problems, []);
+  fs.symlinkSync(path.join(root, 'tests/bdd/steps'), path.join(root, 'tests/bdd/more'), 'junction');
+  assert.match(testsLock(root).problems.join(), /tests\/bdd\/more is a link/);
+  fakeRun(root, 'old');
+  assert.match(agreementProblems(root, ord(root), { answers: [answers(root, '佐藤', allKeep)] }).join(), /is a link/);
+});
+
+test('tags on the feature or the rule count for each scenario; tags on 例 and empty features are refused', () => {
+  const root = repo();
+  edit(root, '@id:ORD\n', '@id:ORD @手動\n');
+  assert.ok(ord(root).scenarios.every((s) => s.tags.includes('@手動')));
+  edit(root, '@id:ORD @手動\n', '@id:ORD\n');
+  edit(root, '  ルール: 確定すると', '  @変更\n  ルール: 確定すると');
+  assert.deepEqual(ord(root).scenarios.map((s) => s.tags), [[], [], ['@変更']]);
+  edit(root, '      例:\n', '      @元で未確認\n      例:\n');
+  assert.match(features(root).problems.join(), /@元で未確認 on 例 \(Examples\) is not supported/);
+  write(root, `${FEATURES_DIR}/受注/空/空.feature`, '# language: ja\n@id:EMPTY\n機能: 空\n');
+  assert.match(features(root).problems.join(), /the feature 「空」 has no scenario/);
+});
+
+test('what reviewers read about a rule is part of each scenario, and shows when it changed', () => {
+  const root = repo();
+  edit(root, '  ルール: 在庫が足りない商品があると注文確認に進めない\n', '  ルール: 在庫が足りない商品があると注文確認に進めない\n    取り寄せ品は在庫を見ない。\n');
+  const before = ord(root).scenarios.map((s) => s.hash);
+  take(root, answers(root, '佐藤', allKeep));
+  edit(root, '取り寄せ品は在庫を見ない。', '取り寄せ品も在庫を見る。');
+  const after = ord(root).scenarios.map((s) => s.hash);
+  assert.equal(after[0], before[0]);
+  assert.notEqual(after[1], before[1]);
+  fakeRun(root, 'old');
+  const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
+  assert.match(html, /<span>前<\/span> {2}取り寄せ品は在庫を見ない。/);
+  assert.match(html, /<span>今<\/span> {2}取り寄せ品も在庫を見る。/);
+});
+
+test('answers pasted into a mail saved as HTML or quoted-printable still come in; ids that differ only in case are one id', () => {
+  const data = { kind: ANSWERS_KIND, version: 1, feature: 'ORD', reviewer: '佐藤', exportedAt: '2026-12-17T01:00:00.000Z', answers: [{ id: 'ORD-001', hash: 'h', choice: 'keep', comment: '' }], missing: 'あ'.repeat(60) };
+  const json = JSON.stringify(data);
+  const lines = Buffer.from(json, 'utf8').toString('base64').match(/.{1,64}/g);
+  const block = ['-----BEGIN SPEC-RELAY ANSWERS-----', ...lines, `-----END SPEC-RELAY ANSWERS ${fnv(json)}-----`];
+  const html = `<div class="WordSection1">${block.map((l) => `<p class="MsoNormal">${l}<o:p></o:p></p>`).join('\n')}</div>`;
+  assert.deepEqual(parseAnswers(html).answers, data);
+  const qp = block.map((l) => l.replace(/=/g, '=3D')).map((l) => (l.length > 50 ? `${l.slice(0, 50)}=\n${l.slice(50)}` : l)).join('\n');
+  assert.deepEqual(parseAnswers(qp).answers, data);
+  assert.match(parseAnswers(JSON.stringify({ ...data, reviewer: 3 })).problem, /no reviewer name/);
+  const root = repo();
+  edit(root, '@id:ORD-002', '@id:ord-001');
+  assert.match(features(root).problems.join(), /the id @id:ord-001 is also used at/);
+});
+
+test('import takes a folder of answers', () => {
+  const root = repo();
+  const dir = tempDir('spec-relay-answers-');
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify(answers(root, '佐藤', allKeep)));
+  fs.writeFileSync(path.join(dir, 'b.json'), JSON.stringify(answers(root, '鈴木', allKeep)));
+  fs.writeFileSync(path.join(dir, 'note.md'), 'not an answer');
+  const lines = [];
+  assert.equal(importAnswers(root, [dir], { out: (l) => lines.push(l) }).code, 0);
+  assert.equal(lines.length, 2);
+});
+
+test('the files the new system\'s implementer writes are named when a feature is done', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  agree(root, 'ORD', quietly);
+  const f = ord(root);
+  fakeRun(root, 'new');
+  const recorded = JSON.parse(fs.readFileSync(runFile(root, 'new', 'ORD'), 'utf8'));
+  recorded.open = { 'adapters/new.mjs': 'abc', 'paths.json': 'def' };
+  fs.writeFileSync(runFile(root, 'new', 'ORD'), JSON.stringify(recorded));
+  assert.match(check(root, f).notices.join(), /tests\/bdd\/adapters\/new\.mjs and tests\/bdd\/paths\.json: written for the new system and not locked/);
+});
+
+// --- the review page --------------------------------------------------------------------
+
+test('the review page waits until the scenarios passed on the old system, unless it is a draft', () => {
+  const root = repo();
+  const refused = renderReview(root, 'ORD');
+  assert.equal(refused.code, 1);
+  assert.match(refused.problems.join('\n'), /ORD-001 合計金額で送料が決まる/);
+  const draft = renderReview(root, 'ORD', { draft: true, out: 'draft.html' });
+  assert.equal(draft.code, 0);
+  const html = fs.readFileSync(draft.file, 'utf8');
+  assert.match(html, /下書きです/);
+  assert.match(html, /未実行（下書き）/);
+});
+
+test('the review page is one file: no outside resources, each picture once, scenarios as the business reads them', () => {
+  const root = repo();
+  write(root, 'migration/glossary.md', '| 用語 | 意味 |\n|---|---|\n| 送料 | 配送にかかる費用 |\n');
+  fakeRun(root, 'old');
+  const r = renderReview(root, 'ORD', { out: 'page.html' });
+  assert.equal(r.code, 0, r.problems?.join('\n'));
+  assert.equal(path.relative(root, r.file), 'page.html');
+  const html = fs.readFileSync(r.file, 'utf8');
+  assert.doesNotMatch(html, /(src|href)=["']?https?:/);
+  assert.doesNotMatch(html, /@import|url\(\s*["']?https?:/);
+  assert.equal(html.split(Buffer.from('fake jpeg').toString('base64')).length - 1, 1);
+  for (const t of ['「注文を確定する」の動き', '合計が 5,000 円以上なら送料は無料', 'いまのシステムで確認', '4,999', '注文確認の画面', '配送にかかる費用', 'このままでよい', '変えたい', '使っていない', '分からない']) assert.ok(html.includes(t), t);
+  // Developers' details only on request.
+  assert.ok(!html.includes('old/lib.php:shipping()'));
+  assert.ok(fs.readFileSync(renderReview(root, 'ORD', { out: 'dev.html', dev: true }).file, 'utf8').includes('old/lib.php:shipping()'));
+  const meta = JSON.parse(html.match(/<script type="application\/json" id="meta">(.*?)<\/script>/)[1]);
+  assert.deepEqual(meta.scenarios.map((s) => [s.id, s.ask]), [['ORD-001', true], ['ORD-002', true], ['ORD-003', true]]);
+});
+
+test('scenarios already answered are folded; changed ones show what changed', () => {
+  const root = repo();
+  take(root, answers(root, '佐藤', allKeep));
+  edit(root, '残り 10）', '残り 10 個）');
+  fakeRun(root, 'old');
+  const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
+  const card = (id) => html.slice(html.indexOf(`<article class="sc`, html.indexOf(`id="sc-${id}"`) - 40), html.indexOf('</article>', html.indexOf(`id="sc-${id}"`)));
+  assert.match(card('ORD-001'), /is-settled[\s\S]*ご回答済み（佐藤「このままでよい」）/);
+  assert.doesNotMatch(card('ORD-002'), /is-settled/);
+  assert.match(card('ORD-002'), /変更あり/);
+  assert.match(card('ORD-002'), /<span>前<\/span>ならば 「在庫が不足しています（ボールペン 黒：残り 10）」と表示される/);
+  assert.match(card('ORD-002'), /<span>今<\/span>ならば 「在庫が不足しています（ボールペン 黒：残り 10 個）」と表示される/);
+  const meta = JSON.parse(html.match(/<script type="application\/json" id="meta">(.*?)<\/script>/)[1]);
+  assert.deepEqual(meta.scenarios.filter((s) => s.ask).map((s) => s.id), ['ORD-002']);
+});
+
+test('text from the feature file cannot break out of the page', () => {
+  const root = repo();
+  edit(root, 'シナリオ: 在庫が足りないと理由が表示されてカートに戻る', 'シナリオ: <img src=x onerror=alert(1)></script><script>alert(2)</script>');
+  fakeRun(root, 'old');
+  const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
+  assert.ok(!html.includes('<img src=x'));
+  assert.equal(html.match(/<script>alert/g), null);
+  assert.equal((html.match(/<\/script>/g) || []).length, 3);
+});
+
+// --- the real thing -----------------------------------------------------------------------
+
+// The shop of tests/fixtures/bdd-shop for real: the old PHP pages under
+// `php -S`, Playwright driving a browser, the review page answered in that
+// browser, and the new system started by the kit, once broken and once right.
+// Needs PHP and a browser: Edge on Windows, elsewhere one named by
+// SPEC_RELAY_E2E_CHANNEL (chrome) or SPEC_RELAY_E2E_EXECUTABLE (a path).
+const REAL = process.env.SPEC_RELAY_E2E_REAL === '1';
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const until = async (url) => { for (let i = 0; i < 100; i += 1) { if (await fetch(url).then(() => true, () => false)) return; await new Promise((r) => { setTimeout(r, 100); }); } throw new Error(`nothing answers at ${url}`); };
+
+test('scenarios run on the old system, go through the review page and then judge the new system', { skip: !REAL && 'set SPEC_RELAY_E2E_REAL=1 to run Playwright and PHP for real', timeout: 10 * 60 * 1000 }, async () => {
+  assert.equal(spawnSync('php', ['-v']).status, 0, 'PHP is needed for the old shop');
+  const root = repo();
+  const oldData = tempDir('spec-relay-shop-old-');
+  const newData = tempDir('spec-relay-shop-new-');
+  process.env.SHOP_OLD_DATA = oldData;
+  process.env.SHOP_NEW_DATA = newData;
+  const lines = [];
+  const say = { out: (l) => lines.push(l) };
+  const reset = 'node tests/bdd/reset.cjs';
+
+  // 1. The old system.
+  const oldPort = await freePort();
+  const php = spawn('php', ['-S', `127.0.0.1:${oldPort}`, '-t', path.join(SHOP, 'old')], { env: { ...process.env, SHOP_DATA: oldData }, stdio: 'ignore' });
+  try {
+    await until(`http://127.0.0.1:${oldPort}/cart.php`);
+    const r = await run(root, 'old', parseArgs(['--base', `http://127.0.0.1:${oldPort}`, '--reset', reset]), say);
+    assert.equal(r.code, 0, [...(r.problems ?? []), ...lines].join('\n'));
+  } finally { php.kill(); }
+  const oldRun = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD'), 'utf8'));
+  assert.deepEqual(Object.values(oldRun.scenarios).map((s) => s.status), ['passed', 'passed', 'passed']);
+  const shots = oldRun.scenarios['ORD-001'].pickles[0].evidence.filter((e) => e.kind === 'shot');
+  assert.equal(shots[0].caption, '注文確認の画面');
+  assert.equal(fs.existsSync(path.join(runImages(root, 'old', 'ORD'), shots[0].file)), true);
+  assert.deepEqual(oldRun.scenarios['ORD-003'].pickles[0].evidence.find((e) => e.kind === 'table').rows, [['A-000001', '3,700', '受付']]);
+
+  // 2. The review page, answered in a browser like a reviewer would.
+  const page = renderReview(root, 'ORD');
+  assert.equal(page.code, 0, page.problems?.join('\n'));
+  const { chromium } = createRequire(path.join(KIT, 'templates', 'bdd', 'package.json'))('@playwright/test');
+  const channel = process.env.SPEC_RELAY_E2E_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
+  const browser = await chromium.launch(process.env.SPEC_RELAY_E2E_EXECUTABLE ? { executablePath: process.env.SPEC_RELAY_E2E_EXECUTABLE } : { channel });
+  const exported = [];
+  try {
+    const tab = await (await browser.newContext({ acceptDownloads: true })).newPage();
+    const errors = [];
+    tab.on('pageerror', (e) => errors.push(e.message));
+    await tab.goto(pathToFileURL(page.file).href);
+    assert.match(await tab.locator('img[data-shot]').first().getAttribute('src'), /^data:image\/jpeg;base64,/);
+    await tab.fill('#reviewer', '営業部 佐藤');
+    const choose = (id, value) => tab.click(`.ans[data-id="${id}"] label.choice:has(input[value="${value}"])`);
+    const save = async () => {
+      const [download] = await Promise.all([tab.waitForEvent('download'), tab.click('#export')]);
+      assert.match(download.suggestedFilename(), /^review-answers-ORD-\d{8}-\d{4}\.json$/);
+      const file = path.join(tempDir('spec-relay-answers-'), download.suggestedFilename());
+      await download.saveAs(file);
+      exported.push(file);
+    };
+    await choose('ORD-001', 'keep');
+    await choose('ORD-002', 'change');
+    await tab.fill('[data-comment="ORD-002"]', '残り個数は出さなくてよい');
+    await choose('ORD-003', 'keep');
+    assert.equal(await tab.textContent('#done-n'), '3');
+    await save();
+    // The answers stay in the browser: reopening the page keeps them.
+    await tab.reload();
+    assert.equal(await tab.inputValue('[data-comment="ORD-002"]'), '残り個数は出さなくてよい');
+    await choose('ORD-002', 'keep');
+    await save();
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+
+  // 3. The answers and the agreement. The answers name the tests the page was made with.
+  assert.equal(JSON.parse(fs.readFileSync(exported[0], 'utf8')).lock, oldRun.lock);
+  assert.equal(importAnswers(root, [exported[0]], say).code, 0);
+  assert.ok(lines.some((l) => l.includes('ORD-002: 変えたい — 残り個数は出さなくてよい')));
+  assert.equal(agree(root, 'ORD', quietly).code, 1);
+  assert.equal(importAnswers(root, [exported[1]], say).code, 0);
+  const agreed = agree(root, 'ORD', quietly);
+  assert.equal(agreed.code, 0, agreed.problems?.join('\n'));
+
+  // 4. The new system: other paths, other storage. Broken first, then right.
+  const newPort = await freePort();
+  const start = (flavor) => `node "${path.join(SHOP, 'new', 'server.cjs')}" ${newPort} "${newData}" ${flavor}`;
+  lines.length = 0;
+  const broken = await run(root, 'new', parseArgs(['--base', `http://127.0.0.1:${newPort}`, '--start', start('broken'), '--reset', reset]), say);
+  assert.equal(broken.code, 1, lines.join('\n'));
+  assert.ok(lines.some((l) => /✗ {2}ORD-001 .*Expected: "0円".*Received: "500円".*単価 5,000/.test(l)), lines.join('\n'));
+  assert.equal(check(root, ord(root)).done, false);
+  lines.length = 0;
+  const right = await run(root, 'new', parseArgs(['--base', `http://127.0.0.1:${newPort}`, '--start', start(''), '--reset', reset]), say);
+  assert.equal(right.code, 0, lines.join('\n'));
+  const done = check(root, ord(root));
+  assert.equal(done.done, true, done.problems.join('\n'));
+  assert.match(done.notices.join(), /adapters\/new\.mjs and tests\/bdd\/paths\.json: written for the new system/);
+});

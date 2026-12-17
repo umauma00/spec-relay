@@ -43,6 +43,10 @@ scripts/known-files.mjs        過去の版のスキーマと OpenSpec を固定
 scripts/openspec.mjs           リポジトリに固定した OpenSpec CLI の起動（`node <キット>/scripts/openspec.mjs <引数>`、シェルを通さない）
 templates/openspec-tools/      リポジトリに置く、OpenSpec の版を固定する package.json と package-lock.json
 templates/e2e/                 移行先の tests/e2e/ に置く、Playwright の版を固定した package.json・設定・補助関数
+scripts/bdd.mjs                シナリオ中心の進め方（試作）：init・run old/new・review・import・agree・check・status
+scripts/bdd-model.mjs          feature ファイルの読み取り（Gherkin）、シナリオのハッシュ、テストの固定、回答と合意の判定
+scripts/bdd-review.mjs         業務レビュー用の単一 HTML（scripts/bdd-review/ の CSS と JS を埋め込む）
+templates/bdd/                 移行するリポジトリの tests/bdd/ に置く、playwright-bdd と Playwright の版を固定したテンプレート
 tests/                         node:test のテスト（npm があれば、OpenSpec を実際に入れて動かす通しの確認も）
 docs/WORKFLOW.md               流れと設計の説明、今後の課題
 docs/SETUP.md                  導入の詳しい手順（アプリごとの許可、環境チェック、導入スクリプトのオプション）
@@ -54,6 +58,7 @@ docs/WINDOWS.md                Windows での準備と注意点
 docs/DATABASE.md               データベースの扱いと、定義の書き出し方
 docs/COMPARE.md                比べ方 B1（元のプログラムから記録したケースとの比較）の書き方
 docs/E2E.md                    シナリオごとの確認方法と、比べ方 B2・C（画面のテスト）の書き方
+docs/BDD.md                    シナリオ中心の進め方（作り直しの試作、scripts/bdd.mjs）
 docs/CANVAS.md                 canvas で見る（試験中）
 docs/GUIDE.md                  コードガイド（任意）
 ```
@@ -61,6 +66,7 @@ docs/GUIDE.md                  コードガイド（任意）
 ## テスト
 
 ```powershell
+npm ci --prefix templates/bdd --ignore-scripts   # 1回だけ。シナリオのテスト（tests/bdd.test.mjs）が Gherkin の解析器を使う
 npm test
 ```
 
