@@ -59,7 +59,8 @@ function reset() {
   const command = env.SPEC_RELAY_RESET;
   if (!command) return;
   const [file, args] = process.platform === 'win32'
-    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `${command}; if ($LASTEXITCODE) { exit $LASTEXITCODE }`]]
+    // A failed cmdlet (Remove-Item, Copy-Item) sets $? but not an exit code.
+    ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${command}; $ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }`]]
     : ['/bin/sh', ['-c', command]];
   const run = spawnSync(file, args, { cwd: env.SPEC_RELAY_ROOT || process.cwd(), encoding: 'utf8', windowsHide: true, timeout: 10 * 60 * 1000 });
   if (run.status !== 0) throw new Error(`the --reset command failed (${run.error?.message ?? `exit code ${run.status}`}): ${command}\n${(run.stderr || run.stdout || '').slice(-2000)}`);
@@ -103,23 +104,27 @@ export const test = base.extend({
   },
   // Before each scenario: the reset. After it: what happened, for bdd.mjs.
   specRelayRecord: [async ({ $bddContext, $testInfo, evidence }, use) => {
-    reset();
-    await use();
-    if (!OUT) return;
     const info = $testInfo;
-    const failed = info.status !== 'passed' && info.status !== 'skipped';
-    const record = {
-      uri: $bddContext.featureUri,
-      line: $bddContext.bddTestData?.pickleLine ?? null,
-      title: info.title,
-      tags: $bddContext.tags,
-      status: info.status,
-      error: failed ? clip(String(info.error?.message ?? info.errors?.[0]?.message ?? '').replace(/\u001b\[[0-9;]*m/g, ''), 2000) : '',
-      failedStep: failed ? $bddContext.stepIndex : null,
-      durationMs: info.duration,
-      evidence: evidence.items,
+    const write = (status, error, failedStep) => {
+      if (!OUT) return;
+      const record = {
+        uri: $bddContext.featureUri,
+        line: $bddContext.bddTestData?.pickleLine ?? null,
+        title: info.title,
+        tags: $bddContext.tags,
+        status,
+        error: clip(String(error ?? '').replace(/\u001b\[[0-9;]*m/g, ''), 2000),
+        failedStep,
+        durationMs: info.duration,
+        evidence: evidence.items,
+      };
+      fs.writeFileSync(path.join(OUT, `${crypto.randomUUID()}.json`), JSON.stringify(record));
     };
-    fs.writeFileSync(path.join(OUT, `${crypto.randomUUID()}.json`), JSON.stringify(record));
+    // A failed reset is the scenario's failure, with the reason, not a scenario that did not run.
+    try { reset(); } catch (error) { write('failed', error.message, null); throw error; }
+    await use();
+    const failed = info.status !== 'passed' && info.status !== 'skipped';
+    write(info.status, failed ? info.error?.message ?? info.errors?.[0]?.message ?? '' : '', failed ? $bddContext.stepIndex : null);
   }, { auto: true }],
 });
 

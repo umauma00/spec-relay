@@ -20,10 +20,14 @@
 //   node bdd.mjs import FILE...
 //        takes in the answers reviewers sent back: the .json file the page
 //        writes, or a mail (.txt, .eml) with the block 「回答をコピー」 makes
-//   node bdd.mjs agree ID
+//   node bdd.mjs import FOLDER
+//        the same for every .json, .txt and .eml file in the folder
+//   node bdd.mjs agree ID [--tests-changed-after-review]
 //        records the agreement (migration/review/<ID>/agreed.json) when every
 //        scenario has 「このままでよい」 from a reviewer for its current text,
-//        and no other answer; lists what stands in the way otherwise
+//        and no other answer; lists what stands in the way otherwise. Refused
+//        when tests/bdd/ changed after the page the answers came from was made,
+//        unless a person read the change (then the flag records it)
 //   node bdd.mjs run new --base URL [--start "<command>"] [--feature ID] [--reset "<command>"]
 //        runs the same scenarios against the new system. Refused unless the
 //        feature is agreed as it is now and the old run used the tests as
@@ -46,7 +50,7 @@ import { killTree, track, stopAllOnSignal } from './run.mjs';
 import { answers as systemAnswers, baseUrl, startSystem } from './http.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, agreedFile, agreementProblems, answerState, excludedOn,
-  gherkinLib, lockChanges, readAgreed, readAnswers, readFeatures, readRun, reviewDir, runFile, runImages, safeName, sha, tagFilter, testsLock,
+  gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -57,7 +61,7 @@ const now = () => new Date().toISOString();
 // --- options ------------------------------------------------------------------------
 
 const VALUE = new Set(['--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root']);
-const FLAG = new Set(['--dev', '--draft', '--json']);
+const FLAG = new Set(['--dev', '--draft', '--json', '--tests-changed-after-review']);
 export function parseArgs(argv) {
   const opts = { positional: [], features: [], allow: [] };
   for (let i = 0; i < argv.length; i += 1) {
@@ -170,6 +174,7 @@ export async function run(root, side, opts, { out = console.log } = {}) {
   if (base.problem) problems.push(base.problem);
   if (problems.length) return { code: 2, problems };
   const lock = testsLock(root);
+  if (lock.problems.length) return { code: 2, problems: lock.problems };
   if (side === 'new') {
     const blocked = chosen.flatMap((f) => newRunProblems(root, f, lock));
     if (blocked.length) return { code: 1, problems: blocked };
@@ -261,7 +266,7 @@ function record(root, side, feature, records, { evidenceDir, base, lock }) {
     const status = pickles.every((p) => p.status === 'passed') ? 'passed' : pickles.some((p) => p.status === 'not-run') && !pickles.some((p) => p.status === 'failed' || p.status === 'timedOut') ? 'not-run' : 'failed';
     scenarios[s.id] = { name: s.name, hash: s.hash, status, pickles };
   }
-  const result = { kind: 'spec-relay-bdd-run', side, feature: feature.id, at: now(), base, kit: kitVersion(), lock: lock.hash, lockFiles: lock.files, scenarios };
+  const result = { kind: 'spec-relay-bdd-run', side, feature: feature.id, at: now(), base, kit: kitVersion(), lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open: openFiles(root) } : {}), scenarios };
   fs.mkdirSync(path.dirname(runFile(root, side, feature.id)), { recursive: true });
   fs.writeFileSync(runFile(root, side, feature.id), `${JSON.stringify(result, null, 2)}\n`);
   return result;
@@ -283,19 +288,32 @@ export function parseAnswers(text) {
   let json = text.replace(/^\uFEFF/, '').trim();
   const block = json.match(BLOCK);
   if (block) {
-    // Mail programs wrap and quote lines: keep only the base64 characters.
-    const body = block[1].replace(/^[ \t]*>+/gm, '').replace(/[^A-Za-z0-9+/=]/g, '');
+    // Mail programs wrap and quote lines, save the body as HTML or as
+    // quoted-printable: keep only the base64 characters. (A base64 block has
+    // "=" only at its end, so "=" and two hex digits means quoted-printable.)
+    let body = block[1].replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ');
+    if (/=[0-9A-F]{2}/.test(body)) body = body.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    body = body.replace(/^[ \t]*>+/gm, '').replace(/[^A-Za-z0-9+/=]/g, '');
     json = Buffer.from(body, 'base64').toString('utf8');
     if (fnv(json) !== block[2]) return { problem: 'the copied block was changed on the way (its checksum does not match); ask the reviewer to send the file 「回答を書き出す」 writes instead' };
   }
   let data;
-  try { data = JSON.parse(json); } catch { return { problem: 'neither an answer file nor a mail with the copied answers' }; }
+  try { data = JSON.parse(json); } catch { return { problem: 'neither an answer file nor a mail with the copied answers (for a saved mail (.msg, .eml), copy the mail\'s text into a .txt file and import that)' }; }
   if (data?.kind !== ANSWERS_KIND || !Array.isArray(data.answers) || typeof data.feature !== 'string') return { problem: 'not an answer file of a spec-relay review page' };
-  if (!String(data.reviewer ?? '').trim()) return { problem: 'the answers carry no reviewer name' };
+  if (typeof data.reviewer !== 'string' || !data.reviewer.trim()) return { problem: 'the answers carry no reviewer name' };
+  if (data.exportedAt !== undefined && typeof data.exportedAt !== 'string') return { problem: 'not an answer file of a spec-relay review page' };
   return { answers: data };
 }
 
+// A folder stands for the .json, .txt and .eml files in it (PowerShell does
+// not expand answers\*.json for a program).
+const answerFiles = (files) => files.flatMap((f) => {
+  try { if (fs.statSync(f).isDirectory()) return fs.readdirSync(f).filter((n) => /\.(json|txt|eml)$/i.test(n)).sort().map((n) => path.join(f, n)); } catch { /* reported when read */ }
+  return [f];
+});
+
 export function importAnswers(root, files, { out = console.log } = {}) {
+  files = answerFiles(files);
   const lib = gherkinLib(root);
   const { features, problems } = readFeatures(root, lib);
   if (problems.length) return { code: 2, problems };
@@ -320,22 +338,29 @@ export function importAnswers(root, files, { out = console.log } = {}) {
   return { code: fails.length ? 1 : 0, problems: fails };
 }
 
-export function agree(root, id, { out = console.log } = {}) {
+const pageLock = (root, id, lock) => { try { return JSON.parse(fs.readFileSync(pageLockFile(root, id, lock), 'utf8')).lockFiles ?? null; } catch { return null; } };
+
+export function agree(root, id, { out = console.log, testsChangedAfterReview = false } = {}) {
   const lib = gherkinLib(root);
   const { features, problems } = readFeatures(root, lib);
   if (problems.length) return { code: 2, problems };
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const answers = readAnswers(root, id);
-  const blocked = agreementProblems(root, feature, { answers });
+  const lock = testsLock(root);
+  const blocked = agreementProblems(root, feature, { answers, lock, acceptTestChanges: testsChangedAfterReview });
   if (blocked.length) return { code: 1, problems: blocked };
   const state = answerState(feature, answers);
   const reviewers = [...new Set(Object.values(state).flatMap((s) => s.current.map((a) => a.reviewer)))].sort();
-  const lock = testsLock(root);
-  const agreed = { kind: 'spec-relay-agreed', feature: id, at: now(), reviewers, scenarios: Object.fromEntries(feature.scenarios.map((s) => [s.id, s.hash])), lock: lock.hash, lockFiles: lock.files };
+  const reviewed = reviewedLocks(state);
+  const changed = [...new Set(reviewed.filter((l) => l !== lock.hash).flatMap((l) => { const files = pageLock(root, id, l); return files ? lockChanges(files, lock.files) : ['(unknown: the page record is missing)']; }))].sort();
+  const agreed = {
+    kind: 'spec-relay-agreed', feature: id, at: now(), reviewers, scenarios: Object.fromEntries(feature.scenarios.map((s) => [s.id, s.hash])), lock: lock.hash, lockFiles: lock.files,
+    reviewedLocks: reviewed, ...(changed.length ? { testsChangedAfterReview: changed } : {}),
+  };
   fs.mkdirSync(reviewDir(root, id), { recursive: true });
   fs.writeFileSync(agreedFile(root, id), `${JSON.stringify(agreed, null, 2)}\n`);
-  out(`${id}: agreed (${feature.scenarios.length} scenario(s); ${reviewers.join(', ')}). The new system may now be run against it.`);
+  out(`${id}: agreed (${feature.scenarios.length} scenario(s); ${reviewers.join(', ')}).${changed.length ? ` Recorded: tests/bdd/ changed after the review (${changed.join(', ')}).` : ''} The new system may now be run against it.`);
   return { code: 0 };
 }
 
@@ -355,9 +380,11 @@ export function check(root, feature, lock = testsLock(root)) {
   }
   const agreed = readAgreed(root, feature.id);
   if (agreed) {
+    if (agreed.testsChangedAfterReview?.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
     const changed = lockChanges(agreed.lockFiles, lock.files);
     if (changed.length) notices.push(`tests/bdd/ changed after the agreement: ${changed.join(', ')}. The old system still passes them, but show the person the diff: a weaker check also passes.`);
   }
+  if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
   for (const s of feature.scenarios) if (s.tags.includes('@手動')) notices.push(`${s.id}: checked by a person (@手動), not by a run`);
   return { done: problems.length === 0, problems, notices };
 }
@@ -424,7 +451,7 @@ export async function main(argv) {
   }
   if (command === 'agree') {
     if (!rest[0]) { say(['agree needs the id of a feature']); return 2; }
-    const r = agree(root, rest[0]);
+    const r = agree(root, rest[0], { testsChangedAfterReview: Boolean(opts['tests-changed-after-review']) });
     if (r.problems?.length) say([`${rest[0]} cannot be agreed yet:`, ...r.problems.map((p) => `  ${p}`)]);
     return r.code;
   }
@@ -436,7 +463,7 @@ export async function main(argv) {
     if (!f) { say([`no feature has the id ${rest[0]}`]); return 2; }
     const r = check(root, f);
     for (const n of r.notices) console.log(`Note: ${n}`);
-    if (r.done) { console.log(`${f.id}: done. Every scenario passed on the new system with the tests that passed on the old one.`); return 0; }
+    if (r.done) { console.log(`${f.id}: done. Every scenario that runs passed on the new system with the tests that passed on the old one${f.scenarios.some((s) => s.tags.includes('@手動')) ? '; the @手動 ones above are for a person to check' : ''}.`); return 0; }
     say([`${f.id} is not done:`, ...r.problems.map((p) => `  ${p}`)]);
     return 1;
   }

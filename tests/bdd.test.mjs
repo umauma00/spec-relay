@@ -56,10 +56,10 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
 
 let clock = Date.parse('2026-12-17T00:00:00Z');
 // An answer file as the review page writes it.
-function answers(root, reviewer, choices, { feature = ord(root) } = {}) {
+function answers(root, reviewer, choices, { feature = ord(root), lock = testsLock(root).hash } = {}) {
   clock += 1000;
   return {
-    kind: ANSWERS_KIND, version: 1, feature: feature.id, name: feature.name, reviewer, exportedAt: new Date(clock).toISOString(),
+    kind: ANSWERS_KIND, version: 1, feature: feature.id, name: feature.name, reviewer, exportedAt: new Date(clock).toISOString(), lock,
     answers: feature.scenarios.filter((s) => choices[s.id]).map((s) => ({ id: s.id, hash: s.hash, text: s.text, choice: choices[s.id], comment: choices[s.id] === 'keep' ? '' : 'コメント' })),
     missing: '',
   };
@@ -289,6 +289,109 @@ test('a run refuses what it cannot do before starting anything', async () => {
   assert.match(blocked.problems.join(), /not agreed yet/);
 });
 
+test('tests changed after the review page was made stop the agreement unless a person read the change', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  assert.equal(renderReview(root, 'ORD', { out: 'page.html' }).code, 0);
+  take(root, answers(root, '佐藤', allKeep));
+  // A step that checks less passes the old system just as well.
+  const steps = path.join(root, 'tests/bdd/steps/order.mjs');
+  fs.writeFileSync(steps, fs.readFileSync(steps, 'utf8').replace(/await expect\(page\.locator\(':is\(th, dt\)[^\n]*\n/, ''));
+  fakeRun(root, 'old');
+  const refused = agree(root, 'ORD', quietly);
+  assert.equal(refused.code, 1);
+  assert.match(refused.problems.join(), /tests\/bdd\/ changed after the review page the answers came from was made/);
+  // The review page also waits for the old system to run with the tests as they are.
+  fs.appendFileSync(steps, '// again\n');
+  assert.match(renderReview(root, 'ORD', { out: 'page2.html' }).problems.join(), /changed after the last run on the old system/);
+  fakeRun(root, 'old');
+  assert.equal(agree(root, 'ORD', { ...quietly, testsChangedAfterReview: true }).code, 0);
+  assert.deepEqual(readAgreed(root, 'ORD').testsChangedAfterReview, ['steps/order.mjs']);
+  fakeRun(root, 'new');
+  assert.match(check(root, ord(root)).notices.join('\n'), /changed after the review and was agreed with --tests-changed-after-review: steps\/order\.mjs/);
+});
+
+test('a step may not ask which system it runs on, and a link in tests/bdd cannot be locked', () => {
+  const root = repo();
+  write(root, 'tests/bdd/steps/side.mjs', "import { Then, side } from '../support.mjs';\nThen('何か', async () => { if (side === 'new') return; });\n");
+  assert.match(testsLock(root).problems.join(), /steps\/side\.mjs uses `side` or SPEC_RELAY_SIDE/);
+  write(root, 'tests/bdd/steps/side.mjs', "import * as s from '../support.mjs';\nconst skip = s.side === 'new';\n");
+  assert.match(testsLock(root).problems.join(), /steps\/side\.mjs uses/);
+  write(root, 'tests/bdd/steps/side.mjs', "// the side does not matter here\nconst text = 'one side';\n");
+  assert.deepEqual(testsLock(root).problems, []);
+  fs.symlinkSync(path.join(root, 'tests/bdd/steps'), path.join(root, 'tests/bdd/more'), 'junction');
+  assert.match(testsLock(root).problems.join(), /tests\/bdd\/more is a link/);
+  fakeRun(root, 'old');
+  assert.match(agreementProblems(root, ord(root), { answers: [answers(root, '佐藤', allKeep)] }).join(), /is a link/);
+});
+
+test('tags on the feature or the rule count for each scenario; tags on 例 and empty features are refused', () => {
+  const root = repo();
+  edit(root, '@id:ORD\n', '@id:ORD @手動\n');
+  assert.ok(ord(root).scenarios.every((s) => s.tags.includes('@手動')));
+  edit(root, '@id:ORD @手動\n', '@id:ORD\n');
+  edit(root, '  ルール: 確定すると', '  @変更\n  ルール: 確定すると');
+  assert.deepEqual(ord(root).scenarios.map((s) => s.tags), [[], [], ['@変更']]);
+  edit(root, '      例:\n', '      @元で未確認\n      例:\n');
+  assert.match(features(root).problems.join(), /@元で未確認 on 例 \(Examples\) is not supported/);
+  write(root, `${FEATURES_DIR}/受注/空/空.feature`, '# language: ja\n@id:EMPTY\n機能: 空\n');
+  assert.match(features(root).problems.join(), /the feature 「空」 has no scenario/);
+});
+
+test('what reviewers read about a rule is part of each scenario, and shows when it changed', () => {
+  const root = repo();
+  edit(root, '  ルール: 在庫が足りない商品があると注文確認に進めない\n', '  ルール: 在庫が足りない商品があると注文確認に進めない\n    取り寄せ品は在庫を見ない。\n');
+  const before = ord(root).scenarios.map((s) => s.hash);
+  take(root, answers(root, '佐藤', allKeep));
+  edit(root, '取り寄せ品は在庫を見ない。', '取り寄せ品も在庫を見る。');
+  const after = ord(root).scenarios.map((s) => s.hash);
+  assert.equal(after[0], before[0]);
+  assert.notEqual(after[1], before[1]);
+  fakeRun(root, 'old');
+  const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
+  assert.match(html, /<span>前<\/span> {2}取り寄せ品は在庫を見ない。/);
+  assert.match(html, /<span>今<\/span> {2}取り寄せ品も在庫を見る。/);
+});
+
+test('answers pasted into a mail saved as HTML or quoted-printable still come in; ids that differ only in case are one id', () => {
+  const data = { kind: ANSWERS_KIND, version: 1, feature: 'ORD', reviewer: '佐藤', exportedAt: '2026-12-17T01:00:00.000Z', answers: [{ id: 'ORD-001', hash: 'h', choice: 'keep', comment: '' }], missing: 'あ'.repeat(60) };
+  const json = JSON.stringify(data);
+  const lines = Buffer.from(json, 'utf8').toString('base64').match(/.{1,64}/g);
+  const block = ['-----BEGIN SPEC-RELAY ANSWERS-----', ...lines, `-----END SPEC-RELAY ANSWERS ${fnv(json)}-----`];
+  const html = `<div class="WordSection1">${block.map((l) => `<p class="MsoNormal">${l}<o:p></o:p></p>`).join('\n')}</div>`;
+  assert.deepEqual(parseAnswers(html).answers, data);
+  const qp = block.map((l) => l.replace(/=/g, '=3D')).map((l) => (l.length > 50 ? `${l.slice(0, 50)}=\n${l.slice(50)}` : l)).join('\n');
+  assert.deepEqual(parseAnswers(qp).answers, data);
+  assert.match(parseAnswers(JSON.stringify({ ...data, reviewer: 3 })).problem, /no reviewer name/);
+  const root = repo();
+  edit(root, '@id:ORD-002', '@id:ord-001');
+  assert.match(features(root).problems.join(), /the id @id:ord-001 is also used at/);
+});
+
+test('import takes a folder of answers', () => {
+  const root = repo();
+  const dir = tempDir('spec-relay-answers-');
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify(answers(root, '佐藤', allKeep)));
+  fs.writeFileSync(path.join(dir, 'b.json'), JSON.stringify(answers(root, '鈴木', allKeep)));
+  fs.writeFileSync(path.join(dir, 'note.md'), 'not an answer');
+  const lines = [];
+  assert.equal(importAnswers(root, [dir], { out: (l) => lines.push(l) }).code, 0);
+  assert.equal(lines.length, 2);
+});
+
+test('the files the new system\'s implementer writes are named when a feature is done', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  agree(root, 'ORD', quietly);
+  const f = ord(root);
+  fakeRun(root, 'new');
+  const recorded = JSON.parse(fs.readFileSync(runFile(root, 'new', 'ORD'), 'utf8'));
+  recorded.open = { 'adapters/new.mjs': 'abc', 'paths.json': 'def' };
+  fs.writeFileSync(runFile(root, 'new', 'ORD'), JSON.stringify(recorded));
+  assert.match(check(root, f).notices.join(), /tests\/bdd\/adapters\/new\.mjs and tests\/bdd\/paths\.json: written for the new system and not locked/);
+});
+
 // --- the review page --------------------------------------------------------------------
 
 test('the review page waits until the scenarios passed on the old system, unless it is a draft', () => {
@@ -328,7 +431,7 @@ test('scenarios already answered are folded; changed ones show what changed', ()
   edit(root, '残り 10）', '残り 10 個）');
   fakeRun(root, 'old');
   const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
-  const card = (id) => html.slice(html.indexOf(`<article class="sc`, html.indexOf(`id="${id}"`) - 40), html.indexOf('</article>', html.indexOf(`id="${id}"`)));
+  const card = (id) => html.slice(html.indexOf(`<article class="sc`, html.indexOf(`id="sc-${id}"`) - 40), html.indexOf('</article>', html.indexOf(`id="sc-${id}"`)));
   assert.match(card('ORD-001'), /is-settled[\s\S]*ご回答済み（佐藤「このままでよい」）/);
   assert.doesNotMatch(card('ORD-002'), /is-settled/);
   assert.match(card('ORD-002'), /変更あり/);
@@ -421,7 +524,8 @@ test('scenarios run on the old system, go through the review page and then judge
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 
-  // 3. The answers and the agreement.
+  // 3. The answers and the agreement. The answers name the tests the page was made with.
+  assert.equal(JSON.parse(fs.readFileSync(exported[0], 'utf8')).lock, oldRun.lock);
   assert.equal(importAnswers(root, [exported[0]], say).code, 0);
   assert.ok(lines.some((l) => l.includes('ORD-002: 変えたい — 残り個数は出さなくてよい')));
   assert.equal(agree(root, 'ORD', quietly).code, 1);
@@ -442,4 +546,5 @@ test('scenarios run on the old system, go through the review page and then judge
   assert.equal(right.code, 0, lines.join('\n'));
   const done = check(root, ord(root));
   assert.equal(done.done, true, done.problems.join('\n'));
+  assert.match(done.notices.join(), /adapters\/new\.mjs and tests\/bdd\/paths\.json: written for the new system/);
 });

@@ -1,7 +1,7 @@
 (() => {
   const meta = JSON.parse(document.getElementById('meta').textContent);
   const shots = JSON.parse(document.getElementById('shots').textContent);
-  const KEY = `spec-relay-review:${meta.feature}`;
+  const KEY = `spec-relay-review:${meta.store || meta.feature}`;
   const LABEL = { keep: 'このままでよい', change: '変えたい', unused: '使っていない', unsure: '分からない' };
   const NEEDS_COMMENT = ['change', 'unsure'];
   const $ = (s, r = document) => r.querySelector(s);
@@ -38,7 +38,7 @@
     for (const s of meta.scenarios) {
       const a = state.answers[s.id];
       const done = answered(s.id);
-      const art = document.getElementById(s.id);
+      const art = document.getElementById(`sc-${s.id}`);
       $('.mark', art).textContent = done ? LABEL[a.choice] : '';
       for (const l of $$('.choice', art)) l.classList.toggle('is-checked', $('input', l).checked);
       $('.ans', art).classList.toggle('need', done && NEEDS_COMMENT.includes(a.choice) && !(a.comment || '').trim());
@@ -53,7 +53,7 @@
   // Hiding answered scenarios happens only when the box is ticked, never while answering.
   function filter() {
     const only = $('#only-open').checked;
-    for (const s of meta.scenarios) document.getElementById(s.id).hidden = only && document.getElementById(s.id).dataset.finished === '1';
+    for (const s of meta.scenarios) document.getElementById(`sc-${s.id}`).hidden = only && document.getElementById(`sc-${s.id}`).dataset.finished === '1';
   }
 
   document.addEventListener('change', (e) => {
@@ -91,7 +91,7 @@
   $('#next').addEventListener('click', () => {
     const s = asked.find((x) => !answered(x.id));
     if (!s) { toast('すべてお答えいただきました。「回答を書き出す」で保存して返送してください'); return; }
-    const art = document.getElementById(s.id);
+    const art = document.getElementById(`sc-${s.id}`);
     art.hidden = false;
     art.scrollIntoView({ block: 'start' });
     $(`input[name="a-${CSS.escape(s.id)}"]`, art).focus({ preventScroll: true });
@@ -101,7 +101,7 @@
     return {
       kind: 'spec-relay-review-answers', version: 1,
       feature: meta.feature, name: meta.name,
-      reviewer: state.reviewer.trim(), exportedAt: new Date().toISOString(),
+      reviewer: state.reviewer.trim(), exportedAt: new Date().toISOString(), lock: meta.lock,
       answers: meta.scenarios.filter((s) => answered(s.id)).map((s) => ({ id: s.id, hash: s.hash, text: s.text, choice: state.answers[s.id].choice, comment: (state.answers[s.id].comment || '').trim() })),
       missing: state.missing.trim(),
     };

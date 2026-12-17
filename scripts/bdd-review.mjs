@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHOICES, TAG, answerState, excludedOn, gherkinLib, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha,
+  CHOICES, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha, testsLock,
 } from './bdd-model.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -111,7 +111,11 @@ const ANSWER_CHOICES = [
   ['unsure', CHOICES.unsure, '担当者に確認します（何が分からないかを書いてください）'],
 ];
 function answerBlock(s) {
-  return `<fieldset class="ans" data-id="${esc(s.id)}"><legend>「${esc(s.name)}」は、新しいシステムでも同じでよいですか</legend><div class="choices">${ANSWER_CHOICES.map(([v, t, sub]) => `<label class="choice"><input type="radio" name="a-${esc(s.id)}" value="${v}"><span class="ct">${t}</span><span class="cs">${sub}</span></label>`).join('')}</div><label class="cm"><span>コメント（「変えたい」「分からない」のときはお書きください）</span><textarea rows="2" data-comment="${esc(s.id)}"></textarea></label></fieldset>`;
+  // A scenario the new system changes on purpose asks about the new behaviour.
+  const changes = s.tags.includes(TAG.change);
+  const question = changes ? `「${esc(s.name)}」は、新しいシステムではこの動きでよいですか` : `「${esc(s.name)}」は、新しいシステムでも同じでよいですか`;
+  const choices = changes ? ANSWER_CHOICES.map(([v, t, sub]) => [v, t, v === 'keep' ? '新しいシステムはこの動きにします' : v === 'change' ? 'この変え方ではなく、別の動きにします（どうするかを書いてください）' : sub]) : ANSWER_CHOICES;
+  return `<fieldset class="ans" data-id="${esc(s.id)}"><legend>${question}</legend><div class="choices">${choices.map(([v, t, sub]) => `<label class="choice"><input type="radio" name="a-${esc(s.id)}" value="${v}"><span class="ct">${t}</span><span class="cs">${sub}</span></label>`).join('')}</div><label class="cm"><span>コメント（「変えたい」「分からない」のときはお書きください）</span><textarea rows="2" data-comment="${esc(s.id)}"></textarea></label></fieldset>`;
 }
 
 function scenarioCard(s, run, state, shots, dev) {
@@ -126,9 +130,9 @@ function scenarioCard(s, run, state, shots, dev) {
   const head = `<header class="sc-h"><span class="sc-id">${esc(s.id)}</span><h3>${esc(s.name)}</h3><span class="badge ${cls}">${esc(label)}</span>${earlier && !current.length ? '<span class="badge st-new">変更あり</span>' : ''}<span class="mark" aria-live="polite"></span></header>`;
   if (settled) {
     // Already answered 「このままでよい」 for this text: folded, and not asked again.
-    return `<article class="sc is-settled" id="${esc(s.id)}" data-settled="1"><details><summary>${head}<span class="settled">ご回答済み（${keptBy.map(esc).join('、')}「このままでよい」）・開いて見る</span></summary>${body}${answerBlock(s)}</details></article>`;
+    return `<article class="sc is-settled" id="sc-${esc(s.id)}" data-settled="1"><details><summary>${head}<span class="settled">ご回答済み（${keptBy.map(esc).join('、')}「このままでよい」）・開いて見る</span></summary>${body}${answerBlock(s)}</details></article>`;
   }
-  return `<article class="sc" id="${esc(s.id)}">${head}${prior}${others.length ? '' : ''}${body}${answerBlock(s)}</article>`;
+  return `<article class="sc" id="sc-${esc(s.id)}">${head}${prior}${others.length ? '' : ''}${body}${answerBlock(s)}</article>`;
 }
 
 function glossary(root) {
@@ -153,6 +157,11 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const run = readRun(root, 'old', id);
   const notReady = feature.scenarios.filter((s) => !excludedOn(s, 'old') && !(run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed'));
+  const lock = testsLock(root);
+  if (lock.problems.length) return { code: 2, problems: lock.problems };
+  if (run && run.lock !== lock.hash && !draft) {
+    return { code: 1, problems: [`${id}: tests/bdd/ changed after the last run on the old system, so the page would show what other tests saw. Run \`bdd.mjs run old\` again (or write a draft page with --draft).`] };
+  }
   if (notReady.length && !draft) {
     return { code: 1, problems: [`${id}: these scenarios have not passed on the old system as they are now, so the page would show behaviour nobody has seen the old system do:`, ...notReady.map((s) => `  ${s.id} ${s.name}`), 'Run `bdd.mjs run old` until they pass (or write a draft page with --draft).'] };
   }
@@ -178,12 +187,16 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
     changed: feature.scenarios.filter((s) => state[s.id].earlier && !state[s.id].current.length).length,
   };
   const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev)).join('')}</section>`).join('');
-  const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
+  const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#sc-${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
   const terms = glossary(root);
   const css = fs.readFileSync(path.join(HERE, 'bdd-review', 'review.css'), 'utf8');
   const js = fs.readFileSync(path.join(HERE, 'bdd-review', 'review.js'), 'utf8');
   const meta = {
-    kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: notReady.length > 0,
+    kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: notReady.length > 0 || Boolean(run && run.lock !== lock.hash),
+    // The tests the evidence on this page came from: the answers carry it back.
+    lock: run?.lock ?? null,
+    // Pages opened from files share one browser storage: keep this project's answers apart.
+    store: `${feature.id}:${sha(path.resolve(root), 8)}`,
     scenarios: feature.scenarios.map((s) => ({ id: s.id, name: s.name, hash: s.hash, text: s.text, ask: toAsk.includes(s) })),
   };
   const shotData = Object.fromEntries([...shotMap.values()].map((v) => [v.key, v.uri]));
@@ -199,7 +212,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   ${meta.draft ? '<p class="draft">下書きです。まだいまのシステムで確かめていないシナリオがあります。</p>' : ''}
   <div class="kicker">業務レビュー${feature.context ? `｜${esc(feature.context)}` : ''}</div>
   <h1>「${esc(feature.name)}」の動き</h1>
-  <p class="lead">いまのシステムの動きを、そのまま新しいシステムに移します。下のシナリオは、<b>いまのシステムを実際に動かして確かめた動き</b>です。新しいシステムでも同じでよいかを、シナリオごとにお答えください。</p>
+  <p class="lead">いまのシステムの動きを、新しいシステムに移します。「いまのシステムで確認」の印があるシナリオは、<b>いまのシステムを実際に動かして確かめた動き</b>です。新しいシステムでもその動きでよいかを、シナリオごとにお答えください。</p>
   ${feature.description ? `<p class="desc">${esc(feature.description).replace(/\n/g, '<br>')}</p>` : ''}
   <dl class="facts"><div><dt>シナリオ</dt><dd>${counts.all} 件</dd></div><div><dt>いまのシステムで確認</dt><dd>${counts.seen} 件</dd></div><div><dt>今回お答えいただく</dt><dd>${toAsk.length} 件${counts.changed ? `<small>前回から変わったもの ${counts.changed}</small>` : ''}</dd></div>${counts.open ? `<div><dt>いまのシステムでは未確認</dt><dd class="warn">${counts.open} 件</dd></div>` : ''}</dl>
   <section class="howto" aria-labelledby="howto-h"><h2 id="howto-h">確認の仕方</h2>${howTo()}
@@ -216,7 +229,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
 ${terms.length ? `<section class="block" aria-labelledby="gl-h"><h2 id="gl-h">用語</h2><dl class="glossary">${terms.map(([t, d]) => `<div><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join('')}</dl></section>` : ''}
 ${dev ? `<details class="block dev"><summary>開発者向けの情報</summary><p>${esc(feature.file)} ／ いまのシステム ${esc(run?.base ?? '')}（${esc(stamp(run?.at))}）／ 作成 ${esc(stamp(generated))}</p><pre class="src">${esc(fs.readFileSync(path.join(root, feature.file), 'utf8'))}</pre></details>` : ''}
 </main>
-<footer class="bar"><div class="prog"><span id="done-n">0</span> / <span id="ask-n">${toAsk.length}</span> 回答済み<span class="cells" id="cells">${feature.scenarios.map((s) => `<a href="#${esc(s.id)}" data-cell="${esc(s.id)}" title="${esc(s.name)}"></a>`).join('')}</span></div><div class="acts"><button id="next" type="button">次の未回答へ</button><button id="copy" type="button">回答をコピー</button><button id="export" type="button" class="primary">回答を書き出す</button></div></footer>
+<footer class="bar"><div class="prog"><span id="done-n">0</span> / <span id="ask-n">${toAsk.length}</span> 回答済み<span class="cells" id="cells">${feature.scenarios.map((s) => `<a href="#sc-${esc(s.id)}" data-cell="${esc(s.id)}" title="${esc(s.name)}"></a>`).join('')}</span></div><div class="acts"><button id="next" type="button">次の未回答へ</button><button id="copy" type="button">回答をコピー</button><button id="export" type="button" class="primary">回答を書き出す</button></div></footer>
 <dialog id="zoom" aria-label="画面写真"><form method="dialog"><button>閉じる ×</button></form><img alt=""></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="application/json" id="meta">${json(meta)}</script>
@@ -227,6 +240,13 @@ ${dev ? `<details class="block dev"><summary>開発者向けの情報</summary><
   const file = out ? path.resolve(root, out) : path.join(reviewDir(root, id), `review-${safeName(id)}-${generated.replace(/[^0-9]/g, '').slice(0, 12)}.html`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, html);
+  // Which tests/bdd/ files the page's evidence came from, for bdd.mjs agree to
+  // name what changed after the review.
+  if (run?.lock) {
+    const record = pageLockFile(root, id, run.lock);
+    fs.mkdirSync(path.dirname(record), { recursive: true });
+    fs.writeFileSync(record, `${JSON.stringify({ lock: run.lock, lockFiles: run.lockFiles ?? {} }, null, 2)}\n`);
+  }
   const bytes = Buffer.byteLength(html);
   const warnings = [];
   if (counts.all > MANY_SCENARIOS) warnings.push(`${counts.all} scenarios in one page; above ${MANY_SCENARIOS} a reviewer rarely reads to the end. Split the feature into smaller ones.`);
