@@ -1,1 +1,1 @@
-{ "/cart.php": "/cart" }
+{ "/cart.php": "/cart", "/confirm.php": "/orders/confirm", "/complete.php": "/orders" }

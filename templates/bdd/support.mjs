@@ -12,6 +12,18 @@
 // evidence.shot(page, caption), evidence.table(title, columns, rows),
 // evidence.mail({ to, subject, body }) or evidence.text(title, text), and the
 // last screen of every scenario that used a browser is kept on its own.
+//
+// Without any step asking, each scenario also records, for comparing the old
+// and the new system and for finding what no scenario covers:
+//   - the screens it went through (address and title) and the requests the
+//     browser sent to the system (method and address), with the new system's
+//     addresses written back as the old ones through paths.json;
+//   - how many checks (expect) each step made: a 結果 step that checks nothing
+//     passes on any system;
+//   - what changed in the data, when the adapters have snapshot(): an async
+//     function that returns { table: [rows] } with only the columns both
+//     systems must keep the same (no times or generated numbers). It runs after
+//     the reset and again after the scenario.
 // bdd.mjs reads what this file writes; nothing here needs changing.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,8 +31,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test as base, createBdd } from 'playwright-bdd';
-
-export { expect } from '@playwright/test';
+import { expect as playwrightExpect } from '@playwright/test';
 
 const env = process.env;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -47,6 +58,55 @@ export function at(oldPath) {
   const cut = oldPath.search(/[?#]/);
   const [pathname, rest] = cut < 0 ? [oldPath, ''] : [oldPath.slice(0, cut), oldPath.slice(cut)];
   return prefix + (side === 'new' ? paths[pathname] ?? pathname : pathname) + rest;
+}
+
+// The same page as the old system's path: what paths.json changed, back again.
+const oldPath = Object.fromEntries(Object.entries(paths).map(([o, n]) => [n, o]));
+let origin = null;
+try { origin = new URL(env.SPEC_RELAY_BASE_URL).origin; } catch { /* no address */ }
+// { path: as on the old system, actual: as the system under test has it } or null for another site.
+function systemPath(url) {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.origin !== origin) return null;
+  let p = u.pathname;
+  if (prefix && (p === prefix || p.startsWith(`${prefix}/`))) p = p.slice(prefix.length) || '/';
+  const back = side === 'new' ? oldPath[p] ?? p : p;
+  return back === p ? { path: p } : { path: back, actual: p };
+}
+
+// The checks each step makes: steps use this expect, which counts its calls.
+let counting = null;
+const tick = () => { if (counting) { const i = counting.step(); counting.counts[i] = (counting.counts[i] ?? 0) + 1; } };
+const counted = (fn) => new Proxy(fn, { apply(target, self, args) { tick(); return Reflect.apply(target, self, args); } });
+export const expect = new Proxy(playwrightExpect, {
+  apply(target, self, args) { tick(); return Reflect.apply(target, self, args); },
+  get(target, key, receiver) {
+    const value = Reflect.get(target, key, receiver);
+    return (key === 'soft' || key === 'poll') && typeof value === 'function' ? counted(value) : value;
+  },
+});
+
+// What changed between two snapshots: per table, the rows that came and went
+// (a changed row is one of each).
+const ROWS_KEPT = 200;
+const rowKey = (row) => JSON.stringify(row && typeof row === 'object' ? Object.keys(row).sort().map((k) => [k, row[k]]) : row);
+export function dataChanges(before, after) {
+  const changes = {};
+  const tables = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort();
+  for (const table of tables) {
+    const left = new Map();
+    for (const row of before?.[table] ?? []) { const k = rowKey(row); left.set(k, [...(left.get(k) ?? []), row]); }
+    const added = [];
+    for (const row of after?.[table] ?? []) {
+      const k = rowKey(row);
+      const same = left.get(k);
+      if (same?.length) same.pop(); else added.push(row);
+    }
+    const removed = [...left.values()].flat();
+    if (added.length || removed.length) changes[table] = { added: added.slice(0, ROWS_KEPT), removed: removed.slice(0, ROWS_KEPT), ...(added.length > ROWS_KEPT || removed.length > ROWS_KEPT ? { cut: true } : {}) };
+  }
+  return changes;
 }
 
 // What differs between the two systems, behind the same names on both sides.
@@ -79,16 +139,21 @@ export const test = base.extend({
       return { step: i, stepText: step?.textWithKeyword ?? '' };
     };
     const keep = (item) => { items.push({ ...stepOf(), ...item }); };
+    const capture = async (page) => {
+      const bytes = await page.screenshot({ type: 'jpeg', quality: 70, animations: 'disabled', caret: 'hide' });
+      if (!OUT) return null;
+      const file = `${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 20)}.jpg`;
+      fs.writeFileSync(path.join(OUT, file), bytes);
+      return file;
+    };
     const api = {
       items,
+      // Recorded by the kit, not by steps: screens, requests, the last screen.
+      trail: { visits: [], requests: [], last: null },
+      stepOf,
+      capture,
       async shot(page, caption = '') {
-        const bytes = await page.screenshot({ type: 'jpeg', quality: 70, animations: 'disabled', caret: 'hide' });
-        let file = null;
-        if (OUT) {
-          file = `${crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 20)}.jpg`;
-          fs.writeFileSync(path.join(OUT, file), bytes);
-        }
-        keep({ kind: 'shot', caption: String(caption), file });
+        keep({ kind: 'shot', caption: String(caption), file: await capture(page) });
       },
       table(title, columns, rows) { keep({ kind: 'table', title: String(title), columns: columns.map(String), rows: rows.map((r) => r.map((c) => String(c ?? ''))) }); },
       mail({ to = '', subject = '', body = '' }) { keep({ kind: 'mail', to: String(to), subject: String(subject), body: String(body) }); },
@@ -96,15 +161,34 @@ export const test = base.extend({
     };
     await use(api);
   },
-  // The last screen of a scenario that used a browser and showed no screen of its own.
+  // The screens and requests of a scenario that used a browser, and its last
+  // screen (shown on the review page when the steps showed none).
   page: async ({ page, evidence }, use) => {
+    const { trail } = evidence;
+    page.on('domcontentloaded', async () => {
+      const where = systemPath(page.url());
+      if (where === null) return;
+      const { step } = evidence.stepOf();
+      const title = await page.title().catch(() => '');
+      trail.visits.push({ step, ...where, title });
+    });
+    page.on('request', (request) => {
+      if (!['document', 'xhr', 'fetch'].includes(request.resourceType())) return;
+      const where = systemPath(request.url());
+      if (where !== null) trail.requests.push({ step: evidence.stepOf().step, method: request.method(), ...where });
+    });
     await use(page);
-    if (!OUT || page.isClosed() || evidence.items.some((item) => item.kind === 'shot')) return;
-    try { await evidence.shot(page, '最後の画面'); } catch { /* the page could not be captured: the scenario's own result stands */ }
+    if (!OUT || page.isClosed() || page.url() === 'about:blank') return;
+    try {
+      trail.last = await evidence.capture(page);
+      if (!evidence.items.some((item) => item.kind === 'shot')) evidence.items.push({ ...evidence.stepOf(), kind: 'shot', caption: '最後の画面', file: trail.last });
+    } catch { /* the page could not be captured: the scenario's own result stands */ }
   },
   // Before each scenario: the reset. After it: what happened, for bdd.mjs.
   specRelayRecord: [async ({ $bddContext, $testInfo, evidence }, use) => {
     const info = $testInfo;
+    const counts = [];
+    let data = null;
     const write = (status, error, failedStep) => {
       if (!OUT) return;
       const record = {
@@ -117,12 +201,23 @@ export const test = base.extend({
         failedStep,
         durationMs: info.duration,
         evidence: evidence.items,
+        visits: evidence.trail.visits,
+        requests: evidence.trail.requests,
+        last: evidence.trail.last,
+        steps: ($bddContext.bddTestData?.steps ?? []).length,
+        checks: Array.from({ length: Math.max(counts.length, ($bddContext.bddTestData?.steps ?? []).length) }, (_, i) => counts[i] ?? 0),
+        data,
       };
       fs.writeFileSync(path.join(OUT, `${crypto.randomUUID()}.json`), JSON.stringify(record));
     };
     // A failed reset is the scenario's failure, with the reason, not a scenario that did not run.
     try { reset(); } catch (error) { write('failed', error.message, null); throw error; }
-    await use();
+    const snapshot = typeof adapter.snapshot === 'function' ? adapter.snapshot.bind(adapter) : null;
+    let before = null;
+    if (snapshot) { try { before = await snapshot(); } catch (error) { data = { error: `snapshot() before the scenario: ${error.message}` }; } }
+    counting = { counts, step: () => $bddContext.stepIndex };
+    try { await use(); } finally { counting = null; }
+    if (snapshot && before) { try { data = { changes: dataChanges(before, await snapshot()) }; } catch (error) { data = { error: `snapshot() after the scenario: ${error.message}` }; } }
     const failed = info.status !== 'passed' && info.status !== 'skipped';
     write(info.status, failed ? info.error?.message ?? info.errors?.[0]?.message ?? '' : '', failed ? $bddContext.stepIndex : null);
   }, { auto: true }],

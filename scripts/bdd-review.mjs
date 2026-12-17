@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CHOICES, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha, testsLock,
 } from './bdd-model.mjs';
+import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -77,6 +78,17 @@ function evidenceBlock(s, run, shots) {
   return items.some(Boolean) ? `<div class="ev"><div class="ev-h">いまのシステムで実際に動かした結果 ${when}</div><div class="ev-list">${items.join('')}</div></div>` : '';
 }
 
+// The screens the scenario went through on the old system, as chips.
+function flowBlock(s, run) {
+  const r = run?.scenarios?.[s.id];
+  if (!r || r.hash !== s.hash || r.status === 'excluded') return '';
+  const flows = scenarioFlows(r);
+  if (!flows.length) return '';
+  const chips = (flow) => flow.map((f, i) => `${i ? '<span class="fl-to" aria-hidden="true">→</span>' : ''}<span class="fl-sc${i ? '' : ' first'}" title="${esc(f.path)}">${esc(f.title || f.path)}</span>`).join('');
+  const label = (values) => (s.outline && flows.length > 1 ? `<span class="fl-when">${values.map((v) => Object.entries(v ?? {}).map(([k, x]) => `${esc(k)} ${esc(x)}`).join('・')).join('／')}</span>` : '');
+  return `<div class="fl"><div class="fl-h">画面の流れ</div>${flows.map((f) => `<div class="fl-row">${label(f.values)}${chips(f.flow)}</div>`).join('')}</div>`;
+}
+
 // The examples of an outline as a table of conditions and results, each row
 // with what happened on the old system.
 function examplesBlock(s, run) {
@@ -131,7 +143,7 @@ function scenarioCard(s, run, state, shots, dev, lock) {
   const others = current.filter((a) => a.choice !== 'keep');
   const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
   const unverified = s.tags.includes(TAG.unverified) ? '<div class="ev-none"><b>△ いまのシステムで動かしていません。</b>元のプログラムを読んで書いたシナリオです。業務でご存じの動きと合っているか、特にご確認ください。</div>' : '';
-  const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${unverified}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;
+  const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${flowBlock(s, run)}${unverified}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;
   const head = `<header class="sc-h"><span class="sc-id">${esc(s.id)}</span><h3>${esc(s.name)}</h3><span class="badge ${cls}">${esc(label)}</span>${earlier && !current.length ? '<span class="badge st-new">変更あり</span>' : ''}<span class="mark" aria-live="polite"></span></header>`;
   if (settled) {
     // Already answered 「このままでよい」 for this text: folded, and not asked again.
@@ -196,6 +208,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
     open: feature.scenarios.filter((s) => s.tags.includes(TAG.unverified)).length,
     changed: feature.scenarios.filter((s) => state[s.id].earlier && !state[s.id].current.length).length,
   };
+  const screens = flowSvg(featureFlow(feature, run), { label: `「${feature.name}」の画面の流れ` });
   const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev, lock.hash)).join('')}</section>`).join('');
   const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#sc-${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
   const terms = glossary(root);
@@ -234,6 +247,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
 <nav class="toc" aria-label="シナリオの一覧"><div class="toc-h">シナリオ <span id="left"></span></div><ol>${toc}</ol></nav>
 <main>
 <div class="filter"><label><input type="checkbox" id="only-open"> まだ答えていないシナリオだけ表示</label></div>
+${screens ? `<section class="block" aria-labelledby="flow-h"><h2 id="flow-h">画面の流れ</h2><p class="note">いまのシステムでシナリオを動かしたときに通った画面です。色の付いた枠は、シナリオが始まる画面です。点線は前の画面に戻る動きです。</p><div class="scroll">${screens}</div></section>` : ''}
 <section id="scenarios" aria-label="決まりとシナリオ">${groups}</section>
 <section class="block" aria-labelledby="miss-h"><h2 id="miss-h">書かれていない動きはありますか</h2><p class="note">例外的な使い方、月末や年度末だけの動き、ほかの部署の使い方など、上にない動きをご存じでしたらお書きください。</p><textarea id="missing" rows="4" aria-labelledby="miss-h"></textarea></section>
 ${terms.length ? `<section class="block" aria-labelledby="gl-h"><h2 id="gl-h">用語</h2><dl class="glossary">${terms.map(([t, d]) => `<div><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join('')}</dl></section>` : ''}

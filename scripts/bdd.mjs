@@ -13,6 +13,11 @@
 //        writes migration/runs/old/<feature id>.json with each scenario's
 //        result and its evidence (screenshots, rows, mails). Scenarios tagged
 //        @変更, @元で未確認 or @手動 do not run on the old system.
+//   node bdd.mjs gaps ID
+//        what the scenarios leave out, from the last run on the old system:
+//        entry points of the feature in plan.md that no scenario reached (by
+//        address and method; an entry that is not an address is listed for a
+//        person), and 結果 steps whose definition made no check (expect)
 //   node bdd.mjs review ID [--out FILE] [--dev] [--draft]
 //        writes the review page of a feature: one HTML file for the business
 //        side, with every scenario as it ran on the old system. Refused while
@@ -37,6 +42,15 @@
 //        they are now (a test must pass on the old system before it may judge
 //        the new one). With --start the kit starts and stops the new system;
 //        when scenarios fail, its output is kept in migration/.work/<side>-system.log.
+//   node bdd.mjs compare ID [--out FILE]
+//        the old and the new run side by side beyond what the steps check: the
+//        screens, the requests the browser sent, the data changes (adapters
+//        with snapshot()) and the last screens, pixel by pixel in the page:
+//        migration/runs/compare/<ID>.html. check lists the same differences
+//   node bdd.mjs ddl --new FILE|FOLDER [--old FILE|FOLDER]
+//        the new schema against the old DDL by name (tables, columns, column
+//        counts); the old one defaults to 「DDL のファイル：」 in
+//        migration/survey/database.md, the exceptions come from design.md
 //   Each feature runs with the shared files of tests/bdd/ and its own steps
 //   (steps/<ID>.mjs, steps/<ID>/), never another feature's.
 //   node bdd.mjs reopen ID
@@ -64,6 +78,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chainProblem, killTree, track, stopAllOnSignal } from './run.mjs';
 import { answers as systemAnswers, baseUrl, startSystem } from './system.mjs';
+import { compareRuns, differenceLines, findGaps } from './bdd-trail.mjs';
+import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, agreedFile, agreementProblems, answerState, excludedOn,
   featureDirs, gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
@@ -76,10 +92,10 @@ const now = () => new Date().toISOString();
 
 // --- options ------------------------------------------------------------------------
 
-const VALUE = new Set(['--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root']);
+const VALUE = new Set(['--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root', '--old', '--new']);
 const FLAG = new Set(['--dev', '--draft', '--json', '--tests-changed-after-review']);
 export function parseArgs(argv) {
-  const opts = { positional: [], features: [], allow: [] };
+  const opts = { positional: [], features: [], allow: [], old: [], new: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (FLAG.has(a)) { opts[a.slice(2)] = true; continue; }
@@ -89,6 +105,7 @@ export function parseArgs(argv) {
       i += 1;
       if (a === '--feature') opts.features.push(v);
       else if (a === '--allow-host') opts.allow.push(v.toLowerCase());
+      else if (a === '--old' || a === '--new') opts[a.slice(2)].push(v);
       else opts[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = v;
       continue;
     }
@@ -296,13 +313,18 @@ function record(root, side, feature, records, { evidenceDir, base, lock }) {
     const pickles = s.pickles.map((p) => {
       const rec = mine.find((r) => r.line === p.line);
       if (!rec) return { line: p.line, values: p.values, status: 'not-run', error: '', evidence: [] };
-      const evidence = rec.evidence.map((e) => {
-        if (e.kind !== 'shot' || !e.file) return e;
+      const keepImage = (file) => {
+        if (!file) return;
         fs.mkdirSync(images, { recursive: true });
-        fs.copyFileSync(path.join(evidenceDir, e.file), path.join(images, e.file));
-        return e;
-      });
-      return { line: p.line, values: p.values, status: rec.status, error: rec.error, failedStep: rec.failedStep, evidence };
+        fs.copyFileSync(path.join(evidenceDir, file), path.join(images, file));
+      };
+      for (const e of rec.evidence) if (e.kind === 'shot') keepImage(e.file);
+      keepImage(rec.last);
+      return {
+        line: p.line, values: p.values, status: rec.status, error: rec.error, failedStep: rec.failedStep, evidence: rec.evidence,
+        // Recorded by the kit for every scenario: what the scenario went through.
+        visits: rec.visits ?? [], requests: rec.requests ?? [], last: rec.last ?? null, checks: rec.checks ?? [], ...(rec.data ? { data: rec.data } : {}),
+      };
     });
     const status = pickles.every((p) => p.status === 'passed') ? 'passed' : pickles.some((p) => p.status === 'not-run') && !pickles.some((p) => p.status === 'failed' || p.status === 'timedOut') ? 'not-run' : 'failed';
     scenarios[s.id] = { name: s.name, hash: s.hash, status, pickles };
@@ -427,7 +449,30 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   }
   if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
   for (const s of feature.scenarios) if (s.tags.includes('@手動')) notices.push(`${s.id}: checked by a person (@手動), not by a run`);
+  // What the steps do not check: other screens, requests or data on the new system.
+  const old = readRun(root, 'old', feature.id);
+  if (old && run) {
+    const lines = differenceLines(compareRuns(feature, old, run));
+    if (lines.length) notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.map((l) => `    ${l}`).join('\n')}`);
+  }
   return { done: problems.length === 0, problems, notices };
+}
+
+// What the scenarios of a feature leave out, from its last run on the old system.
+export function gaps(root, feature) {
+  const planned = readPlan(root).find((p) => safeName(p.id).toLowerCase() === safeName(feature.id).toLowerCase());
+  return findGaps(feature, readRun(root, 'old', feature.id), planned?.entries ?? []);
+}
+
+// The old DDL against the new schema, by name: { code, problems, allowed }.
+export function ddl(root, { old = [], new: nw = [] } = {}) {
+  const from = old.length ? old : ((readFile(root, 'migration/survey/database.md') ?? '').match(/^.*DDL のファイル[:：][ \t]*(.*)$/m)?.[1] ?? '').replace(/<!--.*?-->/g, '').split(/[、,]/).map((x) => x.replace(/`/g, '').trim()).filter(Boolean);
+  if (!from.length) return { code: 2, problems: ['no old DDL: pass --old FILE|FOLDER, or write it after 「DDL のファイル：」 in migration/survey/database.md'] };
+  if (!nw.length) return { code: 2, problems: ['--new FILE|FOLDER is required: the new system\'s schema (its migrations, or a dump of the test database)'] };
+  const missing = [...from, ...nw].filter((p) => !fs.existsSync(path.resolve(root, p)));
+  if (missing.length) return { code: 2, problems: missing.map((p) => `${p}: not found`) };
+  const result = compareDdl(readDdl(from.map((p) => path.resolve(root, p))), readDdl(nw.map((p) => path.resolve(root, p))), allowedChanges(readFile(root, 'migration/design.md') ?? ''));
+  return { code: result.problems.length ? 1 : 0, ...result };
 }
 
 // --- the plan, the survey and the target design -------------------------------------
@@ -630,6 +675,12 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     if (r.file) console.log(`Wrote ${posix(path.relative(root, r.file))} (${Math.round(r.bytes / 1024)} KB). Send it to the reviewers (a shared folder or Teams; mail often drops .html files), then take their answers in with \`bdd.mjs import\`.`);
     for (const w of r.warnings ?? []) console.log(`Note: ${w}`);
+    if (r.file) {
+      const { features } = readFeatures(root);
+      const f = features.find((x) => x.id === rest[0]);
+      const g = f ? gaps(root, f) : { problems: [] };
+      for (const p of g.problems) console.log(`Note: ${p} (bdd.mjs gaps ${rest[0]})`);
+    }
     return r.code;
   }
   if (command === 'import') {
@@ -656,6 +707,35 @@ export async function main(argv) {
     say([`${f.id} is not done:`, ...r.problems.map((p) => `  ${p}`)]);
     return 1;
   }
+  if (command === 'gaps' || command === 'compare') {
+    if (!rest[0]) { say([`${command} needs the id of a feature`]); return 2; }
+    const { features, problems } = readFeatures(root);
+    if (problems.length) { say(problems); return 2; }
+    const f = features.find((x) => x.id === rest[0]);
+    if (!f) { say([`no feature has the id ${rest[0]}`]); return 2; }
+    if (command === 'gaps') {
+      const g = gaps(root, f);
+      for (const e of g.entries) console.log(`  ${e.manual ? '?' : e.reached ? '✓' : '✗'}  ${e.entry}${e.manual ? ' (not an address: a person checks that a scenario covers it)' : ''}`);
+      if (!g.entries.length) console.log(`  (plan.md lists no entry point for ${f.id})`);
+      if (g.problems.length) { say([`${f.id} leaves out:`, ...g.problems.map((p) => `  ${p}`)]); return 1; }
+      console.log(`${f.id}: every entry point that is an address was reached on the old system, and every 結果 step checks something.`);
+      return 0;
+    }
+    const { renderCompare } = await import(pathToFileURL(path.join(KIT, 'scripts', 'bdd-compare.mjs')).href);
+    const r = renderCompare(root, f.id, opts);
+    if (r.problems?.length) { say(r.problems); return r.code; }
+    const lines = differenceLines(r.compared);
+    for (const l of lines) console.log(`  ${l}`);
+    console.log(`Wrote ${posix(path.relative(root, r.file))}: ${r.differing} of ${r.compared.length} scenario(s) differ beyond what the steps check${r.differing ? '; open it and decide, with the person, whether each difference is meant' : ''}. Screens are compared pixel by pixel in the page itself.`);
+    return 0;
+  }
+  if (command === 'ddl') {
+    const r = ddl(root, opts);
+    for (const a of r.allowed ?? []) console.log(`  allowed by design.md: ${a}`);
+    if (r.problems?.length) { say([r.code === 1 ? 'The new schema differs from the old DDL (design.md keeps the old names and column counts; an exception goes in its table under 「データベース」):' : '', ...r.problems.map((p) => `  ${p}`)].filter(Boolean)); return r.code; }
+    console.log('The new schema keeps every old table and column by name, and the column counts.');
+    return 0;
+  }
   if (command === 'status') {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
@@ -677,7 +757,7 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | review ID | import FILE... | agree ID | reopen ID | check ID | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }
 

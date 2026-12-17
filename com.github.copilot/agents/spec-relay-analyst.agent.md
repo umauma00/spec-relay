@@ -67,12 +67,17 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
   automatically. Never `@変更` unless the task says the person decided it.
 - Steps: import from `../support.mjs`. Find elements as a user does
   (`getByRole`, `getByLabel`, `getByText`), never by id or class. Navigate
-  with `at('/old/path')`. Every ならば step checks with `expect`; a step that
-  checks nothing proves nothing. Never branch on `side` or
+  with `at('/old/path')`. Every ならば step checks with the `expect` of
+  `../support.mjs`; a step that checks nothing proves nothing, and the kit's
+  `gaps` lists it (it counts the calls). Never branch on `side` or
   `SPEC_RELAY_SIDE`: what differs between the systems (how test data gets in,
   where a row is read) is a named function in `adapters/old.mjs`, and the
   step calls `adapter.<name>(...)`. Read login values with `secret('NAME')`,
   never from a file.
+- When the task says the test database can be read, `adapters/old.mjs` also
+  gets `snapshot()`: an async function returning `{ table: [rows] }` with the
+  columns both systems must keep the same (no times, no generated numbers).
+  The kit records what each scenario changed with it.
 - Your feature runs with the shared step files and its own
   (`tests/bdd/steps/<ID>.mjs`), never another feature's. Before writing a
   step, search the shared files and yours for the same sentence and reuse it;

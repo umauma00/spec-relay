@@ -11,7 +11,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl } from '../scripts/bdd.mjs';
+import { renderCompare } from '../scripts/bdd-compare.mjs';
+import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
+import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
 import { readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
@@ -165,7 +168,8 @@ test('the tests lock leaves out what a run writes and what the new system\'s imp
 });
 
 test('the command line options', () => {
-  assert.deepEqual(parseArgs(['run', 'old', '--base', 'http://x', '--feature', 'A', '--feature', 'B', '--allow-host', 'Test.Local', '--wait-seconds', '5']), { positional: ['run', 'old'], features: ['A', 'B'], allow: ['test.local'], base: 'http://x', waitSeconds: '5' });
+  assert.deepEqual(parseArgs(['run', 'old', '--base', 'http://x', '--feature', 'A', '--feature', 'B', '--allow-host', 'Test.Local', '--wait-seconds', '5']), { positional: ['run', 'old'], features: ['A', 'B'], allow: ['test.local'], old: [], new: [], base: 'http://x', waitSeconds: '5' });
+  assert.deepEqual(parseArgs(['ddl', '--new', 'db/a', '--new', 'db/b', '--old', 'old.sql']).new, ['db/a', 'db/b']);
   assert.equal(parseArgs(['run', '--base']).problem, '--base needs a value');
   assert.equal(parseArgs(['--nope']).problem, 'unknown option --nope');
   assert.equal(parseArgs(['review', 'ORD', '--dev']).dev, true);
@@ -641,6 +645,100 @@ test('the command line works when the kit is reached through a link', { skip: pr
   assert.match(r.stdout, /ORD/);
 });
 
+// A feature as readFeatures gives it, small enough to write by hand.
+const sc = (id, steps, { tags = [], lines = [10] } = {}) => ({ id, name: id, hash: `h-${id}`, tags, background: [], steps: steps.map(([kind, text]) => ({ kind, text })), pickles: lines.map((line) => ({ line, values: null })), outline: false });
+const trailRun = (side, entries) => ({ side, at: '2026-12-18T00:00:00Z', scenarios: Object.fromEntries(entries.map(([s, pickle]) => [s.id, { name: s.name, hash: s.hash, status: pickle.status ?? 'passed', pickles: [{ line: 10, values: null, status: 'passed', evidence: [], ...pickle }] }])) });
+
+test('the screen flow: rows by first reach, a move back dashed, the same every time', () => {
+  const a = sc('A-1', [['Action', '注文確認へ進む'], ['Outcome', '送料が表示される']]);
+  const b = sc('A-2', [['Action', '注文確認へ進む'], ['Outcome', 'カートに戻る']]);
+  const feature = { id: 'A', name: '注文', scenarios: [a, b] };
+  const visits = (...paths) => paths.map(([p, title]) => ({ step: 0, path: p, title }));
+  const run = trailRun('old', [[a, { visits: visits(['/cart', 'カート'], ['/confirm', '注文確認'], ['/confirm', '注文確認']) }], [b, { visits: visits(['/cart', 'カート'], ['/confirm', ''], ['/cart', 'カート']) }]]);
+  assert.deepEqual(screenFlow(run.scenarios['A-1'].pickles[0]).map((f) => f.path), ['/cart', '/confirm']);
+  const flow = featureFlow(feature, run);
+  assert.deepEqual(flow.nodes.map((n) => [n.path, n.title, n.starts]), [['/cart', 'カート', true], ['/confirm', '注文確認', false]]);
+  assert.deepEqual(flow.edges.map((e) => [e.from, e.to, e.scenarios]), [['/cart', '/confirm', ['A-1', 'A-2']], ['/confirm', '/cart', ['A-2']]]);
+  const svg = flowSvg(flow);
+  assert.equal(svg, flowSvg(featureFlow(feature, run)));
+  assert.equal((svg.match(/class="d-line dash"/g) ?? []).length, 1);
+  assert.match(svg, /class="d-box main"/);
+  assert.equal(flowSvg({ nodes: [], edges: [] }), '');
+  // A scenario changed since the run is not drawn.
+  assert.equal(featureFlow({ ...feature, scenarios: [{ ...a, hash: 'other' }] }, run).nodes.length, 0);
+});
+
+test('gaps: entry points by address and method, and 結果 steps that check nothing', () => {
+  assert.equal(entryPattern('夜間バッチ'), null);
+  assert.ok(entryPattern('/orders/*').re.test('/orders/12'));
+  assert.ok(!entryPattern('/orders/*').re.test('/orders/12/lines'));
+  assert.ok(entryPattern('/admin/**').re.test('/admin/a/b'));
+  assert.equal(entryPattern('post /orders?x=1').method, 'POST');
+  const a = sc('A-1', [['Context', 'カートに入っている'], ['Action', '確定する'], ['Outcome', '注文が残る'], ['Outcome', '画面に出る']]);
+  const b = sc('A-2', [['Action', '見る']], { tags: ['@元で未確認'] });
+  const feature = { id: 'A', scenarios: [a, b] };
+  const run = trailRun('old', [[a, { visits: [{ path: '/cart' }], requests: [{ method: 'POST', path: '/orders' }], checks: [0, 0, 2, 0] }]]);
+  const g = findGaps(feature, run, ['/cart', 'POST /orders', 'GET /orders', '/admin', 'メール受信']);
+  assert.deepEqual(g.entries.map((e) => [e.reached, e.manual]), [[true, false], [true, false], [false, false], [false, false], [false, true]]);
+  assert.deepEqual(g.unchecked, [{ id: 'A-1', step: '画面に出る' }]);
+  assert.equal(g.problems.length, 3);
+  assert.match(g.problems[0], /entry GET \/orders: no scenario reached it on the old system \(A-2 do not run there\)/);
+  assert.match(g.problems[2], /A-1: the 結果 step 「画面に出る」 checked nothing/);
+  // A failed run, or one recorded before the checks were counted, says nothing about checks.
+  assert.deepEqual(findGaps(feature, trailRun('old', [[a, { checks: [] }]])).unchecked, []);
+});
+
+test('old and new side by side: screens, requests and data beyond what the steps check', () => {
+  const a = sc('A-1', [['Action', '確定する'], ['Outcome', '残る']]);
+  const c = sc('A-3', [['Action', '新しく']], { tags: ['@変更'] });
+  const feature = { id: 'A', scenarios: [a, c] };
+  const oldRun = trailRun('old', [[a, { visits: [{ path: '/cart', title: 'カート' }, { path: '/done', title: '完了' }], requests: [{ method: 'POST', path: '/orders' }], data: { changes: { orders: { added: [{ NO: 'A-1', total: 100 }], removed: [] } } } }]]);
+  const same = trailRun('new', [[a, { visits: [{ path: '/cart', title: 'カート' }, { path: '/done', title: '完了' }], requests: [{ method: 'POST', path: '/orders' }], data: { changes: { ORDERS: { added: [{ total: 100, no: 'A-1' }], removed: [] } } } }], [c, {}]]);
+  assert.deepEqual(differenceLines(compareRuns(feature, oldRun, same)), []);
+  const other = trailRun('new', [[a, { visits: [{ path: '/cart', title: 'カート' }, { path: '/finish', title: '完了' }], requests: [{ method: 'GET', path: '/orders' }], data: { changes: { orders: { added: [{ no: 'A-1', total: 105 }], removed: [] } } } }]]);
+  const lines = differenceLines(compareRuns(feature, oldRun, other));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^A-1: screens \/cart→\/done \/ new \/cart→\/finish; requests only on old: POST \/orders; requests only on new: GET \/orders; data: orders added 1\/1$/);
+  const noSnapshot = trailRun('new', [[a, { visits: oldRun.scenarios['A-1'].pickles[0].visits, requests: [{ method: 'POST', path: '/orders' }] }]]);
+  assert.match(differenceLines(compareRuns(feature, oldRun, noSnapshot))[0], /data: snapshot \(old: recorded; new: no snapshot\(\)\)/);
+});
+
+test('ddl: the old tables and columns by name in the new schema, with the exceptions design.md allows', () => {
+  const old = parseDdl(`-- the old shop
+CREATE TABLE \`orders\` (
+  \`id\` int(11) NOT NULL AUTO_INCREMENT,
+  \`no\` varchar(20) NOT NULL DEFAULT 'a;b(',
+  \`total\` decimal(10,2),
+  PRIMARY KEY (\`id\`), KEY \`ix_no\` (\`no\`),
+  CONSTRAINT fk FOREIGN KEY (x) REFERENCES y(z)
+) ENGINE=InnoDB;
+/* sessions */ CREATE TABLE sessions (id varchar(40), data text);
+CREATE TABLE [dbo].[Items] ([ItemId] INT, [Name] NVARCHAR(50))
+GO
+ALTER TABLE orders ADD COLUMN status varchar(10);
+CREATE TABLE tmp (a int); DROP TABLE IF EXISTS tmp;`);
+  assert.deepEqual([...old].map(([k, t]) => [k, t.columns]), [['orders', ['id', 'no', 'total', 'status']], ['sessions', ['id', 'data']], ['items', ['itemid', 'name']]]);
+  const migrated = parseDdl('CREATE TABLE IF NOT EXISTS public."ORDERS" ("ID" bigint primary key, no varchar(20), total numeric(10,2), state text);\nALTER TABLE orders RENAME COLUMN state TO status;\nALTER TABLE orders ADD extra int, ADD CONSTRAINT u UNIQUE (no);\nCREATE TABLE items (itemid int, name varchar(50));\nCREATE TABLE SPRING_SESSION (PRIMARY_ID CHAR(36));');
+  assert.deepEqual(migrated.get('orders').columns, ['id', 'no', 'total', 'status', 'extra']);
+  const design = '## データベース\n\n| 元のテーブル・カラム | 新しいシステムでは | 理由 |\n|---|---|---|\n| （例）`x` | `y` | z |\n| `sessions` | なくす（`SPRING_SESSION` を足す） | Spring Session |\n\n## 画面の見た目\n\n| `orders` | `orders.extra` | x |\n';
+  const allowed = allowedChanges(design);
+  assert.deepEqual([[...allowed.gone], [...allowed.added]], [['sessions'], ['spring_session']]);
+  const r = compareDdl(old, migrated, allowed);
+  assert.deepEqual(r.problems, ['orders.extra: only in the new schema', 'orders: 4 column(s) on the old system, 5 on the new']);
+  assert.deepEqual(r.allowed, ['table sessions: not in the new schema', 'table SPRING_SESSION: only in the new schema']);
+  // From the repository: the old DDL named in the survey, the exceptions in design.md.
+  const root = tempDir();
+  write(root, 'migration/survey/database.md', '# データベース\n\nDDL のファイル：`db/old.sql`\n');
+  write(root, 'db/old.sql', 'CREATE TABLE orders (id int, no varchar(20));');
+  write(root, 'new/V1__init.sql', 'CREATE TABLE orders (id int);');
+  write(root, 'new/V2__no.sql', 'ALTER TABLE orders ADD COLUMN no varchar(20);');
+  assert.equal(ddl(root, { new: ['new'] }).code, 0);
+  write(root, 'new/V10__drop.sql', 'ALTER TABLE orders DROP COLUMN no;');
+  assert.deepEqual(ddl(root, { new: ['new'] }).problems, ['orders.no: not in the new schema', 'orders: 2 column(s) on the old system, 1 on the new']);
+  assert.equal(ddl(root, { new: ['missing'] }).code, 2);
+  assert.equal(ddl(tempDir(), { new: ['x'] }).code, 2);
+});
+
 test('--start: a launcher that returns 0 is waited for; a redirect is one command', async () => {
   for (const one of ['npm start 2>&1', 'npm start > out.log 2>&1', 'php -S localhost:8080 &> log.txt']) assert.equal(chainProblem(one), null, one);
   let calls = 0;
@@ -684,10 +782,28 @@ test('scenarios run on the old system, go through the review page and then judge
   assert.equal(shots[0].caption, '注文確認の画面');
   assert.equal(fs.existsSync(path.join(runImages(root, 'old', 'ORD'), shots[0].file)), true);
   assert.deepEqual(oldRun.scenarios['ORD-003'].pickles[0].evidence.find((e) => e.kind === 'table').rows, [['A-000001', '3,700', '受付']]);
+  // What the kit records without a step asking: screens, requests, checks, data, the last screen.
+  const ord3 = oldRun.scenarios['ORD-003'].pickles[0];
+  assert.deepEqual(ord3.visits.map((v) => [v.path, v.title]), [['/cart.php', 'カート'], ['/confirm.php', '注文確認'], ['/complete.php', '注文完了']]);
+  assert.ok(ord3.requests.some((q) => q.method === 'POST' && q.path === '/complete.php'), JSON.stringify(ord3.requests));
+  assert.deepEqual(ord3.data, { changes: { orders: { added: [{ no: 'A-000001', total: 3700, status: '受付' }], removed: [] } } });
+  assert.equal(ord3.checks.length, 5);
+  assert.ok(ord3.checks[3] > 0 && ord3.checks[4] > 0, JSON.stringify(ord3.checks));
+  assert.equal(fs.existsSync(path.join(runImages(root, 'old', 'ORD'), ord3.last)), true);
+  assert.deepEqual(screenFlow(oldRun.scenarios['ORD-002'].pickles[0]).map((f) => f.path), ['/cart.php']);
+  // Gaps: an entry point no scenario reaches, and one that is not an address.
+  write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php`、`POST /complete.php`、`/admin.php`、`夜間の集計バッチ` |\n');
+  const found = gaps(root, ord(root));
+  assert.deepEqual(found.entries.map((e) => [e.entry, e.reached, e.manual]), [['/cart.php', true, false], ['/confirm.php', true, false], ['POST /complete.php', true, false], ['/admin.php', false, false], ['夜間の集計バッチ', false, true]]);
+  assert.equal(found.problems.length, 1);
+  assert.match(found.problems[0], /entry \/admin\.php: no scenario reached it/);
 
   // 2. The review page, answered in a browser like a reviewer would.
   const page = renderReview(root, 'ORD');
   assert.equal(page.code, 0, page.problems?.join('\n'));
+  const reviewHtml = fs.readFileSync(page.file, 'utf8');
+  assert.match(reviewHtml, /<svg viewBox="[^"]+" class="dia screens"[^>]*aria-label="「注文を確定する」の画面の流れ：カート、注文確認、注文完了"/);
+  assert.match(reviewHtml, /<span class="fl-sc first" title="\/cart\.php">カート<\/span><span class="fl-to" aria-hidden="true">→<\/span><span class="fl-sc" title="\/confirm\.php">注文確認<\/span>/);
   const { chromium } = createRequire(path.join(KIT, 'templates', 'bdd', 'package.json'))('@playwright/test');
   const channel = process.env.SPEC_RELAY_E2E_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
   const browser = await chromium.launch(process.env.SPEC_RELAY_E2E_EXECUTABLE ? { executablePath: process.env.SPEC_RELAY_E2E_EXECUTABLE } : { channel });
@@ -744,4 +860,20 @@ test('scenarios run on the old system, go through the review page and then judge
   const done = check(root, ord(root));
   assert.equal(done.done, true, done.problems.join('\n'));
   assert.match(done.notices.join(), /adapters\/new\.mjs and tests\/bdd\/paths\.json: written for the new system/);
+  assert.doesNotMatch(done.notices.join(), /went other ways/);
+
+  // 5. The old and the new side by side: the same screens, requests and data; the last screens in the page.
+  const compared = renderCompare(root, 'ORD');
+  assert.equal(compared.code, 0, compared.problems?.join('\n'));
+  assert.equal(compared.differing, 0, differenceLines(compared.compared).join('\n'));
+  const viewer = await chromium.launch(process.env.SPEC_RELAY_E2E_EXECUTABLE ? { executablePath: process.env.SPEC_RELAY_E2E_EXECUTABLE } : { channel });
+  try {
+    const tab = await viewer.newPage();
+    const errors = [];
+    tab.on('pageerror', (e) => errors.push(e.message));
+    await tab.goto(pathToFileURL(compared.file).href);
+    await tab.waitForFunction(() => [...document.querySelectorAll('.px')].every((x) => /違う画素 [\d.]+%/.test(x.textContent)));
+    assert.equal(await tab.locator('.px').count(), 4);
+    assert.deepEqual(errors, []);
+  } finally { await viewer.close(); }
 });

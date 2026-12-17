@@ -209,6 +209,14 @@ test('after setup: a newer kit, the source root, the toolchain, the trial and ol
   write(dir, 'openspec/config.yaml', 'schema: spec-driven\n');
   assert.equal(byId(await run(), 'openspec-leftover').level, 'info');
 
+  assert.equal(byId(await run(), 'bdd-support'), undefined);
+  const support = path.join(dir, 'tests/bdd/support.mjs');
+  const kept = fs.readFileSync(support, 'utf8');
+  fs.writeFileSync(support, `${kept}// an older copy\n`);
+  assert.equal(byId(await run(), 'bdd-support').level, 'warn');
+  fs.writeFileSync(support, kept.replace(/\n/g, '\r\n'));
+  assert.equal(byId(await run(), 'bdd-support'), undefined);
+
   fs.rmSync(path.join(dir, 'src'), { recursive: true });
   assert.equal(byId(await run(), 'source-root').level, 'fail');
 
