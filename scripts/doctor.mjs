@@ -311,6 +311,17 @@ export function checkSetup(ctx) {
       fix: ctx.t('キットを更新してください（プラグインの更新）。古いキットのまま導入スクリプトを実行しないでください。', 'Update the kit (update the plugin). Do not run setup with the older kit.'),
     });
   }
+  // tests/bdd/support.mjs records what the kit's commands read: an older copy
+  // leaves out what this kit's gaps and compare need.
+  const support = ctx.readFile?.(path.join(ctx.target, 'tests', 'bdd', 'support.mjs'));
+  const kitSupport = ctx.readFile?.(path.join(KIT_ROOT, 'templates', 'bdd', 'support.mjs'));
+  if (support && kitSupport && support.replace(/\r\n/g, '\n') !== kitSupport.replace(/\r\n/g, '\n')) {
+    results.push({
+      id: 'bdd-support', level: 'warn',
+      message: ctx.t('tests/bdd/support.mjs が、このキットの版のものと違います。', 'tests/bdd/support.mjs differs from the one of this kit version.'),
+      fix: ctx.t(`差分を見てから、キットの templates/bdd/support.mjs で置き換えてください。テストが変わるので、どの機能も元のシステムで実行し直します（docs/UPGRADING.md）。`, 'Look at the difference, then replace it with the kit\'s templates/bdd/support.mjs. The tests change, so every feature runs on the old system again (docs/UPGRADING.md).'),
+    });
+  }
   const sourceRoot = String(config.sourceRoot || '.');
   if (!ctx.isDir(path.resolve(ctx.target, sourceRoot))) {
     results.push({

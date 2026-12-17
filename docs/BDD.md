@@ -62,6 +62,17 @@ flowchart LR
 
 ステップは、利用者と同じ見つけ方（`getByRole`・`getByLabel`・`getByText`）で画面を操作します。元と新しいシステムで違うもの（データの入れ方、パス）は `adapters/` と `paths.json` に置き、ステップの中で新旧を分けません。証拠は `evidence.shot(page, '説明')`・`evidence.table(題, 列, 行)`・`evidence.mail({ to, subject, body })`・`evidence.text(題, 本文)` で残します。画面写真を残さなかったシナリオは、最後の画面が自動で残ります。
 
+ステップが何もしなくても、キットは毎回これを記録します（`migration/runs/<old|new>/<ID>.json`）。
+
+| 記録 | 使い道 |
+|---|---|
+| 通った画面（パスとタイトル。シングルページアプリの画面の切り替えも）と、ブラウザーがシステムへ送ったリクエスト（メソッドとパスとクエリ） | レビューの画面の流れ図、`gaps` の入口の確認、`compare` |
+| ステップごとの確認（`expect`）の回数 | 何も確かめない「ならば」を `gaps` が見つける。`expect` は `../support.mjs` から読み込みます（`@playwright/test` の expect や `node:assert` は数えません） |
+| データの変化（アダプターに `snapshot()` があるとき） | `compare` と `check` で新旧のデータの変化を比べる |
+| 最後の画面 | `compare` で新旧の画面を画素で比べる |
+
+新しいシステムのパスは `paths.json` で元のパスに読み替えて記録します（大文字小文字と末尾の `/` は区別しません。新しいシステムのパスも残ります）。`--base` と違うアドレスの画面（ほかのサイト）は記録しません。`localhost` と `127.0.0.1` は同じとみなします。`snapshot()` は `{ テーブル名: [行] }` を返す async 関数で、新旧で同じでなければならない列だけを返します（日時や採番した番号は入れません）。リセットの後と、シナリオの後に呼ばれるので、前提のステップが入れた行も「増えた行」になります。新旧のアダプターは同じ値を入れてください。値は文字にして比べます（`10` と `"10"` は同じ）。
+
 ## コマンド
 
 移行するリポジトリのフォルダーで実行します（PowerShell の例。`<kit>` はキットのフォルダー）。
@@ -73,11 +84,14 @@ node <kit>/scripts/bdd.mjs approve design       # 人が移行先の設計を承
 
 # 元のシステム（必ずテスト用の写し）のアドレスを渡す。起動コマンドがあれば --start で、なければ人が起動しておく
 node <kit>/scripts/bdd.mjs run old --base http://localhost:8080 --reset "<テスト DB を戻すコマンド>"
+node <kit>/scripts/bdd.mjs gaps ORD              # どのシナリオも通らない入口、何も確かめない「ならば」
 node <kit>/scripts/bdd.mjs review ORD            # migration/review/ORD/review-ORD-<日時>.html
 node <kit>/scripts/bdd.mjs import 回答.json 返信メール.txt   # フォルダーを渡すと、中の .json・.txt・.eml をすべて
 node <kit>/scripts/bdd.mjs agree ORD
 node <kit>/scripts/bdd.mjs run new --base http://localhost:3000 --start "npm run start" --reset "<テスト DB を戻すコマンド>"
 node <kit>/scripts/bdd.mjs check ORD
+node <kit>/scripts/bdd.mjs compare ORD           # migration/runs/compare/ORD.html：新旧を並べて比べる
+node <kit>/scripts/bdd.mjs ddl --new db/migration  # 元の DDL と新しいスキーマの名前（DATABASE.md）
 node <kit>/scripts/bdd.mjs status               # 調査・設計の承認と、plan.md の機能ごとの状態と次にやること
 node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ：合意を退けて（agreed-<日時>.json に残す）やり直す
 ```
@@ -86,6 +100,8 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 - 元のシステムで失敗したら、**誤っているのはシナリオかステップです。** 元のシステムは直しません。
 - `review` は、元のシステムで実行するシナリオがすべて、今の文面と今の `tests/bdd/` のまま通っていないと作りません（`--draft` で下書きとして作れます）。
 - `run new` は、合意がなく、合意の後にシナリオが変わり、または元のシステムでの最後の実行の後に `tests/bdd/` が変わっていると止まります。
+- `gaps` は、plan.md のその機能の「入口」のうち、元のシステムでどのシナリオも通らなかったもの（ブラウザーが送ったリクエストのパスとメソッドで判定）と、`expect` を1回も呼ばなかった「ならば」のステップを挙げます。入口には `/orders/*`（1階層）、`/admin/**`（何階層でも）、`/orders/{id}`・`/orders/:id`・`/orders/<id>`（1階層）、`/order.do?action=confirm`（そのクエリを含むリクエストだけ）、`POST /orders`（そのメソッドだけ）が書けます。パスでない入口（バッチ、メール受信など）は `?` として挙げ、人が確かめます。`review` も同じものを知らせます。
+- `compare` と `check` は、新旧とも通ったシナリオについて、ステップが確かめていない所の違い（通った画面、GET 以外の書き込みのリクエスト、データの変化）を挙げます。読み取り（GET）は比べません（新しいシステムがシングルページアプリになると、API の読み取りが必ず増えるため）。違いがあっても完了は止めませんが、わざとの違いかどうかを人が決めます。`compare` のページは、最後の画面を新旧並べ、違う画素を赤で示します（ブラウザーの中で計算します）。
 
 ## レビューの HTML
 
@@ -95,6 +111,7 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 - 回答者は、ファイルを保存してから Edge か Chrome で開き、シナリオごとに「このままでよい」「変えたい」「使っていない」「分からない」から選び、必要ならコメントを書きます。回答はそのブラウザーに自動で保存され、閉じても続きから答えられます。
 - 最後に「回答を書き出す」で JSON を保存して返送します。ファイルを送れないときは「回答をコピー」でメール本文に貼ります。本文の最後の取り込み用ブロックは、引用（`>`）や改行、HTML メールの書式、quoted-printable が入っても取り込め、途中が変わっていれば `import` が止まります。Outlook の .msg ファイルは読めないので、メールの本文を .txt に貼って取り込みます。
 - 2回目からは、「このままでよい」と答え済みのシナリオは折りたたまれ、前回から変わったシナリオには「変更あり」と、前と今の行が出ます。
+- 元のシステムで通った画面を、機能全体の流れ図（シナリオが始まる画面は色付き、前の画面に戻る動きは点線）と、シナリオごとの「画面の流れ」で示します。
 
 ## 合意の決まり
 

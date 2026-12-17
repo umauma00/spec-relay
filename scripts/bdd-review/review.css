@@ -129,6 +129,14 @@ table.decide{border-collapse:collapse;font-size:16px}
 .decide .to{color:var(--ink2);padding:6px 2px;text-align:center}
 .ok{color:var(--ai);font:600 13px var(--ui)}.warn{color:var(--ochre)}
 
+.fl{margin:0 0 14px}
+.fl-h{font:600 13px var(--ui);color:var(--ink2);letter-spacing:.06em;margin-bottom:4px}
+.fl-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0 0 4px}
+.fl-sc{border:1px solid var(--rule);background:var(--paper);padding:1px 10px;font:600 14px/1.6 var(--ui)}
+.fl-sc.first{background:var(--ai-bg);border-color:var(--ai)}
+.fl-to{color:var(--ink2)}
+.fl-when{font:12px var(--mono);color:var(--ink2);margin-right:6px}
+.dia.screens{width:auto;max-width:none;height:auto}
 .ev{border-top:1px solid var(--hair);padding-top:10px;margin-bottom:16px}
 .ev-h{font:600 14px var(--ui);margin-bottom:8px}
 .ev-h small{font-weight:400;color:var(--ink2);margin-left:8px}

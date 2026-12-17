@@ -106,7 +106,7 @@ Most people use this kit on Windows, where your shell is PowerShell.
 2 target design ─ person approves (bdd.mjs approve design)
 per feature, in plan.md order:
   3 write the scenarios, steps and old adapter (analyst), check them against the code (checker)
-  4 run on the old system until every scenario passes (bdd.mjs run old)
+  4 run on the old system until every scenario passes (bdd.mjs run old), then close the gaps (bdd.mjs gaps)
   5 business review on one HTML page (review → import → agree)
   6 build the new system until the same scenarios pass (implementer, bdd.mjs run new, check)
 7 finish: every feature done, every scenario run once more on the new system
@@ -321,7 +321,7 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
      as a `シナリオテンプレート` with `例` (4,999 and 5,000), a `# 元: path:line`
      comment above each scenario;
    - the steps, finding elements as a user does (`getByRole`, `getByLabel`,
-     `getByText`), every ならば step checking with `expect`, evidence with
+     `getByText`), every ならば step checking with the `expect` of `../support.mjs` (the kit counts its calls), evidence with
      `evidence.shot` and friends, never branching on the side;
    - `@元で未確認` only where the old system cannot run that scenario (state
      it in the scenario's description), `@手動` only where no automatic
@@ -357,10 +357,30 @@ yourself. It is a test copy, never production.
   stays `@元で未確認` and is agreed on reading only, which is much weaker.
   Recommend getting a test copy running first.
 
+When every scenario passes, run `node "<kit>/scripts/bdd.mjs" gaps <ID>`. The
+kit records on every run, without the steps asking, the screens and requests
+each scenario went through and the checks (`expect`) each step made. `gaps`
+lists the feature's entry points from plan.md that no scenario reached on the
+old system (by address and method), and 結果 steps that checked nothing (they
+pass on any system). Give them to one analyst fix task, run old again, and run
+`gaps` until it is clean. An entry that is not an address (a batch, a mail
+received) is listed with `?`: you or the checker confirm a scenario covers it.
+An entry that truly belongs to another feature moves there in plan.md, which
+the person approves again.
+
+When design.md says how to read the data (a test database), the analyst also
+writes `snapshot()` in `adapters/old.mjs`: an async function returning
+`{ table: [rows] }` with only the columns both systems must keep the same (no
+times, no generated numbers). The kit calls it after the reset and after each
+scenario and records what changed, so that the new system can be compared on
+data the steps do not check.
+
 ## 5. Business review
 
 1. Run `node "<kit>/scripts/bdd.mjs" review <ID>` (it refuses while a
-   scenario has not passed on the old system as it is now). Give the person
+   scenario has not passed on the old system as it is now, and repeats what
+   `gaps` still finds). The page draws the screens the scenarios went through
+   on the old system, for the whole feature and for each scenario. Give the person
    the HTML path and tell them how to send it: a shared folder or Teams (mail
    often drops .html attachments); the reviewers save it, open it in Edge or
    Chrome, answer each scenario, and send back the exported .json or the
@@ -401,7 +421,10 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    lessons.md, the code behind the entry points, and the paths it may write:
    its module under the target root, and `tests/bdd/adapters/new.mjs` and
    `tests/bdd/paths.json` when it holds them (one implementer at a time; see
-   Working in parallel). It never changes the feature files, the steps,
+   Working in parallel). `adapters/new.mjs` gets the twin of every function
+   in `adapters/old.mjs`, `snapshot()` included, with the same table and column
+   names; `paths.json` lists every path the new system changed, form targets
+   and redirects too, so that the runs compare screen by screen. It never changes the feature files, the steps,
    `adapters/old.mjs` or anything else in `tests/bdd/`: they are what the
    business agreed to. A change the skeleton needs (a shared table, a build
    setting) goes in its report, and you give it to the task that holds the
@@ -416,13 +439,30 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    `adapters/new.mjs` and `paths.json` every time: show the person their
    current content in a few lines (an adapter only translates where data is;
    a function there that decides a result would let any system pass) and ask
-   them to confirm. The feature is done when check passes and they confirmed.
+   them to confirm.
+4. `check` also lists where the new system went another way than the old one
+   where the steps do not look: other screens, other requests, other data
+   changes. Run `node "<kit>/scripts/bdd.mjs" compare <ID>`: it writes
+   `migration/runs/compare/<ID>.html` with both runs side by side and the last
+   screens compared pixel by pixel. Give each difference to the implementer
+   unless it is meant (a path missing from paths.json is a paths.json fix; a
+   new look is what design.md 画面の見た目 allows); ask the person about the
+   ones you cannot place, and show them the page when the look matters. The
+   feature is done when check passes, the differences are fixed or the person
+   called them meant, and they confirmed the adapter.
+5. When the old system has DDL, run `node "<kit>/scripts/bdd.mjs" ddl --new
+   <the new schema: its migration folder or a dump of the test database>`
+   after any schema change. It compares table names, column names and column
+   counts with the old DDL (「DDL のファイル：」 in survey/database.md); only
+   the exceptions in design.md's データベース table may differ. Give the rest
+   to the task that holds the schema.
 
 ## 7. Finish
 
 When `bdd.mjs status` shows every feature done: run every feature once more on
 the new system (`run new` without `--feature`) and `check` each, so that a
-later feature did not break an earlier one. Report the result, the `@変更`
+later feature did not break an earlier one, and `ddl` once more when there is
+DDL. Report the result, the `@変更`
 and `@手動` scenarios (the person checks the manual ones), and the decisions in
 plan.md. Suggest a commit.
 

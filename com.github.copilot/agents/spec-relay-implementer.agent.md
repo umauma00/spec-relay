@@ -28,8 +28,15 @@ without changing it (with why).
 - **The adapter only translates.** Each function in `adapters/new.mjs` does on
   the new system what its namesake in `adapters/old.mjs` does on the old one
   (put test data in, read a stored row). It never decides an outcome, never
-  returns a fixed value, never skips a check. `paths.json` lists only paths
-  the design changed on purpose.
+  returns a fixed value, never skips a check. `snapshot()`, when the old
+  adapter has it, returns the same tables and columns, by the same names, read
+  from the new database. `paths.json` lists the paths the design changed on
+  purpose: every one, form targets and redirects too, so that the kit compares
+  the runs screen by screen.
+- **What the steps do not check counts too.** When the task gives you the
+  differences `check` or `compare` found (other screens, other requests, other
+  data changes than the old system), make the new system do what the old one
+  does, unless design.md says it changes.
 - **Database.** Follow design.md データベース: with DDL, keep the old table
   names, column names and number of columns as far as possible. Only the
   exceptions listed there (tables the new framework needs, the old tables

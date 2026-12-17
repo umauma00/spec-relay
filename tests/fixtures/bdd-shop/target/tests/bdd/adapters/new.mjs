@@ -8,4 +8,5 @@ export default {
   async setCart(cart) { write({ cart }); },
   async setStock(stock) { write({ stock }); },
   async orders() { return read().orders; },
+  async snapshot() { return { orders: read().orders }; },
 };
