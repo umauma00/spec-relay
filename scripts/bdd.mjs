@@ -516,7 +516,7 @@ export function gaps(root, feature) {
 
 // The old DDL against the new schema, by name: { code, problems, allowed }.
 export function ddl(root, { old = [], new: nw = [] } = {}) {
-  const from = old.length ? old : ((readFile(root, 'migration/survey/database.md') ?? '').match(/^.*DDL のファイル[:：][ \t]*(.*)$/m)?.[1] ?? '').replace(/<!--.*?-->/g, '').split(/[、,]/).map((x) => x.replace(/`/g, '').trim()).filter(Boolean);
+  const from = old.length ? old : oldDdlFiles(root);
   if (!from.length) return { code: 2, problems: ['no old DDL: pass --old FILE|FOLDER, or write it after 「DDL のファイル：」 in migration/survey/database.md'] };
   if (!nw.length) return { code: 2, problems: ['--new FILE|FOLDER is required: the new system\'s schema (its migrations, or a dump of the test database)'] };
   const missing = [...from, ...nw].filter((p) => !fs.existsSync(path.resolve(root, p)));
@@ -535,7 +535,7 @@ export function ddl(root, { old = [], new: nw = [] } = {}) {
 
 const FINISH_REPORT = 'migration/finish.md';
 const FINISH_RECORD = 'migration/runs/finish.json';
-const DDL_FILE = (root) => /DDL のファイル[:：][ \t]*\S/.test((readFile(root, 'migration/survey/database.md') ?? '').replace(/<!--[\s\S]*?-->/g, ''));
+const DDL_FILE = (root) => oldDdlFiles(root).length > 0;
 const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から作った応答（推定）', 4: '4 送らずに受けるだけ' };
 
 // The end of the migration: every feature done in one run of the new system,
@@ -691,6 +691,14 @@ export function readPlan(root) {
 }
 
 const readFile = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'); } catch { return null; } };
+// The old DDL files named after 「DDL のファイル：」 in survey/database.md: [] when
+// the line is empty or says there is none (なし, none, -). approve design, ddl
+// and finish read it the same way.
+export function oldDdlFiles(root) {
+  const line = (readFile(root, 'migration/survey/database.md') ?? '').replace(/<!--[\s\S]*?-->/g, '').match(/^.*DDL のファイル[:：][ \t]*(.*)$/m)?.[1] ?? '';
+  if (/^\s*[（(]?(?:なし|ない|無し|none|n\/a|-|－|ー)[)）]?\s*$/i.test(line)) return [];
+  return line.split(/[、,，]/).map((x) => x.replace(/`/g, '').trim()).filter(Boolean);
+}
 const STEP_FILES = {
   survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
   design: () => ['migration/design.md'],
@@ -736,8 +744,7 @@ export function approvalProblems(root, step) {
     const a = readApprovals(root).survey;
     if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
-    const ddl = (readFile(root, 'migration/survey/database.md') ?? '').match(/^.*DDL のファイル[:：][ \t]*(.*)$/m)?.[1]?.replace(/<!--.*?-->/g, '').trim();
-    if (ddl && !/^(なし|ない|none|-|－)$/i.test(ddl)) {
+    if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
       let kit = null;
       try { kit = fs.readFileSync(path.join(KIT, 'templates', 'migration', 'design.md'), 'utf8').replace(/\r\n/g, '\n'); } catch { /* no template */ }
@@ -804,7 +811,7 @@ export function status(root) {
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
     const next = done ? 'done'
-      : passed(old, onOld) < onOld.length ? 'run on the old system until every scenario passes'
+      : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker), then run on the old system until every scenario passes')
         : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
           : 'implement, then run on the new system';
     return {
@@ -900,7 +907,7 @@ export async function main(argv) {
     if (!f) { say([`no feature has the id ${rest[0]}`]); return 2; }
     if (command === 'gaps') {
       const g = gaps(root, f);
-      for (const e of g.entries) console.log(`  ${e.manual ? '?' : e.reached ? '✓' : '✗'}  ${e.entry}${e.manual ? ' (not an address: a person checks that a scenario covers it)' : ''}`);
+      for (const e of g.entries) console.log(`  ${e.manual ? '?' : e.reached ? '✓' : '✗'}  ${e.entry}${e.by ? ` (cannot run on the old system: ${e.by.join(', ')} name it; a person checks that they cover it)` : e.manual ? ' (not an address: a person checks that a scenario covers it)' : ''}`);
       if (!g.entries.length) console.log(`  (plan.md lists no entry point for ${f.id})`);
       for (const n of g.notes) console.log(`Note: ${n}`);
       if (g.problems.length) { say([`${f.id} leaves out:`, ...g.problems.map((p) => `  ${p}`)]); return 1; }

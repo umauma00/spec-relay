@@ -57,6 +57,8 @@ export function chainProblem(command) {
     // A comment ends the command line.
     if (c === '#' && (i === 0 || /\s/.test(command[i - 1]))) break;
     if (c === ';' || c === '|') return refuse(`chains commands (${command[i + 1] === c ? c + c : c})`);
+    // PowerShell, which runs the command on Windows, has no input redirection.
+    if (c === '<' && command[i + 1] !== '#') return `"${command}" reads a file with <, which PowerShell (it runs the command on Windows) does not have; put the steps in a script (a .ps1 file, run as \`& ./reset.ps1\`, or a build tool task) and give that`;
     if (c === '&') {
       if (command[i + 1] === '&') return refuse('chains commands (&&)');
       // A redirection (2>&1, >&2, &>file) is part of the one command.

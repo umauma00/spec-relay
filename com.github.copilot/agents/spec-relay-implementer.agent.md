@@ -43,7 +43,10 @@ without changing it (with why).
   feature) writes, under the target root and outside any feature's module,
   the build files, the shared configuration, the database schema (design.md
   データベース, with its naming rule and exceptions) and what the start and
-  reset commands of design.md 新しいシステムの動かし方 need. Later tasks
+  reset commands of design.md 新しいシステムの動かし方 need. When the old
+  system has DDL, the schema is SQL files with `CREATE TABLE` (migrations
+  such as Flyway's, in the folder design.md names), so that the kit's `ddl`
+  can compare its names; a schema only an ORM generates cannot be checked. Later tasks
   that give you the skeleton change those files the same way. A feature task
   that needs a change there lists it in its report instead.
 - **The adapter only translates.** Each function in `adapters/new.mjs` does on
@@ -78,6 +81,9 @@ without changing it (with why).
 - **Screens.** Keep labels, button texts, messages and the order of fields as
   the scenarios and the old run's screenshots show them, so that the same
   steps find them (`getByRole`, `getByLabel`, `getByText`).
+- On Windows your shell is PowerShell: one command per line, no `&&` or
+  pipes into files; if `npm` answers that running scripts is disabled, call
+  `npm.cmd` (never change the execution policy).
 - Follow design.md 規約 and `migration/lessons.md` (its `## Implementation`
   lines). Build and run the new system's own tests with the commands in
   design.md. You do not run `bdd.mjs`; the orchestrator runs the scenarios

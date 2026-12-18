@@ -24,7 +24,9 @@ root, `migration/kit.json`, `migration/approvals.json`, `migration/runs/`,
 `migration/review/` or `migration/lessons.md`. When the source root is the
 repository's root (`.`), the old code is everything outside `migration/`,
 `tests/bdd/` and the target root: the paths a task gives you there are yours
-to write. You never run `bdd.mjs` or any other command.
+to write. You may always read `tests/bdd/` (`support.mjs`, the shared steps
+and adapters, to reuse them) and the kit's docs a task names. You never run
+`bdd.mjs` or any other command.
 
 Return a short report: the files you wrote (paths only), what you could not
 do and why, and the questions only a person can answer. Never paste the
@@ -51,11 +53,22 @@ Japanese Gherkin).
   (`/cart.php`). In the plan, every entry point of inventory.md goes into
   exactly one feature's 入口 cell, written exactly as in inventory.md, in
   backticks: the kit matches them by the text between the backticks.
+- In database.md, 「DDL のファイル：」 is followed only by the paths of the DDL
+  files in backticks, separated by 、, or by なし when there are none: the
+  kit reads the files from that line.
 
 ## Target design
 
 Write a recommendation and its reason for every open choice, and leave the
-choice to the person. In データベース, keep the person's rule: with DDL, the
+choice to the person. Fill every cell of the tables: in ログインの扱い, the
+本番での無効化 column says なし（差し替えない） for a sign-in that uses the
+login screen as a user does (the kit's finish checks that column). The start
+and reset commands of 動かし方 are one PowerShell command each (no `;`, `|`,
+`&&` or `<`; never `powershell -c` or `cmd /c`): several steps, or a SQL file
+fed to a client, go into a script under `migration/scripts/` that the command
+calls (`& ./migration/scripts/reset-old.ps1`). In データベース, name tables
+and columns in backticks (`sessions`, `orders.note`): the kit's `ddl` reads
+only those, and keep the person's rule: with DDL, the
 new tables keep the old table names, column names and number of columns as
 far as possible; only tables the new framework needs may be added and the old
 tables they replace may go, each exception one row of the table.
@@ -86,6 +99,10 @@ or `tests/bdd/steps/common.mjs` only when the task gives them to you.
   When migration/kit.json says `"oldSystem": "none"`, every scenario gets
   `@元で未確認` (or `@手動`); with `"partly"`, the scenarios of what
   design.md lists as not runnable get it from the start.
+- An entry point of the feature that the old system cannot run (IE mode,
+  ActiveX, a printout) is covered by an `@元で未確認` or `@手動` scenario
+  whose description names it exactly as plan.md writes it (`/report.aspx`);
+  the kit's `gaps` then leaves it to a person instead of asking for a run.
 - What you cannot read is a guess, and says so: when an expected result
   depends on code you cannot see (an outside API's own calculation, a DLL or
   jar without source, a stored procedure not in the repository; survey/

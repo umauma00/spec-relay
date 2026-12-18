@@ -292,8 +292,8 @@ Every survey task names `migration/survey/hearing.md` and kit.json's
 2. **Write the survey files.** One analyst per file, from all the part files:
    `context-map.md` and `glossary.md` (one task), `inventory.md`,
    `dependencies.md` (SMTP, FTP, LDAP, file shares and the like as their own
-   kind), `database.md` (the DDL files, or where the definitions live; see
-   docs/DATABASE.md).
+   kind), `database.md` (the DDL files after 「DDL のファイル：」 as paths, or なし;
+   where else the definitions live goes below it; see docs/DATABASE.md).
 3. **Check the inventory.** One checker per folder group: entry points the
    inventory missed or misdescribed, written to
    `migration/.work/survey/check-<n>.md`. Give the findings to one analyst
@@ -330,7 +330,11 @@ time and the analyst writes their answers in. The sections:
   PowerShell line each), naming, encodings, dates and times.
 - **元のシステムの動かし方** and **新しいシステムの動かし方**: the address,
   the start command (`--start`, one command) and the data reset command
-  (`--reset`) of each. Login values are environment variables, never in files.
+  (`--reset`) of each. The kit runs each in PowerShell on Windows and refuses
+  a chain (`;`, `|`, `&&`), another shell (`powershell -c`, `cmd /c`) and
+  `<`: several steps, or a SQL file fed to a client, go into a script under
+  `migration/scripts/` (`& ./migration/scripts/reset-old.ps1`). Login values
+  are environment variables, never in files.
 - **データベース**: the person's rule: when the old system has DDL, the new
   system keeps table names, column names and the number of columns as close
   to the old ones as possible; types are those with the same meaning in the
@@ -376,7 +380,10 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
 
 1. **Analyst task.** Give it the plan.md row (ID, name, context, entry
    points), the survey files (hearing.md among them), kit.json's
-   `oldSystem`, design.md, lessons.md, and these paths to write:
+   `oldSystem`, design.md, lessons.md, the files to read for reuse
+   (`tests/bdd/support.mjs`, `tests/bdd/steps/common.mjs`,
+   `tests/bdd/adapters/old.mjs`, `tests/bdd/stubs.json`) and the kit's
+   `<kit>/docs/BDD.md`, and these paths to write:
    `migration/features/<context>/<feature>/<feature>.feature`,
    `tests/bdd/steps/<ID>.mjs`, `tests/bdd/stubs/<name>/<ID>.json` for each
    level 3 or 4 dependency the feature calls, and `tests/bdd/adapters/old.mjs`
@@ -424,6 +431,12 @@ it and stops it). Without a start command, ask the person to start the test
 copy in their own terminal first: never start a server in the background
 yourself. It is a test copy, never production.
 
+- When every scenario fails the same way before reaching the system (the
+  browser does not start, the address does not answer, a reset command
+  fails), that is the environment, not the scenarios: tell the person what
+  the run printed, run the environment check, and do not give it to an
+  analyst. A start that did not answer in time may need `--wait-seconds 180`
+  (a first build downloads its dependencies).
 - A failed scenario means **the scenario or its step is wrong**: the old
   system is the reference and is never changed. Give the failures (the
   printed lines and the record's messages) to one analyst fix task, then run
@@ -458,6 +471,8 @@ replies, or a reply file, a step or another call's recording for a level 1
 or 2 one). Give them to one analyst fix task, run old again, and run
 `gaps` until it is clean. An entry that is not an address (a batch, a mail
 received) is listed with `?`: you or the checker confirm a scenario covers it.
+So is an address the old system cannot run (IE mode, ActiveX) when an
+`@元で未確認` or `@手動` scenario names it in its description.
 An entry that truly belongs to another feature moves there in plan.md, which
 the person approves again.
 
