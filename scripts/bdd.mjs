@@ -7,12 +7,15 @@
 //        Playwright, the configuration, support.mjs, adapters/) and creates
 //        migration/features/; then run `npm ci` in tests/bdd once
 //   node bdd.mjs run old --base URL [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
-//        [--wait-seconds N] [--timeout-minutes N]
+//        [--wait-seconds N] [--timeout-minutes N] [--record]
 //        runs the scenarios against the old system (a test copy; running, or
 //        started and stopped by the kit with --start) and
 //        writes migration/runs/old/<feature id>.json with each scenario's
 //        result and its evidence (screenshots, rows, mails). Scenarios tagged
-//        @変更, @元で未確認 or @手動 do not run on the old system.
+//        @変更, @元で未確認 or @手動 do not run on the old system. The outside
+//        systems of tests/bdd/stubs.json are played by the kit on both runs
+//        (scripts/outside.mjs); --record sends the calls of the level 2 ones
+//        to their test environment once and keeps the answers for later runs.
 //   node bdd.mjs gaps ID
 //        what the scenarios leave out, from the last run on the old system:
 //        entry points of the feature in plan.md that no scenario reached (by
@@ -47,6 +50,14 @@
 //        screens, the requests the browser sent, the data changes (adapters
 //        with snapshot()) and the last screens, pixel by pixel in the page:
 //        migration/runs/compare/<ID>.html. check lists the same differences
+//   node bdd.mjs finish [--new FILE|FOLDER] [--accept-differences]
+//        the end: every feature agreed and passed on the new system in one
+//        run, nothing left out (gaps), no difference beyond what the steps
+//        check unless the person accepted them (--accept-differences), the
+//        new schema checked against the old DDL once more (--new),
+//        and migration/finish.md, the report for the person (the @手動,
+//        @元で未確認, @変更 and @推定 scenarios, the outside systems, the
+//        differences left, the decisions of plan.md)
 //   node bdd.mjs ddl --new FILE|FOLDER [--old FILE|FOLDER]
 //        the new schema against the old DDL by name (tables, columns, column
 //        counts); the old one defaults to 「DDL のファイル：」 in
@@ -80,8 +91,10 @@ import { chainProblem, killTree, track, stopAllOnSignal } from './run.mjs';
 import { answers as systemAnswers, baseUrl, startSystem } from './system.mjs';
 import { compareRuns, differenceLines, findGaps } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
+import { readOutside, startOutside } from './outside.mjs';
+import { OLD_SYSTEM, readConfig } from './config.mjs';
 import {
-  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, agreedFile, agreementProblems, answerState, excludedOn,
+  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
   featureDirs, gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
@@ -93,7 +106,7 @@ const now = () => new Date().toISOString();
 // --- options ------------------------------------------------------------------------
 
 const VALUE = new Set(['--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root', '--old', '--new']);
-const FLAG = new Set(['--dev', '--draft', '--json', '--tests-changed-after-review']);
+const FLAG = new Set(['--dev', '--draft', '--json', '--tests-changed-after-review', '--record', '--accept-differences']);
 export function parseArgs(argv) {
   const opts = { positional: [], features: [], allow: [], old: [], new: [] };
   for (let i = 0; i < argv.length; i += 1) {
@@ -169,6 +182,12 @@ function pick(features, ids, problems) {
   return out;
 }
 
+// What the person said at setup about running the old system (migration/kit.json):
+// runs, partly, none or unknown.
+// A hand-edited value the kit does not know counts as unknown.
+export const oldSystem = (root) => { const v = String(readConfig(root)?.oldSystem ?? '').trim().toLowerCase(); return OLD_SYSTEM.includes(v) ? v : 'unknown'; };
+const OLD_SYSTEM_JA = { runs: '動かせる', partly: '一部だけ動かせる', none: '動かせない', unknown: 'まだ分からない' };
+
 // What keeps a feature from running on the new system: [] when it may run.
 export function newRunProblems(root, feature, lock) {
   const problems = [];
@@ -180,7 +199,8 @@ export function newRunProblems(root, feature, lock) {
   }
   for (const id of Object.keys(agreed.scenarios ?? {})) if (!feature.scenarios.some((s) => s.id === id)) problems.push(`${id}: agreed, but no longer in ${feature.file}`);
   const old = readRun(root, 'old', feature.id);
-  if (!old) problems.push(`${feature.id}: no run on the old system`);
+  // A feature whose scenarios all stay off the old system has nothing to run there.
+  if (!old) { if (feature.scenarios.some((s) => !excludedOn(s, 'old'))) problems.push(`${feature.id}: no run on the old system`); }
   else {
     if (old.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the last run on the old system (${lockChanges(old.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`);
     for (const s of feature.scenarios) {
@@ -208,6 +228,11 @@ export async function run(root, side, opts, { out = console.log } = {}) {
   if (!chosen.length && !problems.length) problems.push(`no feature files under ${FEATURES_DIR}/`);
   const base = opts.base ? baseUrl(opts.base, opts.allow) : {};
   if (base.problem) problems.push(base.problem);
+  const outsideDeps = readOutside(root, path.join(root, BDD_DIR));
+  problems.push(...outsideDeps.problems);
+  if (side === 'old' && oldSystem(root) === 'none') problems.push('migration/kit.json says the old system cannot run (oldSystem: none): every scenario is @元で未確認. If a test copy runs now, the person says so and setup.mjs --old-system runs (or partly) --apply records it first');
+  if (opts.record && side !== 'old') problems.push('--record is for the old system: the answers of the outside systems are recorded once, on the old run, before the review');
+  if (opts.record && !outsideDeps.deps.some((d) => d.level === 2)) problems.push(`--record records the level 2 dependencies of ${BDD_DIR}/stubs.json, and it names none`);
   if (problems.length) return { code: 2, problems };
   const all = testsLock(root);
   if (all.problems.length) return { code: 2, problems: all.problems };
@@ -235,11 +260,19 @@ export async function run(root, side, opts, { out = console.log } = {}) {
     SPEC_RELAY_RESET: opts.reset ?? '',
   };
   const timeoutMs = Math.max(1, Number(opts.timeoutMinutes) || 60) * 60 * 1000;
+  // The outside systems first: a system may call them while it starts.
+  let outside = null;
+  if (outsideDeps.deps.length) {
+    outside = await startOutside(root, outsideDeps.deps, { record: Boolean(opts.record), bddDir: path.join(root, BDD_DIR) });
+    if (outside.problem) return { code: 1, problems: [outside.problem] };
+    env.SPEC_RELAY_OUTSIDE = outside.control;
+  }
   let system = null;
   if (opts.start) {
     system = await startSystem(opts.start, root, base.url, { waitMs: (Number(opts.waitSeconds) || 60) * 1000 });
-    if (system.problem) return { code: 1, problems: [system.problem, system.output].filter(Boolean) };
+    if (system.problem) { await outside?.stop(); return { code: 1, problems: [system.problem, system.output].filter(Boolean) }; }
   } else if (!(await systemAnswers(base.url.href))) {
+    await outside?.stop();
     return { code: 1, problems: [`nothing answers at ${base.url.href}: start the ${side === 'old' ? 'old system (a test copy, never production)' : 'new system, or pass --start'} first`] };
   }
   let timedOut = false;
@@ -259,13 +292,18 @@ export async function run(root, side, opts, { out = console.log } = {}) {
     }
   } finally {
     if (system) await system.stop();
+    await outside?.stop();
   }
   if (genFailed.length) {
     fs.rmSync(work, { recursive: true, force: true });
     return { code: 1, problems: [`bddgen could not turn the scenarios of ${genFailed.join(', ')} into tests (above: usually a step without a definition, or one defined twice; a feature uses the shared steps and its own, steps/<ID>.mjs or steps/<ID>/, never another feature's)`] };
   }
   const records = fs.readdirSync(evidenceDir).filter((n) => n.endsWith('.json')).map((n) => JSON.parse(fs.readFileSync(path.join(evidenceDir, n), 'utf8')));
-  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, base: base.url.href, lock: locks.get(f.id) }));
+  // Recordings change the tests: this run keeps the lock from before them, so
+  // the review waits for a run that replays them.
+  const recorded = opts.record && outside ? outside.writeRecordings(chosen.map((f) => f.id)) : [];
+  const runId = `${now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, base: base.url.href, lock: locks.get(f.id), runId }));
   fs.rmSync(work, { recursive: true, force: true });
   const lines = [];
   let failed = 0;
@@ -280,6 +318,8 @@ export async function run(root, side, opts, { out = console.log } = {}) {
     }
   }
   lines.push(failed ? `${failed} scenario(s) did not pass on the ${side} system.${side === 'old' ? ' On the old system the scenario or its steps are wrong, never the old system: fix them and run again.' : ' Fix the new system; the scenarios and tests/bdd/ stay as agreed.'}` : `Every scenario passed on the ${side} system. Results: ${RUNS_DIR}/${side}/`);
+  for (const n of outside?.notes ?? []) lines.push(`Outside systems: ${n}`);
+  if (recorded.length) lines.push(`Recorded the answers of the outside systems: ${recorded.join(', ')}. They are part of the tests now: run old once more without --record before the review.`);
   // What the system the kit started printed: the implementer needs its errors.
   if (failed && system?.tail) {
     const log = path.join(root, 'migration', '.work', `${side}-system.log`);
@@ -301,7 +341,7 @@ function shortError(pickle) {
 }
 
 // Turns the records of one run into migration/runs/<side>/<feature id>.json.
-function record(root, side, feature, records, { evidenceDir, base, lock }) {
+function record(root, side, feature, records, { evidenceDir, base, lock, runId }) {
   const bddDir = path.join(root, BDD_DIR);
   const mine = records.filter((r) => posix(path.relative(root, path.resolve(bddDir, r.uri))) === feature.file);
   const images = runImages(root, side, feature.id);
@@ -324,12 +364,13 @@ function record(root, side, feature, records, { evidenceDir, base, lock }) {
         line: p.line, values: p.values, status: rec.status, error: rec.error, failedStep: rec.failedStep, evidence: rec.evidence,
         // Recorded by the kit for every scenario: what the scenario went through.
         visits: rec.visits ?? [], requests: rec.requests ?? [], last: rec.last ?? null, checks: rec.checks ?? [], ...(rec.data ? { data: rec.data } : {}),
+        ...(rec.outside ? { outside: rec.outside } : {}),
       };
     });
     const status = pickles.every((p) => p.status === 'passed') ? 'passed' : pickles.some((p) => p.status === 'not-run') && !pickles.some((p) => p.status === 'failed' || p.status === 'timedOut') ? 'not-run' : 'failed';
     scenarios[s.id] = { name: s.name, hash: s.hash, status, pickles };
   }
-  const result = { kind: 'spec-relay-bdd-run', side, feature: feature.id, at: now(), base, kit: kitVersion(), lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open: openFiles(root) } : {}), scenarios };
+  const result = { kind: 'spec-relay-bdd-run', side, feature: feature.id, at: now(), run: runId, base, kit: kitVersion(), lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open: openFiles(root) } : {}), scenarios };
   fs.mkdirSync(path.dirname(runFile(root, side, feature.id)), { recursive: true });
   fs.writeFileSync(runFile(root, side, feature.id), `${JSON.stringify(result, null, 2)}\n`);
   return result;
@@ -462,7 +503,15 @@ export function check(root, feature, lock = testsLock(root, feature)) {
 // What the scenarios of a feature leave out, from its last run on the old system.
 export function gaps(root, feature) {
   const planned = readPlan(root).find((p) => safeName(p.id).toLowerCase() === safeName(feature.id).toLowerCase());
-  return findGaps(feature, readRun(root, 'old', feature.id), planned?.entries ?? []);
+  if (oldSystem(root) === 'none') {
+    // Nothing ran on the old system: what a run measures cannot be measured,
+    // and every scenario says it was written from the code only.
+    const g = findGaps(feature, null, [], []);
+    const problems = g.problems.filter((p) => !p.startsWith(`${feature.id}: no run on the old system`));
+    for (const s of feature.scenarios) if (!excludedOn(s, 'old')) problems.push(`${s.id}: the old system cannot run (migration/kit.json oldSystem: none), so it needs ${TAG.unverified} (or ${TAG.change} or ${TAG.manual})`);
+    return { entries: (planned?.entries ?? []).map((entry) => ({ entry, reached: false, manual: true })), unchecked: [], problems, notes: ['the old system cannot run: entry points and empty 結果 steps cannot be measured; the checker and the business review are all there is'] };
+  }
+  return findGaps(feature, readRun(root, 'old', feature.id), planned?.entries ?? [], readOutside(root, path.join(root, BDD_DIR)).deps);
 }
 
 // The old DDL against the new schema, by name: { code, problems, allowed }.
@@ -480,6 +529,129 @@ export function ddl(root, { old = [], new: nw = [] } = {}) {
   if (!after.tables.size) return { code: 2, problems: [`no CREATE TABLE could be read in ${nw.join(', ')}`, ...warnings] };
   const result = compareDdl(before.tables, after.tables, allowedChanges(readFile(root, 'migration/design.md') ?? ''));
   return { code: result.problems.length ? 1 : 0, ...result, warnings, counts: { old: before.tables.size, new: after.tables.size } };
+}
+
+// --- finish -------------------------------------------------------------------------
+
+const FINISH_REPORT = 'migration/finish.md';
+const FINISH_RECORD = 'migration/runs/finish.json';
+const DDL_FILE = (root) => /DDL のファイル[:：][ \t]*\S/.test((readFile(root, 'migration/survey/database.md') ?? '').replace(/<!--[\s\S]*?-->/g, ''));
+const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から作った応答（推定）', 4: '4 送らずに受けるだけ' };
+
+// The end of the migration: every feature done in one run of the new system,
+// nothing left out (gaps), no difference beyond what the steps check unless the
+// person accepted it (--accept-differences), the database names checked, and
+// migration/finish.md, the report for the person: { code, problems, file }.
+export function finish(root, { new: nw = [], 'accept-differences': accept = false } = {}) {
+  const problems = [];
+  const st = status(root);
+  problems.push(...st.problems);
+  if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
+  if (!st.steps.design.approved || st.steps.design.changed.length) problems.push('the target design is not approved as it is now');
+  for (const r of st.rows.filter((x) => !x.written)) problems.push(`${r.id}: in plan.md, but no scenarios are written`);
+  const lib = gherkinLib(root);
+  const { features } = lib.problem ? { features: [] } : readFeatures(root, lib);
+  if (!features.length) problems.push(`no feature files under ${FEATURES_DIR}/`);
+  const rows = [];
+  for (const f of features) {
+    const c = check(root, f);
+    for (const p of c.problems) problems.push(p);
+    const nwRun = readRun(root, 'new', f.id);
+    const oldRun = readRun(root, 'old', f.id);
+    const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
+    const passed = onNew.filter((s) => nwRun?.scenarios?.[s.id]?.hash === s.hash && nwRun.scenarios[s.id].status === 'passed').length;
+    const differences = oldRun && nwRun ? differenceLines(compareRuns(f, oldRun, nwRun)) : [];
+    if (differences.length && !accept) problems.push(`${f.id}: ${differences.length} difference(s) between the old and the new system that the steps do not check (bdd.mjs compare ${f.id}); decide with the person whether each is meant, fix the rest, then run finish --accept-differences`);
+    // What gaps finds blocks the end too; a feature that cannot run on the old
+    // system at all has no old run to look in.
+    // A feature with nothing to run on the old system has no old run to look in.
+    const nothingOld = f.scenarios.every((s) => excludedOn(s, 'old'));
+    for (const p of gaps(root, f).problems) if (!(nothingOld && p.startsWith(`${f.id}: no run on the old system`))) problems.push(`gaps: ${p}`);
+    rows.push({ f, run: nwRun?.run ?? null, passed, onNew: onNew.length, differences, open: Object.keys(nwRun?.open ?? {}) });
+  }
+  // One run for all: a feature built later must not have broken an earlier one.
+  const runs = new Set(rows.map((r) => r.run));
+  if (rows.length && (runs.size > 1 || runs.has(null))) problems.push('the features were last run on the new system in separate runs: run them all at once (bdd.mjs run new without --feature), so that a feature built later did not break an earlier one');
+  let ddlResult = null;
+  if (DDL_FILE(root)) {
+    if (!nw.length) problems.push('the old system has DDL (survey/database.md): pass --new with the new schema, so its names are checked once more');
+    else {
+      ddlResult = ddl(root, { new: nw });
+      if (ddlResult.code !== 0) problems.push(...(ddlResult.problems ?? []).map((x) => `ddl: ${x}`));
+    }
+  }
+  // Sign-in swapped for the tests: each way says how it stays off in production.
+  const signIns = tableRows(readFile(root, 'migration/design.md') ?? '', /ログインの扱い/).filter((r) => r.some((c) => c.trim()));
+  const hearing = (readFile(root, 'migration/survey/hearing.md') ?? '').replace(/<!--[\s\S]*?-->/g, '').match(/^## ログイン\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? '';
+  const federated = /SSO|SAML|OpenID|OIDC|IdP|Entra|Okta|Azure AD|Active Directory|統合認証|Kerberos|NTLM/i.test(tableRows(hearing, null).map((r) => r.join(' ')).join('\n'));
+  if (federated && !signIns.length) problems.push('survey/hearing.md names SSO, an outside IdP or Windows sign-in, but design.md 「ログインの扱い」 lists no way the tests sign in: write it there (per role, old and new, and how it stays off in production)');
+  for (const r of signIns) if (!String(r[4] ?? '').trim()) problems.push(`design.md 「ログインの扱い」: 「${r[0]}」 does not say how its test sign-in stays off in production (the 本番での無効化 column)`);
+  const { deps } = readOutside(root, path.join(root, BDD_DIR));
+  const tagged = (tag) => features.flatMap((f) => f.scenarios.filter((s) => s.tags.includes(tag)).map((s) => `- ${s.id} ${s.name}（${f.name}）`));
+  const decided = (() => {
+    const text = readFile(root, PLAN) ?? '';
+    const m = text.match(/^##\s*決めたこと\s*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
+    return m ? m[1].replace(/<!--[\s\S]*?-->/g, '').trim() : '';
+  })();
+  const ok = problems.length === 0;
+  const md = [
+    '# 移行の仕上げ',
+    '',
+    `${now().slice(0, 16).replace('T', ' ')}（UTC）・spec-relay ${kitVersion()}・${ok ? '**完了**' : '**まだ終わっていません**'}`,
+    '',
+    `元のシステム：${OLD_SYSTEM_JA[oldSystem(root)] ?? oldSystem(root)}${oldSystem(root) === 'none' ? '。**すべてのシナリオは、元のプログラムを読んで書き、業務の方のレビューだけで合意したものです。** 元のシステムで同じ動きをすることは確かめていません。' : ''}`,
+    '',
+    ...(ok ? [] : ['## 残っていること', '', ...problems.map((x) => `- ${x}`), '']),
+    '## 機能ごとの結果',
+    '',
+    '新しいシステムで、合意したシナリオを動かした結果です。「違い」は、手順が確かめていない所（画面の流れ・書き込み・データ・外部への送信）で元と違った数です。',
+    '',
+    '| 機能 | 名前 | 新で通過 | 違い | 変更 | 手動 | 元で未確認 | 推定 |',
+    '|---|---|---|---|---|---|---|---|',
+    ...rows.map((r) => {
+      const n = (tag) => r.f.scenarios.filter((s) => s.tags.includes(tag)).length;
+      return `| ${r.f.id} | ${r.f.name} | ${r.passed}/${r.onNew} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} |`;
+    }),
+    '',
+    '## 人が確かめるもの（@手動）',
+    '',
+    ...(tagged(TAG.manual).length ? tagged(TAG.manual) : ['なし']),
+    '',
+    '## 元のシステムで確かめられなかったもの（@元で未確認）',
+    '',
+    '元のプログラムを読んで書き、業務の方のレビューだけで合意したシナリオです。新しいシステムでは通っています。',
+    '',
+    ...(tagged(TAG.unverified).length ? tagged(TAG.unverified) : ['なし']),
+    '',
+    '## 意図して変えたもの（@変更）',
+    '',
+    ...(tagged(TAG.change).length ? tagged(TAG.change) : ['なし']),
+    '',
+    '## 外部のシステム',
+    '',
+    ...(deps.length ? ['| 名前 | 種類 | 動かし方 |', '|---|---|---|', ...deps.map((d) => `| ${d.name} | ${d.kind === 'mail' ? 'メール' : 'HTTP'} | ${d.kind === 'mail' ? 'テスト用の受け口で受けるだけ' : LEVELS[d.level]} |`), ''] : ['外部のシステムはありません（tests/bdd/stubs.json なし）。', '']),
+    ...(tagged(TAG.estimated).length ? ['外部の応答を推定したシナリオ（@推定）：', '', ...tagged(TAG.estimated), ''] : []),
+    '## データベース',
+    '',
+    ddlResult ? (ddlResult.code === 0 ? `元の DDL のテーブル ${ddlResult.counts.old} 件の名前・カラム名・カラム数が、新しいスキーマでも同じです。${(ddlResult.allowed ?? []).length ? `design.md で認めた違い：${ddlResult.allowed.join('、')}` : ''}` : `元の DDL と違う所があります：${(ddlResult.problems ?? []).join('、')}`) : DDL_FILE(root) ? 'まだ比べていません（--new を渡してください）。' : '元の DDL はありません。',
+    '',
+    ...(rows.some((r) => r.differences.length) ? ['## 新旧の違い（手順が見ていない所）', '', accept ? '次の違いは、人が意図したものと判断して認めました（finish --accept-differences）。bdd.mjs compare <機能> で並べて見られます。' : 'それぞれ、意図したものかを人が判断し、意図しないものは直してください（bdd.mjs compare <機能> で並べて見られます）。認めたら finish --accept-differences を実行します。', '', ...rows.filter((r) => r.differences.length).flatMap((r) => [`### ${r.f.id} ${r.f.name}`, '', ...r.differences.slice(0, 20).map((l) => `- ${l}`), ...(r.differences.length > 20 ? [`- ほか ${r.differences.length - 20} 件`] : []), '']) ] : []),
+    ...(rows.some((r) => r.open.length) ? ['## 新しいシステムのために書いたテストの部品', '', '次のファイルは、新しいシステムに合わせて書いたもので、合意の後も変えられます。翻訳だけをしているか、人が読んで確かめてください。', '', ...[...new Set(rows.flatMap((r) => r.open))].map((x) => `- tests/bdd/${x}`), ''] : []),
+    ...(() => {
+      // Sign-in switches for the tests must be off in production: the person checks each.
+      const rows = signIns;
+      return rows.length ? ['## テストのためのログインの差し替え', '', 'design.md「ログインの扱い」のとおりです。テストのときだけの差し替えが、本番で無効になっていることを人が確かめてください。', '', '| 利用者（役割） | 元でのログイン | 新でのログイン | 環境変数 | 本番での無効化 |', '|---|---|---|---|---|', ...rows.map((r) => `| ${r.slice(0, 5).join(' | ')} |`), ''] : [];
+    })(),
+    '## 決めたこと（plan.md）',
+    '',
+    decided || 'なし',
+    '',
+  ].join('\n');
+  const file = path.join(root, FINISH_REPORT);
+  fs.writeFileSync(file, md);
+  fs.mkdirSync(path.dirname(path.join(root, FINISH_RECORD)), { recursive: true });
+  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify({ kind: 'spec-relay-finish', at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }, null, 2)}\n`);
+  return { code: ok ? 0 : 1, problems, file };
 }
 
 // --- the plan, the survey and the target design -------------------------------------
@@ -541,9 +713,10 @@ export function approvalProblems(root, step) {
     let kit = null;
     try { kit = fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { /* not a template */ }
     // A survey without outside systems keeps dependencies.md as it came; the map, the inventory, the plan and the design are never empty.
-    if (kit !== null && kit === text && /(plan|context-map|inventory|design)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
+    if (kit !== null && kit === text && /(plan|context-map|inventory|design|hearing)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
   }
   if (step === 'survey') {
+    if (oldSystem(root) === 'unknown') problems.push('migration/kit.json does not say yet whether the old system can run (oldSystem: unknown): ask the person, then setup.mjs --old-system runs|partly|none --apply');
     const plan = readPlan(root);
     if (!plan.length) problems.push(`${PLAN} lists no feature (the table under 「機能」)`);
     const ids = new Map();
@@ -651,8 +824,13 @@ export function status(root) {
   else if (!steps.design.approved) next = 'target design: fill in migration/design.md, then the person reviews it (bdd.mjs approve design)';
   else if (steps.design.changed.length) next = 'target design: migration/design.md changed after the approval; the person reads the change and approves again (bdd.mjs approve design)';
   else if (rows.some((r) => !r.done)) next = rows.find((r) => !r.done).id;
-  else if (rows.length) next = 'every feature is done';
-  return { steps, rows, problems, next };
+  else if (rows.length) {
+    let fin = null;
+    try { fin = JSON.parse(fs.readFileSync(path.join(root, FINISH_RECORD), 'utf8')); } catch { /* not finished */ }
+    const runs = new Set(rows.map((r) => readRun(root, 'new', r.id)?.run ?? null));
+    next = fin?.ok && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
+  }
+  return { oldSystem: oldSystem(root), steps, rows, problems, next };
 }
 
 // --- the command line ---------------------------------------------------------------------
@@ -746,10 +924,22 @@ export async function main(argv) {
     console.log('The new schema keeps every old table and column by name, and the column counts.');
     return 0;
   }
+  if (command === 'finish') {
+    const r = finish(root, opts);
+    if (r.problems.length) {
+      say(['Not finished yet:', ...r.problems.map((x) => `  ${x}`)]);
+      console.log(`Wrote ${FINISH_REPORT} with what is left; the migration is not finished.`);
+    } else {
+      console.log('Every feature passed on the new system in one run. The migration is finished.');
+      console.log(`Wrote ${FINISH_REPORT}: show it to the person (the @手動 scenarios are theirs to check).`);
+    }
+    return r.code;
+  }
   if (command === 'status') {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
+    console.log(`old system: ${r.oldSystem}${r.oldSystem === 'unknown' ? ' (ask the person whether a test copy can run; setup.mjs --old-system)' : r.oldSystem === 'none' ? ' (every scenario is @元で未確認; agreed on reading only)' : ''}`);
     for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : 'not approved'}`);
     if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
     for (const x of r.rows) console.log(x.written ? `${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new} | next: ${x.next}${x.planned ? '' : ' (not in plan.md)'}` : `${x.id}  ${x.name}  | next: ${x.next}`);
@@ -767,7 +957,7 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }
 

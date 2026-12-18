@@ -17,6 +17,7 @@ import {
   CHOICES, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha, testsLock,
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
+import { OLD_SYSTEM, readConfig } from './config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -134,6 +135,20 @@ function answerBlock(s) {
 // with the tests as they are now: not asked again.
 const settledOn = (current, lock) => current.length > 0 && current.every((a) => a.choice === 'keep' && a.lock === lock);
 
+// What the scenario sent to other systems on the old system, in a line the
+// business reads (mails show in full with the evidence).
+function outsideBlock(s, run) {
+  const r = run?.scenarios?.[s.id];
+  if (!r || r.hash !== s.hash) return '';
+  const seen = new Set();
+  for (const p of r.pickles ?? []) {
+    for (const [name, calls] of Object.entries(p.outside?.calls ?? {})) for (const c of calls) seen.add(`${name}：${c.method} ${c.path}`);
+    for (const [name, mails] of Object.entries(p.outside?.mails ?? {})) for (const m of mails) seen.add(`${name}：メール「${m.subject}」`);
+  }
+  if (!seen.size) return '';
+  return `<div class="sc-note">ほかのシステムへの連絡（テスト用の受け口で受けたもの）：${[...seen].map((k) => `<code>${esc(k)}</code>`).join('、')}</div>`;
+}
+
 function scenarioCard(s, run, state, shots, dev, lock) {
   const [cls, label, note] = standing(s, run);
   const { current, earlier } = state[s.id];
@@ -143,7 +158,8 @@ function scenarioCard(s, run, state, shots, dev, lock) {
   const others = current.filter((a) => a.choice !== 'keep');
   const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
   const unverified = s.tags.includes(TAG.unverified) ? '<div class="ev-none"><b>△ いまのシステムで動かしていません。</b>元のプログラムを読んで書いたシナリオです。業務でご存じの動きと合っているか、特にご確認ください。</div>' : '';
-  const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${flowBlock(s, run)}${unverified}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;
+  const estimated = s.tags.includes(TAG.estimated) ? '<div class="ev-none"><b>△ 外部のシステムの応答は、本物ではなく仕様書から作ったものです。</b>相手のシステムが実際にこう答えるかは確かめていません。</div>' : '';
+  const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${flowBlock(s, run)}${unverified}${estimated}${outsideBlock(s, run)}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;
   const head = `<header class="sc-h"><span class="sc-id">${esc(s.id)}</span><h3>${esc(s.name)}</h3><span class="badge ${cls}">${esc(label)}</span>${earlier && !current.length ? '<span class="badge st-new">変更あり</span>' : ''}<span class="mark" aria-live="polite"></span></header>`;
   if (settled) {
     // Already answered 「このままでよい」 for this text: folded, and not asked again.
@@ -208,6 +224,9 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
     open: feature.scenarios.filter((s) => s.tags.includes(TAG.unverified)).length,
     changed: feature.scenarios.filter((s) => state[s.id].earlier && !state[s.id].current.length).length,
   };
+  // The person said at setup that the old system cannot run: the whole page is read from the code.
+  const said = String(readConfig(root)?.oldSystem ?? '').trim().toLowerCase();
+  const readOnly = OLD_SYSTEM.includes(said) && said === 'none';
   const screens = flowSvg(featureFlow(feature, run), { label: `「${feature.name}」の画面の流れ` });
   const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev, lock.hash)).join('')}</section>`).join('');
   const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#sc-${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
@@ -217,7 +236,10 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   const meta = {
     kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: notReady.length > 0 || Boolean(run && run.lock !== lock.hash),
     // The tests the evidence on this page came from: the answers carry it back.
-    lock: run?.lock ?? null,
+    // Without an old run it is the tests as they are now, but only when nothing
+    // of the feature runs there: a draft before the old run carries no lock,
+    // so its answers cannot agree.
+    lock: run?.lock ?? (feature.scenarios.some((s) => !excludedOn(s, 'old')) ? null : lock.hash),
     // Pages opened from files share one browser storage: keep this project's answers apart.
     store: `${feature.id}:${sha(path.resolve(root), 8)}`,
     scenarios: feature.scenarios.map((s) => ({ id: s.id, name: s.name, hash: s.hash, text: s.text, ask: toAsk.includes(s) })),
@@ -235,6 +257,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   ${meta.draft ? '<p class="draft">下書きです。まだいまのシステムで確かめていないシナリオがあります。</p>' : ''}
   <div class="kicker">業務レビュー${feature.context ? `｜${esc(feature.context)}` : ''}</div>
   <h1>「${esc(feature.name)}」の動き</h1>
+  ${readOnly ? '<p class="draft">いまのシステムを動かせないため、このページのシナリオはすべて、いまのプログラムを読んで書いたものです。実際の動きと違うことがあります。普段の業務で見ている動きと違う所がないか、特に注意してお読みください。</p>' : ''}
   <p class="lead">いまのシステムの動きを、新しいシステムに移します。「いまのシステムで確認」の印があるシナリオは、<b>いまのシステムを実際に動かして確かめた動き</b>です。新しいシステムでもその動きでよいかを、シナリオごとにお答えください。</p>
   ${feature.description ? `<p class="desc">${esc(feature.description).replace(/\n/g, '<br>')}</p>` : ''}
   <dl class="facts"><div><dt>シナリオ</dt><dd>${counts.all} 件</dd></div><div><dt>いまのシステムで確認</dt><dd>${counts.seen} 件</dd></div><div><dt>今回お答えいただく</dt><dd>${toAsk.length} 件${counts.changed ? `<small>前回から変わったもの ${counts.changed}</small>` : ''}</dd></div>${counts.open ? `<div><dt>いまのシステムでは未確認</dt><dd class="warn">${counts.open} 件</dd></div>` : ''}</dl>
@@ -266,10 +289,10 @@ ${dev ? `<details class="block dev"><summary>開発者向けの情報</summary><
   fs.writeFileSync(file, html);
   // Which tests/bdd/ files the page's evidence came from, for bdd.mjs agree to
   // name what changed after the review.
-  if (run?.lock) {
-    const record = pageLockFile(root, id, run.lock);
+  if (meta.lock) {
+    const record = pageLockFile(root, id, meta.lock);
     fs.mkdirSync(path.dirname(record), { recursive: true });
-    fs.writeFileSync(record, `${JSON.stringify({ lock: run.lock, lockFiles: run.lockFiles ?? {} }, null, 2)}\n`);
+    fs.writeFileSync(record, `${JSON.stringify({ lock: meta.lock, lockFiles: run?.lock ? run.lockFiles ?? {} : lock.files }, null, 2)}\n`);
   }
   const bytes = Buffer.byteLength(html);
   const warnings = [];

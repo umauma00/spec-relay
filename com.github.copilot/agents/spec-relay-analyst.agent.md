@@ -25,6 +25,10 @@ Japanese Gherkin).
 
 ## Survey
 
+- Read `migration/survey/hearing.md` and `oldSystem` in `migration/kit.json`
+  first: what the person said about running the old system, its outside
+  systems, how users sign in and what cannot be read. Write in your files
+  where the code agrees with it and where it does not.
 - Entry points are every place a user or another system touches the old
   system: pages and routes, forms posted to, API handlers, scheduled jobs
   (cron, Task Scheduler, framework schedulers), mail and file readers, reports
@@ -65,6 +69,16 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
 - Tags: `@元で未確認` only when the old system cannot run that scenario (say
   why in its description), `@手動` only when nothing can check it
   automatically. Never `@変更` unless the task says the person decided it.
+  When migration/kit.json says `"oldSystem": "none"`, every scenario gets
+  `@元で未確認` (or `@手動`); with `"partly"`, the scenarios of what
+  design.md lists as not runnable get it from the start.
+- What you cannot read is a guess, and says so: when an expected result
+  depends on code you cannot see (an outside API's own calculation, a DLL or
+  jar without source, a stored procedure not in the repository; survey/
+  hearing.md 中身を読めないもの), tag the scenario `@推定` and write under
+  its name what was guessed and from what (a contract, a manual, the
+  screen). `@推定` and `@元で未確認` always have that description; `gaps`
+  lists one without it.
 - Steps: import from `../support.mjs`. Find elements as a user does
   (`getByRole`, `getByLabel`, `getByText`), never by id or class. Navigate
   with `at('/old/path')`. Every ならば step checks with the `expect` of
@@ -74,10 +88,29 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
   where a row is read) is a named function in `adapters/old.mjs`, and the
   step calls `adapter.<name>(...)`. Read login values with `secret('NAME')`,
   never from a file.
+- Signing in: use the kit's step 「前提 「営業担当」としてログインしている」
+  with the role names of design.md ログインの扱い, never your own login
+  step, and write `signIn({ page, context, user })` in `adapters/old.mjs`
+  the way that section says (the login screen with a test account from
+  `secret()`, or a switch only the test copy has). Never point a test at a
+  real IdP, SSO or AD of production. A scenario about the IdP's own screens
+  is `@手動`.
 - When the task says the test database can be read, `adapters/old.mjs` also
   gets `snapshot()`: an async function returning `{ table: [rows] }` with the
   columns both systems must keep the same (no times, no generated numbers).
   The kit records what each scenario changed with it.
+- Outside systems (tests/bdd/stubs.json): the kit plays them on both runs.
+  For a level 3 or 4 dependency the feature calls, write its replies in
+  `tests/bdd/stubs/<name>/<ID>.json` (a list of `{ method, path, status,
+  json }`; level 3 from its contract, and those scenarios get `@推定`). A
+  結果 step about what was sent checks `await outside.calls('<name>')` or
+  `await outside.mails('<name>')` with `expect`. Never point a system at the
+  real dependency.
+- Behavior that depends on the date: use the kit's step
+  「前提 今日は 2026年12月29日 である」 (or 「現在は 2027年3月31日 23:59
+  である」), never your own clock step, and write `setNow(date)` in
+  `adapters/old.mjs` the way design.md 日時の扱い says (and `setNow(null)`
+  puts it back).
 - Your feature runs with the shared step files and its own
   (`tests/bdd/steps/<ID>.mjs`), never another feature's. Before writing a
   step, search the shared files and yours for the same sentence and reuse it;

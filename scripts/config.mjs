@@ -9,7 +9,9 @@
 //     "language": "ja",                the language of the documents and of the review pages
 //     "parallel": 4,                   how many subagents run at once
 //     "models": { "analyst": "session", "checker": "session", "implementer": "session" },
-//     "hooks": "off"                   "on": the kit's hook denies the edits SAFEGUARDS lists
+//     "hooks": "off",                  "on": the kit's hook denies the edits SAFEGUARDS lists
+//     "oldSystem": "unknown"           whether a test copy of the old system runs: "runs",
+//                                      "partly", "none" or "unknown" (asked first, at setup)
 //   }
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,7 +21,9 @@ export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 export const KIT_VERSION = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'package.json'), 'utf8')).version;
 export const CONFIG = 'migration/kit.json';
 export const ROLES = ['analyst', 'checker', 'implementer'];
-export const DEFAULTS = { sourceRoot: '.', targetRoot: '', sourceLanguage: '', targetLanguage: '', language: 'ja', parallel: 4, models: { analyst: 'session', checker: 'session', implementer: 'session' }, hooks: 'off' };
+export const DEFAULTS = { sourceRoot: '.', targetRoot: '', sourceLanguage: '', targetLanguage: '', language: 'ja', parallel: 4, models: { analyst: 'session', checker: 'session', implementer: 'session' }, hooks: 'off', oldSystem: 'unknown' };
+// What the person said about running the old system (a test copy, never production).
+export const OLD_SYSTEM = ['runs', 'partly', 'none', 'unknown'];
 
 // The settings with defaults for what is missing, or null when the repository
 // was not set up (no migration/kit.json, or a file that is not JSON).

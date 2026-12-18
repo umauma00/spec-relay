@@ -1,0 +1,185 @@
+// The outside systems the kit plays during a run (scripts/outside.mjs) and the
+// mails it reads (scripts/mail.mjs).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import http from 'node:http';
+import path from 'node:path';
+import { tempDir, write } from './helpers.mjs';
+import { parseMail, decodeWords } from '../scripts/mail.mjs';
+import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey } from '../scripts/outside.mjs';
+import { outsideDifferences, findGaps } from '../scripts/bdd-trail.mjs';
+import { stepOwner } from '../scripts/bdd-model.mjs';
+
+const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
+const post = async (base, where, body) => (await fetch(`${base}${where}`, { method: 'POST', body: JSON.stringify(body ?? {}) })).json();
+
+test('mails as the business reads them: ISO-2022-JP, Shift_JIS, quoted-printable, multipart, Bcc', () => {
+  // What PHP's mb_send_mail hands to sendmail.
+  const jis = Buffer.concat([
+    Buffer.from('To: member@example.com\r\nSubject: =?ISO-2022-JP?B?GyRCJDRDbUo4JCIkaiQsJEgbKEI=?=\r\n =?ISO-2022-JP?B?GyRCJCYkNCQ2JCQkXiQ5GyhC?=\r\nFrom: shop@example.com\r\nContent-Type: text/plain; charset=ISO-2022-JP\r\nContent-Transfer-Encoding: 7bit\r\n\r\n', 'latin1'),
+    Buffer.from('\x1b$BCmJ8HV9f!\'\x1b(BA\r\n', 'latin1'),
+  ]);
+  assert.deepEqual(parseMail(jis), { from: 'shop@example.com', to: ['member@example.com'], cc: [], subject: 'ご注文ありがとうございます', body: '注文番号：A', attachments: [], charset: 'iso-2022-jp' });
+  // Old PHP's mail() with a raw JIS subject, a display name with a comma, RFC 2231 file names, no closing boundary.
+  const odd = parseMail(Buffer.concat([Buffer.from('To: "Yamada, Taro" <a@b.jp>, c@d.jp\r\nSubject: \x1b$B4A;z\x1b(B\r\nContent-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain; charset=x-unknown\r\n\r\nhi\r\n--X\r\nContent-Disposition: attachment; filename*=UTF-8\'\'%E8%AB%8B%E6%B1%82.pdf\r\n\r\nAA\r\n', 'latin1')]));
+  assert.deepEqual([odd.to, odd.subject, odd.body, odd.attachments, odd.warnings], [['a@b.jp', 'c@d.jp'], '漢字', 'hi', ['請求.pdf'], ['charset x-unknown is not known; read as UTF-8']]);
+  // Shift_JIS in quoted-printable, a Q-encoded subject, and a Bcc only the envelope knows.
+  const qp = 'From: "Shop" <shop@example.com>\r\nTo: a@example.com\r\nSubject: =?UTF-8?Q?=E6=B3=A8=E6=96=87_OK?=\r\nContent-Type: text/plain; charset=Shift_JIS\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=92=8D=95=B6=\r\n=82=C5=82=B7\r\n';
+  const m = parseMail(qp, { envelopeTo: ['a@example.com', 'audit@example.com'] });
+  assert.deepEqual([m.from, m.to, m.bcc, m.subject, m.body], ['shop@example.com', ['a@example.com'], ['audit@example.com'], '注文 OK', '注文です']);
+  // HTML only, with an attachment: the text of the HTML, the attachment by name.
+  const multi = 'To: b@example.com\r\nSubject: x\r\nContent-Type: multipart/mixed; boundary="B1"\r\n\r\n--B1\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>こんにちは<br>二行目</p>\r\n--B1\r\nContent-Type: application/pdf; name="=?UTF-8?B?6KuL5rGC5pu4LnBkZg==?="\r\nContent-Disposition: attachment; filename="=?UTF-8?B?6KuL5rGC5pu4LnBkZg==?="\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERg==\r\n--B1--\r\n';
+  const h = parseMail(multi);
+  assert.deepEqual([h.body, h.attachments], ['こんにちは\n二行目', ['請求書.pdf']]);
+  assert.equal(decodeWords('=?UTF-8?B?44GC?= =?UTF-8?B?44GE?= x'), 'あい x');
+});
+
+test('stubs.json: kinds, levels, ports and the mail folder are checked before a run', () => {
+  const root = tempDir();
+  write(root, 'tests/bdd/stubs.json', JSON.stringify({
+    pay: { kind: 'http', port: 9101, level: 4 },
+    zip: { kind: 'http', port: 9102, level: 2 },
+    'bad name': { kind: 'http', port: 1, level: 4 },
+    same: { kind: 'http', port: 9101, level: 3 },
+    mail: { kind: 'mail', folder: 'tests/bdd/mail' },
+    odd: { kind: 'ftp' },
+  }));
+  const { deps, problems } = readOutside(root);
+  assert.deepEqual(deps.map((d) => d.name), ['pay', 'same']);
+  assert.match(problems.join('\n'), /zip: level 2 needs "target"/);
+  assert.match(problems.join('\n'), /bad name: a name of letters/);
+  assert.match(problems.join('\n'), /same: port 9101 is also pay's/);
+  assert.match(problems.join('\n'), /mail: the folder must be outside tests\/bdd\//);
+  assert.match(problems.join('\n'), /odd: kind "http" or "mail"/);
+  assert.deepEqual(readOutside(tempDir()), { deps: [], problems: [] });
+});
+
+test('replies: a step first, then the feature\'s own file, then the shared ones; recordings by scenario', () => {
+  const root = tempDir();
+  const bdd = path.join(root, 'tests', 'bdd');
+  write(root, 'tests/bdd/stubs/pay/common.json', JSON.stringify([{ method: 'POST', path: '/charges', status: 200, json: { shared: true } }]));
+  write(root, 'tests/bdd/stubs/pay/ORD.json', JSON.stringify([{ method: 'POST', path: '/charges', scenario: 'ORD-002', status: 402 }, { path: '/charges/*', query: { full: 1 }, status: 200 }]));
+  write(root, 'tests/bdd/stubs/pay/ORD.recorded.json', JSON.stringify([{ scenario: 'ORD-001', method: 'GET', path: '/rate', query: '', bodyHash: 'x', status: 200, bodyBase64: 'MQ==' }]));
+  write(root, 'tests/bdd/stubs/pay/EXP.recorded.json', JSON.stringify([{ scenario: 'EXP-001', method: 'GET', path: '/rate', query: '', status: 500 }]));
+  const r = replyRules(bdd, 'pay', 'ORD');
+  assert.deepEqual([r.own.length, r.shared.length, r.recorded.length], [2, 1, 1]);
+  const call = { method: 'POST', path: '/charges', query: '' };
+  assert.equal(ruleFits(r.own[0], call, 'ORD-002'), true);
+  assert.equal(ruleFits(r.own[0], call, 'ORD-001'), false);
+  assert.equal(ruleFits(r.own[1], { method: 'GET', path: '/charges/7', query: '?full=1' }, 'ORD-001'), true);
+  assert.equal(ruleFits(r.own[1], { method: 'GET', path: '/charges/7', query: '' }, 'ORD-001'), false);
+  assert.deepEqual([recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'x' }, 'ORD-001').own, recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'y' }, 'ORD-009').reply.status], [true, 200]);
+  assert.equal(recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'y' }, 'ORD-009').own, false);
+  // Each feature owns its replies and recordings: another feature's do not unsettle it.
+  assert.equal(stepOwner('stubs/pay/ORD.json', ['ORD', 'EXP']), 'ORD');
+  assert.equal(stepOwner('stubs/pay/exp.recorded.json', ['ORD', 'EXP']), 'EXP');
+  assert.equal(stepOwner('stubs/pay/ORD/a.json', ['ORD', 'EXP']), 'ORD');
+  assert.equal(stepOwner('stubs/pay/common.json', ['ORD', 'EXP']), null);
+  assert.equal(stepOwner('stubs.json', ['ORD', 'EXP']), null);
+});
+
+test('a run\'s outside systems: replies, calls, 501 for what nothing answers, SMTP and a pickup folder', async () => {
+  const root = tempDir();
+  const bdd = path.join(root, 'tests', 'bdd');
+  write(root, 'tests/bdd/stubs/pay/ORD.json', JSON.stringify([{ method: 'POST', path: '/charges', status: 201, json: { id: 'C-1' } }]));
+  const [payPort, smtpPort] = [await freePort(), await freePort()];
+  const deps = [{ name: 'pay', kind: 'http', port: payPort, level: 4 }, { name: 'mail', kind: 'mail', port: smtpPort, folder: 'mailbox', level: 4 }];
+  const o = await startOutside(root, deps, { bddDir: bdd });
+  assert.equal(o.problem, undefined);
+  try {
+    await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-001', line: 9 });
+    const charged = await fetch(`http://127.0.0.1:${payPort}/charges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"amount":3700}' });
+    assert.deepEqual([charged.status, await charged.json()], [201, { id: 'C-1' }]);
+    assert.equal((await fetch(`http://127.0.0.1:${payPort}/refunds`, { method: 'POST' })).status, 501);
+    // A step's own reply wins for its scenario.
+    assert.deepEqual(await post(o.control, '/reply', { name: 'pay', rule: { method: 'POST', path: '/charges', status: 402 } }), { ok: true });
+    assert.equal((await fetch(`http://127.0.0.1:${payPort}/charges`, { method: 'POST', body: '{}' })).status, 402);
+    assert.match((await post(o.control, '/reply', { name: 'nope', rule: {} })).error, /no http dependency named nope/);
+    // SMTP with AUTH LOGIN (the kit takes any name and password), with a line that starts with a dot.
+    await new Promise((resolve, reject) => {
+      const steps = ['EHLO t', 'AUTH LOGIN', 'dXNlcg==', 'cGFzcw==', 'MAIL FROM:<shop@example.com>', 'RCPT TO:<member@example.com>', 'DATA', 'To: member@example.com\r\nSubject: =?UTF-8?B?44GC?=\r\n\r\n..dot\r\nok\r\n.', 'QUIT'];
+      const s = net.connect(smtpPort, '127.0.0.1');
+      let buf = '';
+      s.on('data', (d) => { buf += d; let m; while ((m = buf.match(/^\d{3} .*\r\n/m))) { buf = buf.slice(m.index + m[0].length); const next = steps.shift(); if (next === undefined) { s.end(); return; } s.write(`${next}\r\n`); } });
+      s.on('close', resolve); s.on('error', reject);
+    });
+    // A pickup folder: only the files that came during the scenario.
+    fs.writeFileSync(path.join(root, 'mailbox', 'b.eml'), 'To: x@example.com\r\nSubject: picked\r\n\r\nbody\r\n');
+    const seen = await post(o.control, '/end');
+    assert.deepEqual(seen.calls.pay.map((c) => [c.method, c.path, c.body ?? '', c.status, c.answeredBy]), [['POST', '/charges', '{"amount":3700}', 201, 'file'], ['POST', '/refunds', '', 501, 'none'], ['POST', '/charges', '{}', 402, 'step']]);
+    assert.deepEqual(seen.mails.mail.map((m) => [m.to, m.subject, m.body]), [[['member@example.com'], 'あ', '.dot\nok'], [['x@example.com'], 'picked', 'body']]);
+    assert.match(o.notes.join('\n'), /pay: nothing answers POST \/refunds \(ORD-001\); it got 501/);
+    // The next scenario starts empty, and an old mail in the folder does not come back.
+    await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-002' });
+    assert.deepEqual(await post(o.control, '/end'), { calls: {}, mails: {} });
+    // The path as the system sent it: a double slash is not read as a host.
+    await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-003' });
+    assert.equal((await fetch(`http://127.0.0.1:${payPort}//charges?b=2&a=1`, { method: 'POST' })).status, 501);
+    assert.deepEqual((await post(o.control, '/end')).calls.pay.map((c) => [c.path, c.query]), [['//charges', '?b=2&a=1']]);
+  } finally { await o.stop(); }
+  // A port in use is named before anything runs.
+  const busy = http.createServer().listen(payPort, '127.0.0.1');
+  await new Promise((resolve) => { busy.on('listening', resolve); });
+  try { assert.match((await startOutside(root, deps, { bddDir: bdd })).problem, new RegExp(`pay: port ${payPort} on 127.0.0.1 is in use`)); } finally { busy.close(); }
+});
+
+test('level 1 sends every call on; level 2 records once with --record and plays the recording back', async () => {
+  const root = tempDir();
+  const bdd = path.join(root, 'tests', 'bdd');
+  let hits = 0;
+  const target = http.createServer((req, res) => { hits += 1; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ zip: req.url })); });
+  await new Promise((resolve) => { target.listen(0, '127.0.0.1', resolve); });
+  const targetUrl = `http://127.0.0.1:${target.address().port}/api`;
+  try {
+    const port = await freePort();
+    for (const level of [1, 2]) {
+      const deps = [{ name: 'zip', kind: 'http', port, level, target: targetUrl }];
+      // Recording (level 2 with --record) or the test environment (level 1).
+      const o = await startOutside(root, deps, { bddDir: bdd, record: level === 2 });
+      try {
+        await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-001' });
+        assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/zip/1000001?full=1`)).json(), { zip: '/api/zip/1000001?full=1' });
+        const seen = await post(o.control, '/end');
+        assert.equal(seen.calls.zip[0].answeredBy, 'target');
+        assert.deepEqual(o.writeRecordings(['ORD']), level === 2 ? ['tests/bdd/stubs/zip/ORD.recorded.json'] : []);
+      } finally { await o.stop(); }
+    }
+    assert.equal(hits, 2);
+    // Played back: the test environment is not called again.
+    const o = await startOutside(root, [{ name: 'zip', kind: 'http', port, level: 2, target: targetUrl }], { bddDir: bdd });
+    try {
+      await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-001' });
+      assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/zip/1000001?full=1`)).json(), { zip: '/api/zip/1000001?full=1' });
+      assert.equal((await post(o.control, '/end')).calls.zip[0].answeredBy, 'recording');
+    } finally { await o.stop(); }
+    assert.equal(hits, 2);
+  } finally { target.close(); }
+});
+
+test('old and new: the same calls and mails, JSON keys in any order; an answer not from the real system needs @推定', () => {
+  const call = (body) => ({ method: 'POST', path: '/shipments', body });
+  assert.equal(outsideKey(call('{"a":1,"b":2}')), outsideKey(call('{"b":2,"a":1}')));
+  const pickle = (calls, mails = {}) => ({ outside: { calls, mails } });
+  assert.deepEqual(outsideDifferences(pickle({ wh: [call('{"order":"A-1","total":3700}')] }), pickle({ wh: [call('{"total":3700,"order":"A-1"}')] })), []);
+  const d = outsideDifferences(pickle({ wh: [call('{"total":3700}')] }, { mail: [{ to: ['m@example.com'], subject: 'ご注文', body: 'x' }] }), pickle({ wh: [call('{"total":3200}')] }));
+  assert.deepEqual(d.map((x) => [x.name, x.kind, x.onlyOld, x.onlyNew]), [
+    ['wh', 'calls', ['POST /shipments (other content)'], ['POST /shipments (other content)']],
+    ['mail', 'mails', ['mail 「ご注文」 to m@example.com'], []],
+  ]);
+  assert.equal(outsideDifferences({}, pickle({}))[0].kind, 'error');
+  // Gaps: answers made from a contract without @推定, and a call nothing answered.
+  const feature = { id: 'ORD', scenarios: [{ id: 'ORD-001', hash: 'h', tags: [], pickles: [{ line: 3 }], steps: [], background: [] }] };
+  const oldRun = { scenarios: { 'ORD-001': { hash: 'h', status: 'passed', pickles: [{ line: 3, status: 'passed', outside: { calls: { zip: [{ method: 'GET', path: '/z', answeredBy: 'file' }, { method: 'GET', path: '/y', answeredBy: 'none' }] }, mails: {} } }] } } };
+  const g = findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 3 }]);
+  assert.match(g.problems.join('\n'), /ORD-001: got answers that are not the real system's from zip \(level 3\) but has no @推定/);
+  // A hand-written answer for a level 1 or 2 system is a guess too; level 4 is answered by hand by design.
+  assert.match(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 1 }]).problems.join('\n'), /from zip \(level 1\) but has no @推定/);
+  assert.doesNotMatch(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 4 }]).problems.join('\n'), /no @推定/);
+  const other = { scenarios: { 'ORD-001': { ...oldRun.scenarios['ORD-001'], pickles: [{ line: 3, status: 'passed', outside: { calls: { zip: [{ method: 'GET', path: '/z', answeredBy: 'recording of another call' }] }, mails: {} } }] } } };
+  assert.match(findGaps(feature, other, [], [{ name: 'zip', kind: 'http', level: 2 }]).problems.join('\n'), /zip \(level 2, a recording of another call\)/);
+  assert.match(g.problems.join('\n'), /ORD-001: zip had no reply for GET \/y \(it got 501\)/);
+  feature.scenarios[0].tags = ['@推定'];
+  assert.doesNotMatch(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 3 }]).problems.join('\n'), /no @推定/);
+});

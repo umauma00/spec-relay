@@ -1,0 +1,3 @@
+[
+  { "method": "POST", "path": "/shipments", "status": 201, "json": { "accepted": true } }
+]

@@ -33,6 +33,19 @@ without changing it (with why).
   from the new database. `paths.json` lists the paths the design changed on
   purpose: every one, form targets and redirects too, so that the kit compares
   the runs screen by screen.
+- **Outside systems and the date.** In its test settings the new system calls
+  every dependency at the address of tests/bdd/stubs.json (never the real
+  one) and sends mail to its SMTP port or pickup folder. It reads the date
+  through something a test can set (an injected clock), and
+  `adapters/new.mjs` gets the twin of `setNow(date)`. The calls and mails it
+  sends must match the old system's: `check` and `compare` show any that differ.
+- **Signing in.** `adapters/new.mjs` gets the twin of `signIn({ page,
+  context, user })`, the way design.md ログインの扱い says. With SSO, an
+  outside IdP or Windows sign-in, build the test-only way in (a test profile
+  or setting that signs in a fixed user with the same roles) so that it is
+  off unless the test settings turn it on (the setting is in no production
+  configuration file or image), and say in your report how it stays off in
+  production. Never weaken the real sign-in for it.
 - **What the steps do not check counts too.** When the task gives you the
   differences `check` or `compare` found (other screens, other requests, other
   data changes than the old system), make the new system do what the old one
