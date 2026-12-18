@@ -587,7 +587,8 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const oldTable = hearingText.replace(/<!--[\s\S]*?-->/g, '').match(/^## ログイン\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? '';
   const signInAnswers = [
     ...tableRows(oldTable, null).map((r) => r.join(' ')),
-    ...hearingQuestions(hearingText).filter((q) => !q.example && /ログイン|サインイン|認証/.test(q.category) && !unanswered(q.answer)).map((q) => q.answer),
+    // The method the code showed (根拠) and the person's answer; never the recommendation alone.
+    ...(hearingQuestions(hearingText) ?? []).filter((q) => !q.example && /ログイン|サインイン|認証/.test(q.category)).flatMap((q) => [q.evidence, unanswered(q.answer) ? '' : q.answer]),
   ];
   const federated = /SSO|SAML|OpenID|OIDC|IdP|Entra|Okta|Azure AD|Active Directory|統合認証|Kerberos|NTLM/i.test(signInAnswers.join('\n'));
   if (federated && !signIns.length) problems.push('survey/hearing.md names SSO, an outside IdP or Windows sign-in, but design.md 「ログインの扱い」 lists no way the tests sign in: write it there (per role, old and new, and how it stays off in production)');
@@ -689,21 +690,30 @@ export function tableRows(text, heading, { all = false } = {}) {
 }
 const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
 
-// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, answer }].
-// Each is a ### heading with lines 「- **分類**：…」 and 「- **答え**：…」; answer is null without that line.
+// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, evidence, answer }].
+// Each is a ### heading with top-level lines 「- **分類**：…」, 「- **根拠**：…」 and 「- **答え**：…」
+// (a field may go on in indented lines); answer is null without that line, and the list is null
+// when hearing.md has no such section (a 0.92 / 0.93 hearing).
 export function hearingQuestions(text) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
-  const section = plain.match(/^##\s*調査のあとの質問\s*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m)?.[1] ?? '';
-  const field = (block, name) => {
-    const m = block.match(new RegExp(`^\\s*[-*]\\s*(?:\\*\\*)?${name}(?:\\*\\*)?\\s*[：:](.*)$`, 'm'));
-    return m ? m[1].replace(/\*\*/g, '').trim() : null;
+  const section = plain.match(/^##[ \t]*調査のあとの質問[^\n]*(?:\n|$)([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/m);
+  if (!section) return null;
+  const fields = (block) => {
+    const out = {};
+    let name = null;
+    for (const line of block.split('\n')) {
+      const m = line.match(/^[-*][ \t]*(?:\*\*)?([^*：:]+?)(?:\*\*)?[ \t]*[：:](.*)$/);
+      if (m) { name = m[1].trim(); out[name] ??= m[2].replace(/\*\*/g, '').trim(); continue; }
+      if (/^\S/.test(line)) { name = null; continue; }
+      // An indented line goes on with the field above it (a nested bullet too).
+      if (name !== null && line.trim() && out[name] !== undefined) out[name] = `${out[name]} ${line.trim().replace(/^[-*][ \t]*/, '')}`.trim();
+    }
+    return out;
   };
-  return [...section.matchAll(/^###\s+(.+)\n([\s\S]*?)(?=^###\s|(?![\s\S]))/gm)].map(([, heading, block]) => ({
-    heading: heading.trim(),
-    example: /[（(]例[)）]/.test(heading),
-    category: field(block, '分類') ?? '',
-    answer: field(block, '答え'),
-  }));
+  return [...section[1].matchAll(/^###[ \t]+(.+)\n?([\s\S]*?)(?=^###[ \t]|(?![\s\S]))/gm)].map(([, heading, block]) => {
+    const f = fields(block);
+    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', evidence: f['根拠'] ?? '', answer: f['答え'] ?? null };
+  });
 }
 const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
 
@@ -753,7 +763,10 @@ export function approvalProblems(root, step) {
   if (step === 'survey') {
     if (oldSystem(root) === 'unknown') problems.push('migration/kit.json does not say yet whether the old system can run (oldSystem: unknown): ask the person, then setup.mjs --old-system runs|partly|none --apply');
     // The questions the survey left for the person are all answered before the map is approved.
-    const questions = hearingQuestions(readFile(root, 'migration/survey/hearing.md'));
+    const hearingText = readFile(root, 'migration/survey/hearing.md') ?? '';
+    const questions = hearingQuestions(hearingText) ?? [];
+    // A 0.92 / 0.93 hearing asked these before the survey in its own tables; any other hearing keeps the section.
+    if (hearingQuestions(hearingText) === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
     if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its 答え line is empty or （未回答））: ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);

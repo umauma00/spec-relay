@@ -477,7 +477,7 @@ function documents(root) {
   write(root, 'migration/survey/inventory.md', '# 入口の一覧\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カートを見る | `old/cart.php` |\n| `/confirm.php` | 画面 | 受注 | 注文を確定する | `old/confirm.php` |\n| `/export.php` | バッチ | 受注 | 注文を書き出す | `old/export.php` |\n');
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
   write(root, 'migration/design.md', '# 移行先の設計\n\n## 構成\n\n受注モジュール\n');
-  write(root, 'migration/survey/hearing.md', '# 最初のヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバーに写しがある。\n');
+  write(root, 'migration/survey/hearing.md', '# ヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバーに写しがある。\n\n## 調査のあとの質問\n');
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
 }
 
@@ -512,7 +512,20 @@ test('the survey is approved only when every entry point is in a feature, and a 
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked(''));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2 外部のシステム：配送の API/);
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
-  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', answer: '推奨どおり：段階3' }]);
+  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', evidence: '`old/export.php`', answer: '推奨どおり：段階3' }]);
+  // Written on Windows (BOM, CRLF), an answer going on in an indented line; a nested 答え under 質問 is not the answer.
+  fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **答え**：', '- **答え**：\n  推奨どおり：\n  段階3').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
+  assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8'))[0].answer, '推奨どおり： 段階3');
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2/);
+  // A hearing without the section: a 0.92 / 0.93 one (its own tables) passes, any other is told to add it.
+  fs.writeFileSync(hearing, '# 最初のヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバー\n');
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /has no 「## 調査のあとの質問」/);
+  fs.writeFileSync(hearing, '# 最初のヒアリング\n\n## 外部のシステム\n\n| 相手 | 何に使うか | 検証環境 | 仕様書・型定義 | 呼ぶと取り消せないか |\n|---|---|---|---|---|\n');
+  assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8')), null);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
   assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(approve(root, 'design', quietly).code, 0);
   const approvals = JSON.parse(fs.readFileSync(path.join(root, 'migration/approvals.json'), 'utf8'));
@@ -1081,6 +1094,9 @@ test('the old system cannot run: asked at setup, every scenario read from the co
   assert.doesNotMatch(finish(root).problems.join('\n'), /lists no way/);
   write(root, 'migration/survey/hearing.md', signIn('Entra ID の SSO。テスト用テナントはない'));
   assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in, but design\.md 「ログインの扱い」 lists no way/);
+  // The method the code showed (根拠) counts even when the answer only takes the recommendation.
+  write(root, 'migration/survey/hearing.md', signIn('推奨どおり：役割ごとのテスト用アカウント').replace('`old/login.php`', '`old/login.php`（Entra ID の SAML）').replace('SSO のテスト用テナント', '役割ごとのテスト用アカウント'));
+  assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in/);
   // SSO named in a 0.92 / 0.93 hearing: the design says how the tests sign in, and how that stays off in production.
   write(root, 'migration/survey/hearing.md', '# 最初のヒアリング\n\n## ログイン\n\n| 方式 | どの画面・誰が使うか | テスト用のアカウント | 備考 |\n|---|---|---|---|\n| SSO（Entra ID） | 全画面・社員 | ない | |\n');
   assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in, but design\.md 「ログインの扱い」 lists no way/);

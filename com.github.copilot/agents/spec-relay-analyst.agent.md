@@ -53,7 +53,9 @@ Japanese Gherkin).
   heading per question (`### Q<n> <分類>：<what it is about>`), then the
   lines 分類, 質問, 根拠, 推奨, 理由 and 答え （未回答） in the template's shape;
   one question per outside system; a call that cannot be undone is always
-  recommended level 4. Merge the same question from several part files into
+  recommended level 4; for sign-in, name the method the code shows in 根拠 in
+  plain words (ID とパスワード, SSO with Entra ID, Windows 統合認証). When
+  hearing.md has no such section, append it from the kit's template first. Merge the same question from several part files into
   one, delete the （例） question, and never write an answer.
 - Entry points are every place a user or another system touches the old
   system: pages and routes, forms posted to, API handlers, scheduled jobs

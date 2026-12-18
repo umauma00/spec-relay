@@ -155,7 +155,8 @@ of a feature starts only after its agreement.
    check reported `trial` as `warn`, and go to the step `bdd.mjs status` names.
    When the check says `bdd-tools` is not installed (common right after a
    clone), run setup again as in item 4; it keeps the saved settings.
-3. Otherwise ask **two questions only**, one at a time (see Asking the person).
+3. Otherwise ask **two questions only** at setup (three when the person has
+   not named the target language), one at a time (see Asking the person).
    Everything else (outside systems, sign-in and test accounts, code that
    cannot be read, unused features, the order) is asked after the survey,
    when the code gives the evidence and a recommendation (survey step 5):
@@ -253,8 +254,9 @@ so that they can answer in one step.
    「1問ずつ聞いてほしい」. Then ask only the questions the person named (or
    each one, when they chose one by one), one at a time as in item 2. With
    more than 20 questions, show and confirm them in groups by 分類 instead.
-   Write every answer in words into the file: 「推奨どおり：」 and the
-   recommendation when they took it; 「分からない」 with what the kit does then.
+   Write every answer in words into the file, on the 答え line: 「推奨どおり：」
+   and the recommendation when they took it; 「分からない」 with what the kit
+   does then.
 
 ## Working in parallel
 
@@ -337,18 +339,25 @@ come at once with the code's evidence.
    「調査のあとの質問」 of `migration/survey/hearing.md` from the part files
    (their 「人に聞くこと」), the survey files and plan.md: one question per
    heading, in the template's shape (分類, 質問, 根拠, 推奨, 理由, 答え
-   （未回答））, the （例） question deleted. It covers, when they apply:
+   （未回答））, the （例） question deleted. When hearing.md has no
+   「## 調査のあとの質問」 (set up with 0.92 or 0.93), the task first appends
+   that section from the kit's template (`templates/migration/survey/hearing.md`).
+   It covers, when they apply:
    - **元のシステムの動かし方**: when kit.json says `unknown`, whether a test
      copy can run (with the way the survey found: a Docker file, an install
-     guide, a database dump); when it runs, its address, how it starts and
-     how its data is reset (never production). When the answer was `none`
+     guide, a database dump); when it runs or partly runs, its address, how
+     it starts and how its data is reset (never production), and for
+     `partly` what cannot run. When the person still cannot tell, recommend
+     recording `none` now and switching with `setup.mjs --old-system runs
+     --apply` once a copy runs (docs/BDD.md 元のシステムを動かせるか). When the answer was `none`
      and the survey shows a way to run it, recommend that way once more.
    - **外部のシステム**: one question per outside system of
      dependencies.md: a test environment, a contract, whether a call can be
      undone, and the level recommended (1 to 4; a call that cannot be undone
      is always 4).
-   - **ログイン**: the method the code shows (as evidence, not a question),
-     and test accounts per role (recommend the seed data or fixtures the
+   - **ログイン**: the method the code shows, in 根拠 in plain words (ID と
+     パスワード, SSO with Entra ID, Windows 統合認証, ...; the kit's finish
+     reads it), and test accounts per role (recommend the seed data or fixtures the
      survey found).
    - **中身を読めないもの**: what the survey found, and whether there is more.
    - **使っていない機能** and **順番**: features that look unused, and the
