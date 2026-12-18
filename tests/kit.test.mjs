@@ -25,6 +25,15 @@ test('plugin, marketplace and package versions match', () => {
   }
 });
 
+test('the README states the current version and links every document', () => {
+  const readme = read('README.md');
+  const version = JSON.parse(read('package.json')).version;
+  assert.ok(readme.includes(`**状態：${version}**`), `README should state 状態：${version}`);
+  for (const file of fs.readdirSync(path.join(KIT_ROOT, 'docs')).filter((f) => f.endsWith('.md'))) {
+    assert.ok(readme.includes(`](docs/${file})`), `README should link docs/${file}`);
+  }
+});
+
 test('the license is stated the same everywhere, and the README counts the pinned scenario packages as the lockfile does', () => {
   assert.match(read('LICENSE'), /^MIT License\n\nCopyright \(c\) \d{4} /);
   assert.equal(JSON.parse(read('plugin.json')).license, 'MIT');
