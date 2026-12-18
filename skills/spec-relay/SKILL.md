@@ -53,7 +53,7 @@ Most people use this kit on Windows, where your shell is PowerShell.
 - **Settings**: `migration/kit.json`, written only by setup.mjs (source and
   target root and language, the artifact language, subagents at once, the
   subagents' models, the hook).
-- **Survey**: `migration/survey/` (context-map.md, inventory.md,
+- **Survey**: `migration/survey/` (hearing.md, context-map.md, inventory.md,
   dependencies.md, database.md, glossary.md) and `migration/plan.md`.
 - **Context**: a bounded context (Domain-Driven Design) of the system, such as
   `受注`. The shared technical parts (login, common masters) come first.
@@ -180,7 +180,7 @@ of a feature starts only after its agreement.
    run at once, and which model the subagents run on (default `session`, the
    model of this session; the checker may get another model for a second
    opinion). For the number at once, ask which Copilot plan they have and
-   recommend its limit (2 on Free, 4 on Pro, 8 on Max, 16 on Business, 32 on
+   recommend its limit (2 on Free, 4 on Pro or Pro+, 8 on Max, 16 on Business, 32 on
    Enterprise or usage-based billing; 4 when they do not know).
 4. Run `node "<kit>/scripts/setup.mjs" --target . --source-language "..."
    --target-language "..." --source-root "..." --target-root "..."

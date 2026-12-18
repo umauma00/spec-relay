@@ -11,12 +11,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        # 22.1.0 is the lowest Node.js the kit supports (doctor's NODE_MIN).
-        node: ['22.1.0', 22, 24]
+        # 22.1.0 is the lowest Node.js the kit supports (doctor's NODE_MIN);
+        # 26 is the LTS that `winget install OpenJS.NodeJS.LTS` installs now.
+        node: ['22.1.0', 22, 24, 26]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       # The scenario tests read the Gherkin files with the parser the template pins.
@@ -30,8 +31,8 @@ jobs:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 16
       - name: doctor reports the old Node.js
@@ -55,10 +56,11 @@ jobs:
       SPEC_RELAY_E2E_REAL: '1'
       SPEC_RELAY_E2E_CHANNEL: ${{ matrix.os == 'ubuntu-latest' && 'chrome' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # The Node.js a new user gets from `winget install OpenJS.NodeJS.LTS`.
+          node-version: 26
       # The scenarios for real: the old shop on PHP (the runner images have it),
       # the review page answered in the browser, the new shop broken and right.
       - run: php -v

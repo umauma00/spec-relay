@@ -2,7 +2,7 @@
 
 コードベースを別のプログラミング言語へ移すための GitHub Copilot 用キットです。AI が元のコードを読んで、業務の例を日本語のシナリオ（Gherkin）に書き、**元のシステムで実際に動かして通します。** 業務の人が1枚の HTML でそのシナリオをレビューし、「このままでよい」と答えたものが仕様です。新しいシステムは、同じシナリオと同じテストのコードが通るまで作ります。
 
-> **状態：0.92.0**（1.0.0 の前の版）。シナリオ中心に作り直した版です。0.34.0 までの OpenSpec を使う進め方はなくなりました（[UPGRADING.md](docs/UPGRADING.md)）。実際の Copilot での通し確認はまだです。
+> **状態：0.93.0**（1.0.0 の前の版）。シナリオ中心に作り直した版です。0.34.0 までの OpenSpec を使う進め方はなくなりました（[UPGRADING.md](docs/UPGRADING.md)）。実際の Copilot での通し確認はまだです。
 
 ## 流れ
 
@@ -34,7 +34,7 @@ flowchart LR
 | Node.js 22.1 以上（npm を含む） | `winget install OpenJS.NodeJS.LTS` |
 | GitHub Copilot：CLI 1.0.109 以降、VS Code 1.143 以降（Copilot ハーネス）、または Copilot app | CLI は `npm install -g @github/copilot` |
 | 元のシステムのテスト用の写し（動かせるもの。本番は不可） | 移行するシステムによる |
-| playwright-bdd 9.2.1・Playwright 1.64.1 | 入れる必要はありません。導入スクリプトが移行するリポジトリの `tests/bdd/` に固定して入れます。Windows では入っている Edge を使います |
+| playwright-bdd 9.2.1・Playwright 1.66.1 | 入れる必要はありません。導入スクリプトが移行するリポジトリの `tests/bdd/` に固定して入れます。Windows では入っている Edge を使います |
 
 Windows での注意点は [WINDOWS.md](docs/WINDOWS.md) にあります。
 
@@ -81,5 +81,5 @@ Windows での注意点は [WINDOWS.md](docs/WINDOWS.md) にあります。
 [MIT License](LICENSE) です。
 
 - キットのスクリプトは、ほかのプロジェクトのコードを同梱していません。
-- playwright-bdd（MIT）と Playwright（`@playwright/test`・`playwright`・`playwright-core`、Apache-2.0）は同梱していません。導入スクリプトが npm から移行するリポジトリの `tests/bdd/` に入れます。固定している版と、それが使うパッケージを合わせた 39 個のライセンスは、MIT 33、Apache-2.0 5、BSD-3-Clause 1 です（`templates/bdd/package-lock.json` で 2026-12-17 に確認）。版を上げるときは、この内訳も確かめ直します。
+- playwright-bdd（MIT）と Playwright（`@playwright/test`・`playwright`・`playwright-core`、Apache-2.0）は同梱していません。導入スクリプトが npm から移行するリポジトリの `tests/bdd/` に入れます。固定している版と、それが使うパッケージを合わせた 39 個のライセンスは、MIT 33、Apache-2.0 5、BSD-3-Clause 1 です（`templates/bdd/package-lock.json` で 2026-12-18 に確認）。版を上げるときは、この内訳も確かめ直します。
 - 構成と考え方は [code-migration-kit-with-github-copilot](https://github.com/umauma00/code-migration-kit-with-github-copilot)（Apache-2.0）を参考にしました。ファイルは写していません。
