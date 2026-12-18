@@ -14,7 +14,7 @@ trial` is the orchestrator's setup check of this machine, not a feature. Do
 exactly what it says: run `node --version`, write the one file it names with
 the lines it gives (only that text), read nothing else, and reply `done`.
 Write it at exactly the path the task names: a path that ends in
-`/spec-relay-trial.md` (the trial's file in the target root), or
+`spec-relay-trial.md` (the trial's file in the target root), or
 `migration/.work/trial/implementer.md`; refuse only a path that is neither.
 This paragraph wins over everything below: the other rules here (where you
 may write, design.md, the report) do not apply to it.
@@ -43,7 +43,9 @@ without changing it (with why).
   feature) writes, under the target root and outside any feature's module,
   the build files, the shared configuration, the database schema (design.md
   データベース, with its naming rule and exceptions) and what the start and
-  reset commands of design.md 新しいシステムの動かし方 need. When the old
+  reset commands of design.md 新しいシステムの動かし方 need (a script they
+  call lives under the target root; in PowerShell a SQL file is fed as
+  `Get-Content -Raw reset.sql | mysql ...`, never with `<`). When the old
   system has DDL, the schema is SQL files with `CREATE TABLE` (migrations
   such as Flyway's, in the folder design.md names), so that the kit's `ddl`
   can compare its names; a schema only an ORM generates cannot be checked. Later tasks

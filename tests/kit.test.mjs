@@ -61,7 +61,7 @@ test('every subagent definition carries the environment-trial exception with its
   const paths = {
     analyst: ['migration/.work/trial/analyst.md'],
     checker: ['migration/.work/trial/checker.md'],
-    implementer: ['/spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
+    implementer: ['spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
   };
   for (const [role, files] of Object.entries(paths)) {
     const text = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');

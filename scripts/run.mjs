@@ -40,7 +40,7 @@ export function stopAllOnSignal() {
 // Why a command line would hide a failure, or null. Windows PowerShell reports
 // only the last statement of `a; b`, and a pipe only its last part, so the
 // commands the kit runs (--start, --reset) must be one command each.
-export function chainProblem(command) {
+export function chainProblem(command, platform = process.platform) {
   const refuse = (what) => `"${command}" ${what}; a failure before the last part would not fail the run, so write one command (a script or a build tool task can run several steps)`;
   if (/^\s*(?:cmd(?:\.exe)?\s+\/[ck]|(?:ba|z)?sh\s+-c|pwsh(?:\.exe)?\b|powershell(?:\.exe)?\b)/i.test(command)) return refuse('starts another shell');
   let quote = null;
@@ -58,7 +58,7 @@ export function chainProblem(command) {
     if (c === '#' && (i === 0 || /\s/.test(command[i - 1]))) break;
     if (c === ';' || c === '|') return refuse(`chains commands (${command[i + 1] === c ? c + c : c})`);
     // PowerShell, which runs the command on Windows, has no input redirection.
-    if (c === '<' && command[i + 1] !== '#') return `"${command}" reads a file with <, which PowerShell (it runs the command on Windows) does not have; put the steps in a script (a .ps1 file, run as \`& ./reset.ps1\`, or a build tool task) and give that`;
+    if (c === '<' && command[i + 1] !== '#' && platform === 'win32') return `"${command}" reads a file with <, which PowerShell (it runs the command on Windows) does not have; put the steps in a .ps1 script, run as \`& ./migration/scripts/reset-old.ps1\`, where a SQL file is fed as \`Get-Content -Raw reset.sql | mysql ...\``;
     if (c === '&') {
       if (command[i + 1] === '&') return refuse('chains commands (&&)');
       // A redirection (2>&1, >&2, &>file) is part of the one command.

@@ -576,8 +576,10 @@ test('the systems: only this machine unless the person named a host, and --start
   for (const one of ['npm run start', '& "C:/Program Files/php/php.exe" -S localhost:8080', 'php reset.php "a;b"', 'mvn spring-boot:run # comment; x']) assert.equal(chainProblem(one), null, one);
   for (const chain of ['npm ci; npm start', 'a && b', 'a | b', 'cmd /c "a & b"', 'php -S x &']) assert.ok(chainProblem(chain), chain);
   // PowerShell has no < : a reset that feeds a SQL file goes into a script.
-  assert.match(chainProblem('mysql -u test shop < reset.sql'), /PowerShell .* does not have; put the steps in a script/);
-  assert.equal(chainProblem('mysql -e "source reset.sql" --comments="<a>"'), null);
+  assert.match(chainProblem('mysql -u test shop < reset.sql', 'win32'), /PowerShell .* does not have; put the steps in a \.ps1 script/);
+  assert.equal(chainProblem('mysql -u test shop < reset.sql', 'linux'), null, 'sh has <');
+  assert.equal(chainProblem('mysql -e "source reset.sql" --comments="<a>"', 'win32'), null);
+  assert.equal(chainProblem('& ./migration/scripts/reset-old.ps1', 'win32'), null);
   const answering = async () => ({ arrayBuffer: async () => new ArrayBuffer(0) });
   const started = await startSystem('node -e ""', tempDir(), new URL('http://127.0.0.1:1/'), { send: answering });
   assert.match(started.problem, /already answers/);
@@ -643,8 +645,14 @@ test('plan.md: backticked ids, a BOM, decisions below the table; inventory table
     write(root, 'migration/survey/database.md', `# データベース\n\nDDL のファイル：${none}\n`);
     assert.deepEqual(oldDdlFiles(root), [], none);
   }
-  write(root, 'migration/survey/database.md', '# データベース\n\nDDL のファイル：`db/a.sql`、`db/b.sql`\n');
-  assert.deepEqual(oldDdlFiles(root), ['db/a.sql', 'db/b.sql']);
+  for (const none of ['なし（ORM のみ）', 'なし。', '**なし**']) {
+    write(root, 'migration/survey/database.md', `# データベース\n\nDDL のファイル：${none}\n`);
+    assert.deepEqual(oldDdlFiles(root), [], none);
+  }
+  for (const two of ['`db/a.sql`、`db/b.sql`', '`db/a.sql` `db/b.sql`', '`db/a.sql`（MySQL）、`db/b.sql`', 'db/a.sql, db/b.sql']) {
+    write(root, 'migration/survey/database.md', `# データベース\n\nDDL のファイル：${two}\n`);
+    assert.deepEqual(oldDdlFiles(root), ['db/a.sql', 'db/b.sql'], two);
+  }
   // The survey lists DDL: the design's database section must say how the naming rule applies.
   write(root, 'migration/survey/database.md', fs.readFileSync(path.join(KIT, 'templates/migration/survey/database.md'), 'utf8').replace('DDL のファイル：', 'DDL のファイル：`db/schema.sql`'));
   approve(root, 'survey', quietly);
@@ -765,6 +773,11 @@ test('gaps: entry points by address and method, and 結果 steps that check noth
   const named = findGaps(feature, run, ['/cart', '/admin']);
   assert.deepEqual(named.entries[1], { entry: '/admin', reached: false, manual: true, by: ['A-2'] });
   assert.equal(named.problems.filter((p) => p.startsWith('entry ')).length, 0);
+  // Only the exact entry counts (not /a inside /admin, never /), and only a scenario that cannot run there.
+  assert.deepEqual(findGaps(feature, run, ['/', '/a', '/adm']).entries.map((e) => e.manual), [false, false, false]);
+  b.tags = ['@変更'];
+  assert.equal(findGaps(feature, run, ['/admin']).entries[0].manual, false, '@変更 is not a reason the old system cannot run it');
+  b.tags = ['@元で未確認'];
 });
 
 test('old and new side by side: screens, requests and data beyond what the steps check', () => {

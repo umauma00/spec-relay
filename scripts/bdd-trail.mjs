@@ -184,7 +184,8 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
     // An entry the old system cannot run (IE mode, ActiveX, a printout): the
     // @元で未確認 or @手動 scenarios that cover it name it in their description,
     // and a person checks them instead of a run.
-    const by = notRun.filter((s) => String(s.description ?? '').includes(entry)).map((s) => s.id);
+    const named = new RegExp(`(?<![\\w/.%-])${entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/.-])`);
+    const by = entry.trim() === '/' ? [] : notRun.filter((s) => (s.tags.includes(TAG.unverified) || s.tags.includes(TAG.manual)) && named.test(String(s.description ?? ''))).map((s) => s.id);
     return by.length ? { entry, reached: false, manual: true, by } : { entry, reached, manual: false };
   });
   // A 結果 step that made no check passes on any system.

@@ -320,7 +320,9 @@ Every survey task names `migration/survey/hearing.md` and kit.json's
 
 ## 2. Target design: how the new system is built
 
-One analyst drafts `migration/design.md` from the approved survey, with a
+One analyst drafts `migration/design.md` (and the old system's scripts under
+`migration/scripts/` when a start or reset command needs one) from the
+approved survey, with a
 recommendation for each open choice; you ask the person the choices one at a
 time and the analyst writes their answers in. The sections:
 
@@ -332,9 +334,12 @@ time and the analyst writes their answers in. The sections:
   the start command (`--start`, one command) and the data reset command
   (`--reset`) of each. The kit runs each in PowerShell on Windows and refuses
   a chain (`;`, `|`, `&&`), another shell (`powershell -c`, `cmd /c`) and
-  `<`: several steps, or a SQL file fed to a client, go into a script under
-  `migration/scripts/` (`& ./migration/scripts/reset-old.ps1`). Login values
-  are environment variables, never in files.
+  `<`: several steps, or a SQL file fed to a client, go into a script the
+  command calls: the old system's under `migration/scripts/`
+  (`& ./migration/scripts/reset-old.ps1`, written by the design analyst, so
+  give it that path), the new system's under the target root (written by the
+  skeleton implementer). Login values are environment variables, never in
+  files.
 - **データベース**: the person's rule: when the old system has DDL, the new
   system keeps table names, column names and the number of columns as close
   to the old ones as possible; types are those with the same meaning in the

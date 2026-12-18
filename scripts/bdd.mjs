@@ -696,8 +696,11 @@ const readFile = (root, rel) => { try { return fs.readFileSync(path.join(root, r
 // and finish read it the same way.
 export function oldDdlFiles(root) {
   const line = (readFile(root, 'migration/survey/database.md') ?? '').replace(/<!--[\s\S]*?-->/g, '').match(/^.*DDL のファイル[:：][ \t]*(.*)$/m)?.[1] ?? '';
-  if (/^\s*[（(]?(?:なし|ない|無し|none|n\/a|-|－|ー)[)）]?\s*$/i.test(line)) return [];
-  return line.split(/[、,，]/).map((x) => x.replace(/`/g, '').trim()).filter(Boolean);
+  const plain = line.replace(/[*_]/g, '').trim();
+  if (/^[（(]?(?:なし|ない|無し|none|n\/a)(?![\w])/i.test(plain) || /^[-－ー]?[)）]?\s*$/.test(plain)) return [];
+  // Paths in backticks when there are any (what follows them is a note); else split on 、 and ,.
+  const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
+  return quoted.length ? quoted : line.split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
 }
 const STEP_FILES = {
   survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],

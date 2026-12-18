@@ -23,8 +23,8 @@ and what to return. Write nothing else. Never change anything under the source
 root, `migration/kit.json`, `migration/approvals.json`, `migration/runs/`,
 `migration/review/` or `migration/lessons.md`. When the source root is the
 repository's root (`.`), the old code is everything outside `migration/`,
-`tests/bdd/` and the target root: the paths a task gives you there are yours
-to write. You may always read `tests/bdd/` (`support.mjs`, the shared steps
+`tests/bdd/` and the target root: the paths a task gives you under
+`migration/`, `tests/bdd/` or the target root are yours to write. You may always read `tests/bdd/` (`support.mjs`, the shared steps
 and adapters, to reuse them) and the kit's docs a task names. You never run
 `bdd.mjs` or any other command.
 
@@ -64,9 +64,12 @@ choice to the person. Fill every cell of the tables: in ログインの扱い, t
 本番での無効化 column says なし（差し替えない） for a sign-in that uses the
 login screen as a user does (the kit's finish checks that column). The start
 and reset commands of 動かし方 are one PowerShell command each (no `;`, `|`,
-`&&` or `<`; never `powershell -c` or `cmd /c`): several steps, or a SQL file
-fed to a client, go into a script under `migration/scripts/` that the command
-calls (`& ./migration/scripts/reset-old.ps1`). In データベース, name tables
+`&&` or `<`; never `powershell -c` or `cmd /c`). For the old system, several
+steps or a SQL file fed to a client go into a script the command calls
+(`& ./migration/scripts/reset-old.ps1`), which you write when the task gives
+you its path; inside it a SQL file is fed as `Get-Content -Raw reset.sql |
+mysql ...`, never with `<`. The new system's scripts live under the target
+root, and the implementer writes them. In データベース, name tables
 and columns in backticks (`sessions`, `orders.note`): the kit's `ddl` reads
 only those, and keep the person's rule: with DDL, the
 new tables keep the old table names, column names and number of columns as
