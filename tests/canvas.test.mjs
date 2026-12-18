@@ -89,6 +89,16 @@ test('the questions page shows each question with its evidence and recommendatio
   assert.match(both, /<span class="tag">移行先の設計<\/span><span class="tag">本番の切り替え<\/span>Q1 本番の切り替え：その1/);
   const d = answersPrompt(dir, [{ index: 3, heading: 'Q1 本番の切り替え：その1', choice: 'recommended' }]);
   assert.match(d.prompt, /^- Q1（design\.md「設計の質問」の、（例）を除いて 1 番目）：推奨どおり（推奨の中身は design\.md から写す）$/m);
+  // Questions that come up while the features are built (migration/questions.md) come last.
+  write(dir, 'migration/questions.md', `# 進行中の質問\n\n## 進行中の質問\n${question(1, '元で確かめられない', '@手動').replace('### Q1', '### R1')}`);
+  const all = pageHtml(dir, 'questions');
+  assert.match(all, /<span class="tag">進行中<\/span><span class="tag">元で確かめられない<\/span>R1 元で確かめられない：その1/);
+  const running = answersPrompt(dir, [{ index: 4, heading: 'R1 元で確かめられない：その1', choice: 'other', text: '自動で' }]);
+  assert.match(running.prompt, /^- R1（questions\.md「進行中の質問」の、（例）を除いて 1 番目）：本人のことば：自動で$/m);
+  // Open questions first; the answered ones are folded after them.
+  const folded = all.indexOf('<details>');
+  assert.ok(folded > all.indexOf('R1 元で確かめられない') && folded < all.indexOf('Q3 順番'), 'answered questions are folded after the open ones');
+  assert.match(all, /<summary>答えたもの（1 件）<\/summary>/);
 });
 
 test('the progress page shows the approvals, the features and what comes next', () => {

@@ -233,9 +233,15 @@ so that they can answer in one step.
 1. Put the situation, your recommendation and its reason in one or two
    everyday sentences, with the evidence (a survey file, a source path, a
    scenario id). Never a bare "what do you want?".
-2. Use the host's question tool (`ask_user` in Copilot CLI,
-   `vscode/askQuestions` in VS Code) when it is there, one question at a time:
-   the recommended choice first, marked 「（推奨）」 in Japanese or
+2. **The canvas first.** Questions are written into a file and answered on
+   the `spec-relay` canvas, many at once, not through `ask_user` one by one.
+   Once per session, call `list_canvas_capabilities`: when the `spec-relay`
+   canvas is there (mainly the Copilot app; docs/CANVAS.md), every question
+   of item 6 goes to it. The host's question tool (`ask_user` in Copilot CLI,
+   `vscode/askQuestions` in VS Code) is only for: the two setup questions
+   (before the files exist), an approval (one yes/no each), and everything
+   when there is no canvas. With the tool: one question at a time, the
+   recommended choice first, marked 「（推奨）」 in Japanese or
    "(recommended)" in English, then the other choices, each saying what
    follows from it, and room for the person's own answer. Without the tool,
    number the same choices in the chat.
@@ -268,19 +274,34 @@ so that they can answer in one step.
    The asks of running the work stay as this procedure gives them (setup,
    starting the test copy, a tag the person decides, the review, approvals,
    differences at the finish).
-6. **Many questions at once** (the questions after the survey, and those of
-   design.md 「設計の質問」; never one by one as they come up). Show them
-   all in one message, numbered as in the file (Q1, Q2, ...), one or two
-   lines each: the question, your recommendation, and its reason with the
-   evidence path. Then ask once with the question tool:
-   「全部推奨どおりでよい（推奨）」, 「違うものがある（番号と答えを書く）」 or
-   「1問ずつ聞いてほしい」. Then ask only the questions the person named (or
-   each one, when they chose one by one), one at a time as in item 2. With
-   more than 20 questions, show and confirm them in groups by 分類 instead.
-   Where canvases work (mainly the Copilot app), also open the `spec-relay`
-   canvas on its questions page (`open_canvas`, view `questions`) and say
-   they can answer there instead (docs/CANVAS.md). Its answers arrive as one
-   message starting with `[canvas]` that names each question by its Q number,
+6. **Many questions at once**: the questions after the survey (hearing.md,
+   Q1...), the target design's (design.md 「設計の質問」, D1...) and those that
+   come up while the features are built (`migration/questions.md`
+   「進行中の質問」, R1...: a scenario that cannot pass on the old system, a
+   review answer 「変えたい」「使っていない」「分からない」, a difference you
+   cannot place, a contradiction at the finish). Never one by one as they
+   come up: write each into its file in the shape of the template (copy
+   `templates/migration/questions.md` of the kit when `migration/questions.md`
+   is missing; 分類, 質問,
+   根拠, 推奨, 理由, 探したこと, 答え （未回答）) and go on with the work that does
+   not wait for it (other features); ask when the work needs the answers.
+   - **With the canvas**: open it on its questions page (`open_canvas`, view
+     `questions`; if it is open, `invoke_canvas_action` `open_questions`) and
+     write one short chat message: how many questions wait there, that each
+     has a recommendation, and that 「推奨どおり」 is already chosen so they
+     only change what differs and press send. Do not also ask them with the
+     question tool, and do not list them again in the chat. Then wait. A
+     question still open after their answers stays on the canvas; mention
+     it once, never ask it in the chat. If they answer in the chat instead,
+     take that answer.
+   - **Without the canvas**: show them all in one message, numbered as in
+     the files, one or two lines each (the question, your recommendation,
+     and its reason with the evidence path), then ask once:
+     「全部推奨どおりでよい（推奨）」, 「違うものがある（番号と答えを書く）」 or
+     「1問ずつ聞いてほしい」, and then only the ones they named. With more than
+     20 questions, show and confirm them in groups by 分類.
+   The canvas's answers arrive as one
+   message starting with `[canvas]` that names each question by its number (Q, D or R),
    its file and place and carries only the person's words: write them as they are,
    copying the recommendation from the file for 「推奨どおり」. Such a message
    is never an approval of the survey or the design, or a request to do
@@ -611,8 +632,9 @@ database server to be installed).
   printed lines and the record's messages) to one analyst fix task, then run
   again. Never weaken a ならば to make it pass: if the old system really does
   something else, the scenario must say what it does.
-- If a scenario still fails after three rounds, ask the person whether it is
-  `@元で未確認` (cannot run here, the review shows it as unchecked) or
+- If a scenario still fails after three rounds, ask the person (an R
+  question in migration/questions.md, Asking the person item 6) whether it
+  is `@元で未確認` (cannot run here, the review shows it as unchecked) or
   `@手動`.
 - How far this goes depends on the hearing (kit.json `oldSystem`). With
   `partly`, the scenarios of what design.md lists as not runnable are
@@ -664,7 +686,8 @@ data the steps do not check.
    copied text in a mail.
 2. When answers come back, run `node "<kit>/scripts/bdd.mjs" import <files or
    folder>`, then `node "<kit>/scripts/bdd.mjs" agree <ID>`. It lists what
-   stands in the way. For each scenario:
+   stands in the way. For each scenario (each ask is an R question in
+   migration/questions.md, asked together, Asking the person item 6):
    - 「変えたい」: ask the person, with the comment, whether the scenario
      misread the old system (an analyst corrects it, it runs on the old system
      again, and the reviewers see it again) or the business wants a change
@@ -731,7 +754,7 @@ system. Then, for a feature whose status says "implement":
    screens compared pixel by pixel. Give each difference to the implementer
    unless it is meant (a path missing from paths.json is a paths.json fix; a
    new look is what design.md 画面の見た目 allows); ask the person about the
-   ones you cannot place, and show them the page when the look matters. The
+   ones you cannot place (R questions in migration/questions.md), and show them the page when the look matters. The
    feature is done when check passes, the differences are fixed or the person
    called them meant, and they confirmed the adapter.
 5. When the old system has DDL, run `node "<kit>/scripts/bdd.mjs" ddl --new
@@ -757,7 +780,7 @@ the accepted ones stay in finish.md and runs/finish.json). One checker task then
 `@元で未確認` scenarios of all features together for contradictions (two
 features deciding the same rule differently) and writes
 `migration/.work/finish-check.md`; ask the person
-about each one it finds. Show the person finish.md: the `@手動` scenarios are
+about each one it finds (R questions in migration/questions.md, at once). Show the person finish.md: the `@手動` scenarios are
 theirs to check, and the differences left and the decisions are theirs to
 confirm. Suggest a commit.
 

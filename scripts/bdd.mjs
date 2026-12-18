@@ -698,6 +698,8 @@ const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) =
 export function hearingQuestions(text) { return questionsIn(text, '調査のあとの質問'); }
 // design.md 「設計の質問」: the choices of the target design the code could not settle, in the same shape.
 export function designQuestions(text) { return questionsIn(text, '設計の質問'); }
+// migration/questions.md 「進行中の質問」: the person's decisions while the features are built.
+export function runningQuestions(text) { return questionsIn(text, '進行中の質問'); }
 function questionsIn(text, title) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   // Every such section counts (one appended twice must not hide its questions).

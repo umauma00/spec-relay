@@ -42,6 +42,8 @@ flowchart TD
 | 6. 新しいシステム | 実装担当 | 移行先のコード、`tests/bdd/adapters/new.mjs`、`paths.json`、`migration/runs/new/<ID>.json`、`migration/runs/compare/<ID>.html` | `bdd.mjs check` が通り、`compare` の違いが直るか人がわざとと決め、人が adapters/new.mjs と paths.json を確かめる。DDL があれば `ddl` が通る |
 | 7. 仕上げ | オーケストレーター、照合担当 | 全機能の新しいシステムでの1回の実行、`migration/finish.md`（完了報告） | `bdd.mjs finish` が通り、照合担当が `@変更`・`@元で未確認` どうしの食い違いを見て、人が完了報告を読む |
 
+人に聞く質問は、工程ごとにファイルにまとめます（調査のあとは hearing.md の Q1…、設計は design.md の D1…、機能を作る間は `migration/questions.md`「進行中の質問」の R1…）。どれも根拠・推奨・理由・探したことつきで、1問ずつではなく、答えが要るときにまとめて聞きます。canvas があれば質問の画面で答え（[CANVAS.md](CANVAS.md)）、なければチャットで一覧を見せて1回で聞きます。
+
 `node <キット>/scripts/bdd.mjs status` が、調査と設計の承認、plan.md の機能ごとの状態（シナリオの数・元・回答・合意・新）と次にやることを出します。調査や設計のファイルを承認の後に変えると「承認の後に変わった」と出ます。
 
 ## エージェント
