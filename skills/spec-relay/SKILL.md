@@ -180,8 +180,9 @@ of a feature starts only after its agreement.
    run at once, and which model the subagents run on (default `session`, the
    model of this session; the checker may get another model for a second
    opinion). For the number at once, ask which Copilot plan they have and
-   recommend its limit (2 on Free, 4 on Pro or Pro+, 8 on Max, 16 on Business, 32 on
-   Enterprise or usage-based billing; 4 when they do not know).
+   recommend its limit (2 on Free, 4 on Pro or Pro+, 8 on Max, 16 on
+   Business, 32 on Enterprise or usage-based billing; 4 when they do not
+   know).
 4. Run `node "<kit>/scripts/setup.mjs" --target . --source-language "..."
    --target-language "..." --source-root "..." --target-root "..."
    --language ja --parallel <n> --subagent-model "<model>" --old-system

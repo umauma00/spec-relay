@@ -7,7 +7,10 @@
 0.93.0 は点検の版です。新しく導入するリポジトリの Playwright を 1.64.1 から 1.66.1 に上げ、CI に Node.js 26（今の LTS）を足しました。工程とコマンドは変わりません。
 
 - 導入済みのリポジトリでは、何もしなくてかまいません。`tests/bdd/` の版はそのままで、実行の記録と合意も崩れません。
-- 導入済みのリポジトリの Playwright も上げたいときは、キットの `templates/bdd/package.json` と `package-lock.json` を `tests/bdd/` に上書きコピーし、導入スクリプトをもう一度 `--apply` 付きで実行します（`npm ci` が入れ直します）。この2つは全機能の共通のテストなので、どの機能も元のシステムで実行し直し、レビュー済みの機能は聞き直すか、人が変更を読んで `agree --tests-changed-after-review` にします。まだレビューに出していないときだけ勧めます。
+- 導入済みのリポジトリの Playwright も上げるのは、まだレビューに出していないときだけ勧めます。手順は次のとおりです。
+  1. `tests/bdd/package.json` の `@playwright/test` の版を `1.66.1` に書き換え、`tests/bdd/` で `npm install --package-lock-only --ignore-scripts` を実行します（自分で足したパッケージがなければ、キットの `templates/bdd/package.json` と `package-lock.json` を上書きコピーしてもかまいません）。
+  2. 導入スクリプトをもう一度 `--apply` 付きで実行します（`npm ci` が入れ直します）。
+  3. この2つのファイルは全機能の共通のテストなので、どの機能も元のシステムで実行し直します。レビュー済みの機能は聞き直すか、人が変更を読んで `agree --tests-changed-after-review` にします。
 
 ## 0.91.0 から 0.92.0 へ
 

@@ -13,7 +13,7 @@ skills/spec-relay/SKILL.md      オーケストレーターの手順
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
-scripts/bdd.mjs                 init・run old/new・review・import・agree・reopen・approve・check・status
+scripts/bdd.mjs                 init・run old/new・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・status
 scripts/bdd-model.mjs           feature ファイルの読み取り（Gherkin）、シナリオのハッシュ、テストの固定、回答と合意の判定
 scripts/bdd-review.mjs          業務レビュー用の単一 HTML（scripts/bdd-review/ の CSS と JS を埋め込む）
 scripts/bdd-trail.mjs           実行の記録から、画面の流れ図、gaps（通らない入口・確かめない「ならば」）、新旧の違いを出す
@@ -41,7 +41,7 @@ npm test
 ```
 
 - PHP と Playwright で本当に通す試験（見本の店を元と新で動かし、レビューの HTML をブラウザーで答える）は、`SPEC_RELAY_E2E_REAL=1` のときだけ動きます（Windows は Edge、ほかは `SPEC_RELAY_E2E_CHANNEL=chrome`）。CI では Windows と Ubuntu で実行しています。
-- CI は Windows と Ubuntu の Node.js 22.1.0・22・24・26 で `npm test` を実行し、Node.js 16 で doctor が古い版を説明できることも確かめます。本当に通す試験は、新しく入れる人が `winget install OpenJS.NodeJS.LTS` で入る LTS（今は 26）で動かします。
+- CI は Windows と Ubuntu の Node.js 22.1.0・22・24・26 で `npm test` を実行し、Node.js 16 で doctor が古い版を説明できることも確かめます。本当に通す試験は、Node.js 22 と、新しく入れる人が `winget install OpenJS.NodeJS.LTS` で入る LTS（今は 26）で動かします。
 
 ## 版を上げるとき
 
