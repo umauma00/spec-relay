@@ -512,7 +512,7 @@ test('the survey is approved only when every entry point is in a feature, and a 
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked(''));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2 外部のシステム：配送の API/);
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
-  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', evidence: '`old/export.php`', answer: '推奨どおり：段階3' }]);
+  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', question: 'テスト用の環境はありますか。', evidence: '`old/export.php`', recommendation: '段階3', reason: '仕様書がある。', answer: '推奨どおり：段階3' }]);
   // Written on Windows (BOM, CRLF), an answer going on in an indented line; a nested 答え under 質問 is not the answer.
   fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **答え**：', '- **答え**：\n  推奨どおり：\n  段階3').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
   assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8'))[0].answer, '推奨どおり： 段階3');
