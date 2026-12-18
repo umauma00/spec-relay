@@ -245,7 +245,10 @@ so that they can answer in one step.
 4. A recommendation is never the answer: wait for theirs. Never present a
    choice the kit forbids (skipping the old run or the review).
 5. Never ask what the code answers. Ask only what the code could not settle
-   or only the person can know, and say what the code showed.
+   or only the person can know, and say what the code showed. Never ask the
+   person (or someone else, such as an operations team) for a way to
+   initialize or reset test data: the kit builds its own test database
+   (2. Target design, テスト用のデータベース).
 6. **Many questions at once** (the questions after the survey). Show them
    all in one message, numbered as in the file (Q1, Q2, ...), one or two
    lines each: the question, your recommendation, and its reason with the
@@ -352,13 +355,21 @@ come at once with the code's evidence.
    It covers, when they apply:
    - **元のシステムの動かし方**: when kit.json says `unknown`, whether a test
      copy can run (with the way the survey found: a Docker file, an install
-     guide, a database dump); when it runs or partly runs, its address, how
-     it starts and how its data is reset (never production), and for
-     `partly` what cannot run. When the person still cannot tell, recommend
+     guide, a database dump); when it runs or partly runs, its address and
+     how it starts (never production), and for `partly` what cannot run.
+     Never ask how its data is reset: the kit makes its own test database
+     (next item). When the person still cannot tell, recommend
      recording `none` now and switching with `setup.mjs --old-system runs
      --apply` once a copy runs (docs/BDD.md 元のシステムを動かせるか).
      When the answer was `none` and the survey shows a way to run it,
      recommend that way once more.
+   - **テスト用のデータベース**: where the kit may create its own test
+     database (a new one whose name ends with `_spec_relay`; see 2. Target
+     design). Recommend, in this order: the database definition the
+     repository already has (a docker compose file, a dev container), a
+     database server on this PC, a DEV server the person names (only to
+     create a new database there, never to empty an existing one). Skip it
+     when the system uses no database.
    - **外部のシステム**: one question per outside system of
      dependencies.md: a test environment, a contract, whether a call can be
      undone, and the level recommended (1 to 4; a call that cannot be undone
@@ -414,6 +425,24 @@ time and the analyst writes their answers in. The sections:
   Session's session tables, for example) may be added, and the old tables they
   replace (the old session table) may go. Every exception is one row of the
   table in this section, and the person reads each.
+- **テスト用のデータベース**: the scenarios run on databases the kit makes
+  for them, never on a shared or existing one, so nobody is asked how to
+  reset data. For each system: where (the answer after the survey), a new
+  database whose name ends with `_spec_relay` (`approve design` refuses
+  another name), a create script run once (it creates the database, puts in
+  the kit's mark, a table `spec_relay_owner` or a schema `spec_relay`, makes
+  the tables from the survey's DDL or the migrations, and loads the initial
+  data: the repository's seed or demo data plus the least master data the
+  scenarios need, never personal data), a reset script that `--reset` calls
+  before each scenario (it checks the name and the mark and stops when
+  either is missing, then empties the tables and loads the initial data
+  again), and how the system under test is pointed at it for the tests only
+  (a copied settings file or environment variables; passwords only in
+  environment variables). The old system's scripts are under
+  `migration/scripts/` and the design analyst writes them; the new system's
+  are under the target root and the skeleton implementer writes them. See
+  docs/DATABASE.md for the shape. Write なし（DB を使わない） when a system
+  has no database.
 - **画面の見た目**: how much of the old look stays, and the paths the new
   system changes on purpose.
 - **外部とのつながり**: for each dependency of survey/dependencies.md, its
@@ -501,7 +530,11 @@ command>" --feature <ID>` with the values from design.md; add `--start "<start
 command>"` when design.md gives one (the kit starts the old system, waits for
 it and stops it). Without a start command, ask the person to start the test
 copy in their own terminal first: never start a server in the background
-yourself. It is a test copy, never production.
+yourself. It is a test copy, never production. Before the first run, run the
+create script of design.md テスト用のデータベース once (it is safe to run
+again); when it fails, give its output to the design analyst, not the
+person, unless it needs something only the person has (a password, a
+database server to be installed).
 
 - When every scenario fails the same way before reaching the system (the
   browser does not start, the address does not answer, a reset command

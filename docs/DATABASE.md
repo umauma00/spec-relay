@@ -101,10 +101,49 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 ## テスト用のデータベース
 
-シナリオは、元と新しいシステムの両方で、毎回同じデータから始めます（`bdd.mjs run --reset "<コマンド>"`。シナリオごとに実行の前に動きます）。本番のデータベースには、どちらのシステムもつなぎません。
+シナリオは、元と新しいシステムの両方で、毎回同じデータから始めます（`bdd.mjs run --reset "<コマンド>"`。シナリオごとに実行の前に動きます）。そのデータベースは**キットが自分で作る専用のもの**です。人や運用の担当に「DEV の戻し方」を聞きません。初期データの投入はどのみち要るので、作るところからキットが持ちます。
 
-- テスト用のデータベースは、Windows 11 で追加の費用なしに動くもの（SQL Server Express や LocalDB、各製品のインストーラー）を勧めます。ただし Express と LocalDB には SQL Server Agent がないので、ジョブそのものはそこでは動かせません。Docker Desktop は、従業員が 250 人を超えるか年間売上が 1,000 万ドルを超える組織では有料の契約が要るため（[Docker の規約](https://docs.docker.com/subscription/desktop-license/)）、既定にはしていません。
-- 個人情報や業務データを含む行を、テストデータやレビューの HTML に入れないでください。レビューの HTML は業務の人に配ります。
+### 決まり
+
+- **新しいデータベースを作る。** 名前は `_spec_relay` で終わらせます（例：`sales_spec_relay`。SQLite や Access のようなファイルは、拡張子を除いた名前）。`approve design` は、design.md「テスト用のデータベース」の名前がこの形でないと通しません。共有の DEV、ほかの人のデータベース、本番には、どちらのシステムもつなぎません。
+- **印を入れる。** 作るスクリプトは、作ったときにキットの印（PostgreSQL と SQL Server は `spec_relay` スキーマの表 `spec_relay_owner`、MySQL は同じデータベースの表 `spec_relay_owner`）を入れます。
+- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。消すのは印のスキーマ以外の全テーブルの行で、空にすることと初期データを入れることを1つのトランザクションにします（失敗すれば元のまま）。
+- **作るスクリプトは何度実行してもよい。** 作ってあれば戻すだけ。同じ名前のデータベースが印なしで中身を持っていれば、ほかの人のものとして止まります（前の実行が途中で止まった空のデータベースだけ続けます）。
+- **テーブルは定義から、初期データはリポジトリから。** テーブルは調査で見つけた DDL やマイグレーションから作り、初期データはリポジトリのシードやデモデータ、調査で置いたマスタの表（`migration/survey/db/<データベース>/data/`）、シナリオに要る最小限のマスタ（`migration/scripts/seed-old.sql` など）から入れます。シナリオごとのデータは、ステップがアダプターで入れます。個人情報や業務データの行は入れません。レビューの HTML は業務の人に配ります。
+- **接続先はテストのときだけ向ける。** 設定ファイルの写しか環境変数で、テスト用のデータベースに向けます。パスワードはファイルに書かず環境変数（例：`TEST_DB_PASSWORD`）にします。
+
+元のシステムのスクリプトは移行先の設計で design の analyst が `migration/scripts/` に書き、新しいシステムのものは骨組みの implementer が移行先のフォルダに書きます（マイグレーションの道具があればそれで）。元のシステムの最初の実行の前に、オーケストレーターが作るスクリプトを1回実行します。
+
+### どこに作るか
+
+調査のあとの質問で、どこに作ってよいかだけを聞きます。推奨は次の順です。
+
+1. リポジトリにある DB の定義（`docker-compose.yml`、dev container など）。すでにあるものを使うだけで、キットは Docker を既定にしません（Docker Desktop は、従業員が 250 人を超えるか年間売上が 1,000 万ドルを超える組織では有料の契約が要ります。[Docker の規約](https://docs.docker.com/subscription/desktop-license/)）。
+2. この PC の DB サーバー（PostgreSQL・MySQL の Windows 版インストーラー、SQL Server Express や LocalDB など、追加の費用なしで動くもの）。Express と LocalDB には SQL Server Agent がないので、ジョブそのものはそこでは動かせません。
+3. 人が許した DEV サーバー。そこに**新しい**データベースを作るだけで、すでにあるものは空にしません。
+
+### 例（PostgreSQL と PowerShell）
+
+キットの `templates/test-db/postgresql/` に、そのまま動く例があります（Windows PowerShell 5.1 と PowerShell 7、`psql` が PATH にあること）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の3つの値（データベース名、テーブルの作り方、初期データ）を書き換えます。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。
+
+design.md の書き方の例：
+
+| 項目 | 元のシステム |
+|---|---|
+| 作るスクリプト | `powershell -NoProfile -ExecutionPolicy Bypass -File migration/scripts/create-old-db.ps1` |
+| 戻すスクリプト（`--reset`） | `& ./migration/scripts/reset-old.ps1` |
+
+`--reset` のコマンドは、Windows ではキットが `-ExecutionPolicy Bypass` つきの PowerShell で動かすので、PC の設定は変えずに済みます。
+
+### ほかの製品で印を確かめる SQL
+
+| 製品 | 印があるか | 空にする |
+|---|---|---|
+| MySQL・MariaDB | `select 1 from information_schema.tables where table_schema = 'sales_spec_relay' and table_name = 'spec_relay_owner'` | `set foreign_key_checks = 0;` のあと `spec_relay_owner` 以外の各テーブルを `truncate`、最後に `set foreign_key_checks = 1;` |
+| SQL Server | `select 1 from sys.tables t join sys.schemas s on s.schema_id = t.schema_id where db_name() = 'sales_spec_relay' and s.name = 'spec_relay' and t.name = 'spec_relay_owner'` | 外部キーがあると `truncate` できないので、`spec_relay` 以外の各テーブルで `alter table … nocheck constraint all`、`delete from …`、ID 列は `dbcc checkident` で採番を戻し、最後に `alter table … with check check constraint all` |
+| SQLite・Access（ファイル） | 拡張子を除いたファイル名が `_spec_relay` で終わり、`spec_relay_owner` 表がある | 作ったときのファイルを `*_spec_relay.seed.*` として残し、戻すときはそれを上書きで写す |
+
+MySQL は `<` でファイルを読めない PowerShell のために、`Get-Content -Raw seed.sql | mysql …` の形で流します。
 
 ## まだないこと
 

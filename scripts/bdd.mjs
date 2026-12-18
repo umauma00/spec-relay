@@ -751,6 +751,28 @@ const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
 }));
 export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8')); } catch { return {}; } };
 
+// The tests run on databases the kit made for them, never on a shared one: design.md 「テスト用のデータベース」
+// names, for each system, a database whose name ends with _spec_relay (or says it uses none).
+export const TEST_DB_SUFFIX = '_spec_relay';
+export function testDatabaseProblems(design) {
+  const text = String(design ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  if (!/^##\s*テスト用のデータベース/m.test(text)) return ['migration/design.md has no 「## テスト用のデータベース」: copy it from the kit\'s template (templates/migration/design.md) and fill it in; the tests run on databases the kit creates, never on a shared one'];
+  const rows = tableRows(text, /テスト用のデータベース/);
+  const names = rows.find((r) => /データベース名/.test(r[0] ?? ''));
+  if (!names) return ['migration/design.md 「テスト用のデータベース」 has no データベース名 row filled in (the （例） rows do not count)'];
+  const problems = [];
+  for (const [i, side] of [[1, '元のシステム'], [2, '新しいシステム']]) {
+    const cell = String(names[i] ?? '').replace(/`/g, '').trim();
+    if (/^[（(]?なし/.test(cell)) continue;
+    // A file database (SQLite, Access) counts by its file name without the extension.
+    const db = cell.split(/[\s、,（(]/)[0];
+    const name = db.split(/[\\/]/).pop().replace(/\.(db|sqlite3?|mdb|accdb|fdb)$/i, '');
+    if (!db) problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} is empty (a new database whose name ends with ${TEST_DB_SUFFIX}, or なし（DB を使わない）)`);
+    else if (!name.toLowerCase().endsWith(TEST_DB_SUFFIX)) problems.push(`migration/design.md 「テスト用のデータベース」: the database of ${side} 「${db}」 does not end with ${TEST_DB_SUFFIX}; the tests use a new database the kit creates and marks, never an existing or shared one`);
+  }
+  return problems;
+}
+
 // What keeps the survey or the target design from being approved: [] when it may be.
 export function approvalProblems(root, step) {
   const problems = [];
@@ -792,6 +814,7 @@ export function approvalProblems(root, step) {
   if (step === 'design') {
     const a = readApprovals(root).survey;
     if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
+    problems.push(...testDatabaseProblems(readFile(root, 'migration/design.md')));
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;

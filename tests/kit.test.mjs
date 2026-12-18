@@ -128,3 +128,18 @@ test('doctor names every kit file setup and the agents need, and they exist', as
   const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (ja, en) => en });
   assert.equal(result.level, 'ok', result.message);
 });
+
+test('the test database scripts are saved for Windows PowerShell 5.1 and refuse a database without the mark', () => {
+  const dir = 'templates/test-db/postgresql';
+  for (const name of fs.readdirSync(path.join(KIT_ROOT, dir))) {
+    const bytes = fs.readFileSync(path.join(KIT_ROOT, dir, name));
+    // Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI code page.
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${name} keeps its UTF-8 BOM`);
+    assert.doesNotMatch(bytes.toString('utf8').replace(/@'\n[\s\S]*?\n'@/g, ''), /\?\?|\?\.|&&|\|\|/, `${name} uses nothing PowerShell 5.1 lacks (SQL in @'...'@ aside)`);
+  }
+  const common = read(`${dir}/db-common.ps1`);
+  assert.match(common, /_spec_relay\$'\) \{ throw/);
+  const reset = read(`${dir}/reset-old.ps1`);
+  assert.ok(reset.indexOf('Test-Mark') < reset.indexOf('truncate'), 'the mark is checked before anything is emptied');
+  assert.match(reset, /'spec_relay'\)/, 'the mark itself is never emptied');
+});
