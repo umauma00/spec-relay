@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -1194,7 +1194,7 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   assert.match(problems(), /without 探したこと .* for メールの送り方/);
   write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | なし（file に保存） |'));
   assert.match(problems(), /no 根拠 for キャッシュ/, 'a note naming a setting is a behaviour');
-  for (const [evidence, ok] of [['`web.config`', true], ['application.properties:12', true], ['Dockerfile', true], ['app/Config/core.php', true], ['24/7', false], ['e.g. 確認済み', false], ['Spring Boot 3.2', false], ['docker-compose.yml', true], ['web.config の sessionState', true], ['.env.example', true], ['Gemfile', true], ['`Redis`', false], ['Redis/Memcached', false]]) {
+  for (const [evidence, ok] of [['`web.config`', true], ['application.properties:12', true], ['Dockerfile', true], ['app/Config/core.php', true], ['24/7', false], ['e.g. 確認済み', false], ['Spring Boot 3.2', false], ['docker-compose.yml', true], ['web.config の sessionState', true], ['.env.example', true], ['Gemfile', true], ['`Redis`', false], ['Redis/Memcached', false], ['`survey/hearing.md`', false], ['context-map.md', false], ['ORD.feature', false]]) {
     write(root, 'migration/survey/runtime.md', filled.replace('`old/config.php:3`', evidence));
     assert.equal(/no 根拠/.test(problems()), !ok, evidence);
   }
@@ -1300,8 +1300,12 @@ test('recommendations: なし with a note is no recommendation, rules match the 
   for (const [text, has] of [['なし', false], ['なし（材料がない）', false], ['なし：材料がない', false], ['特になし', false], ['（なし）', false], ['判断できない', false], ['なしのまま', true], ['段階4', true], ['（未回答）', false], ['', false]]) {
     assert.equal(hasRecommendation({ recommendation: text }), has, text);
   }
-  assert.deepEqual(adviceProblems([{ heading: 'Q1 そのほか：x', category: 'そのほか', recommendation: 'なし（材料がない）', reason: 'どちらとも言えない', evidence: '' }], 'w'), [], 'なし needs no file');
   const q = (category, reason, recommendation = '段階4', heading = 'Q1 x') => ({ heading, category, reason, recommendation });
+  assert.deepEqual(adviceProblems([{ heading: 'Q1 そのほか：x', category: 'そのほか', recommendation: 'なし（材料がない）', reason: 'どちらとも言えない', evidence: '' }], 'w'), [], 'なし needs no file');
+  assert.match(adviceProblems([{ heading: 'Q1 x', category: '外部システム', recommendation: 'なし', reason: 'x' }], 'w').join('\n'), /分類\*\*：」 is empty or not one the template lists/);
+  assert.match(adviceProblems([{ heading: 'Q1 x', category: '', recommendation: 'なし', reason: 'x' }], 'w').join('\n'), /is empty or not one/);
+  assert.deepEqual(ruleProblems([q('シナリオ', '決まり 通らない1：紙の帳票', '@手動にする')], 'w'), [], 'a tag followed by words');
+  for (const text of ['不明（元どおり）', 'None of the above']) assert.equal(hasRecommendation({ recommendation: text }), true, text);
   assert.deepEqual(ruleProblems([q('システム構成', 'x'), q('実行の順番', 'x'), q('そのほか', 'x')], 'w'), [], 'a 分類 that only contains a rule\'s name is not covered');
   assert.deepEqual(ruleProblems([q('外部のシステム（ログイン）', '決まり ログイン3：SSO', '差し替える')], 'w'), [], 'a 分類 may name two');
   assert.match(ruleProblems([q('', 'x', '段階4', 'Q4 外部のシステム：配送')], 'w').join('\n'), /does not start with 決まり .*Q4/, 'the heading gives the 分類 when the line is empty');
@@ -1314,10 +1318,13 @@ test('recommendations: なし with a note is no recommendation, rules match the 
   // The table: unique numbers, every 分類 one the templates list, every outside rule a 段階.
   const rules = recommendationRules();
   assert.equal(new Set(rules.map((r) => r.id)).size, rules.length);
-  const listed = ['templates/migration/survey/hearing.md', 'templates/migration/design.md', 'templates/migration/questions.md'].map((f) => fs.readFileSync(path.join(KIT, f), 'utf8')).join('\n').normalize('NFKC').replace(/\s/g, '');
+  // The 分類 lines of the templates list exactly the kit's 分類, and every rule uses one of them.
+  const listed = new Set(['templates/migration/survey/hearing.md', 'templates/migration/design.md', 'templates/migration/questions.md']
+    .flatMap((f) => [...fs.readFileSync(path.join(KIT, f), 'utf8').matchAll(/分類(?:\*\*)?：[（(]?([^\n]*?)(?:[)）]|\s*のどれか|$)/gm)].filter((m) => m[1].includes('、')).flatMap((m) => m[1].split('、').map((k) => k.trim()))));
+  assert.deepEqual([...listed].sort(), [...KINDS].sort());
   for (const r of rules) {
     assert.match(r.id, /^\S+\d+$/, r.id);
-    assert.ok(listed.includes(r.category), `${r.category} is a 分類 of the templates`);
+    assert.ok(KINDS.includes(r.category), `${r.category} is a 分類 of the templates`);
     if (r.category === '外部のシステム') assert.match(r.recommendation, /段階[1-4]/, r.id);
   }
 });

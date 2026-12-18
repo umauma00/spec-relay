@@ -773,7 +773,7 @@ export function runtimeRows(root) {
   }).filter((r) => r.item);
 }
 // A source location: a path in backticks, a path with a folder, name.ext:line, or a build file by name.
-const LOCATION = /`[^`]*[./\\][^`]*`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*\.[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|(?:^|[^\w.])\.?[\w-]*\.(?:php|inc|ctp|ya?ml|json|xml|config|ini|properties|conf|env[\w.]*|example|cs|vb|aspx|java|kt|py|rb|js|ts|go|sql|sh|ps1|toml|md|feature)\b|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile)\b/;
+const LOCATION = /`[^`]*[./\\][^`]*`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*\.[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|(?:^|[^\w.])\.?[\w-]*\.(?:php|inc|ctp|ya?ml|json|xml|config|ini|properties|conf|env[\w.]*|example|cs|vb|aspx|java|kt|py|rb|js|ts|go|sql|sh|ps1|toml)\b|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile)\b/;
 // What was searched: a term or a path in backticks, a path, or that only a person can know.
 const SEARCHED = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*|人にしか分からない/;
 export const searchedEnough = (text) => {
@@ -783,9 +783,12 @@ export const searchedEnough = (text) => {
 // Every question carries the answer the survey points to (推奨), why (理由) and where it was seen (根拠).
 // 推奨 なし is allowed only when nothing in the code or the survey leans either way, said in 理由.
 // 推奨 なし, alone or with a note (「なし：材料がない」「なし（…）」); 「なしのまま」 is an answer.
-const NO_ADVICE = /^[（(]?(?:推奨)?(?:なし|無し|特になし|ない|分からない|わからない|不明|判断できない|none|n\/a)(?:$|[)）：:。.、,（(\s—-])/i;
+const NO_ADVICE = /^[（(]?(?:推奨)?(?:なし|無し|特になし|ない|分からない|わからない|判断できない)(?:$|[)）：:。.、,（(\s—-])|^[（(]?(?:不明|none|n\/a)[)）]?[。.]?$/i;
 // The kit's own placeholders count as nothing written.
 const PLACEHOLDER = /^[（(](?:例|未回答|未記入)[)）]$/;
+// The 分類 the templates offer (hearing.md, design.md, questions.md).
+export const KINDS = ['元のシステムの動かし方', 'テスト用のデータベース', '外部のシステム', 'ログイン', '中身を読めないもの', '動きを決める設定', '使っていない機能', '順番', '構成', '規約', 'データベース', '横断的な動き', '本番の切り替え', 'シナリオ', 'レビューの答え', '新旧の差', '仕上げ', 'そのほか'];
+const kindsOf = (category) => String(category ?? '').normalize('NFKC').split(/[、,・/()]/).map(plainKey).filter(Boolean);
 const plainCell = (text) => String(text ?? '').replace(/[*_]/g, '').trim();
 const filled = (text) => { const t = plainCell(text); return Boolean(t) && !PLACEHOLDER.test(t); };
 export const noAdvice = (q) => filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
@@ -801,8 +804,8 @@ export function adviceProblems(questions, where) {
   if (why.length) problems.push(`${where} without 「- **理由**：」 for its 推奨: ${name(why)}; say why, from what the survey found`);
   const source = questions.filter((q) => hasRecommendation(q) && !ADVICE_LOCATION.test(String(q.evidence ?? '')));
   if (source.length) problems.push(`${where} whose 「- **根拠**：」 names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
-  const kind = questions.filter((q) => !plainKey(q.category) && !plainKey(String(q.heading ?? '').replace(/^[QDR]\d+/, '').split(/[：:]/)[0]));
-  if (kind.length) problems.push(`${where} without 「- **分類**：」: ${name(kind)}`);
+  const kind = questions.filter((q) => { const k = kindsOf(q.category); return !k.length || k.some((x) => !KINDS.includes(x)); });
+  if (kind.length) problems.push(`${where} whose 「- **分類**：」 is empty or not one the template lists (${KINDS.join('、')}): ${name(kind)}`);
   return problems;
 }
 // The kit's table of recommendations (skills/spec-relay/recommendations.md): the same evidence gives the
@@ -824,7 +827,7 @@ export function ruleProblems(questions, where, rules = recommendationRules()) {
   // The 分類 field, or the heading's 「### Q1 <分類>：」 when it is empty; a 分類 may name several, split by 、・/ and parentheses.
   const kinds = (q) => {
     const raw = String(q.category ?? '').trim() || String(q.heading ?? '').replace(/^[QDR]\d+\s*/, '').split(/[：:]/)[0];
-    return raw.normalize('NFKC').split(/[、,・/（）()]/).map(plainKey).filter((k) => categories.has(k));
+    return kindsOf(raw).filter((k) => categories.has(k));
   };
   const uncited = [];
   const unknown = [];
@@ -839,9 +842,9 @@ export function ruleProblems(questions, where, rules = recommendationRules()) {
     if (bad.length) { unknown.push(`${q.heading} (${bad.join(', ')})`); continue; }
     // Following a rule (not leaving it) means its 段階 or tag is the recommendation's too.
     if (m.groups.id) {
-      const have = new Set(ruleTokens(q.recommendation));
+      const have = String(q.recommendation ?? '').normalize('NFKC').replace(/\s/g, '');
       const want = cited.flatMap((id) => ruleTokens(ids.get(id).recommendation));
-      if (want.length && !want.some((t) => have.has(t))) mismatch.push(`${q.heading} (${cited.join(', ')}: ${want.join(' / ')})`);
+      if (want.length && !want.some((t) => have.includes(t))) mismatch.push(`${q.heading} (${cited.join(', ')}: ${want.join(' / ')})`);
     }
   }
   const problems = [];
@@ -865,7 +868,8 @@ export function runtimeProblems(root, questions = []) {
   if (gone.length) problems.push(`${RUNTIME} lost rows the kit asks for: ${gone.join(', ')} (keep each row; write なし with what you searched when it does not apply)`);
   const empty = rows.filter((r) => !r.behaviour);
   if (empty.length) problems.push(`${RUNTIME}: 元の動き is empty for ${empty.map((r) => r.item).join(', ')} (read the code and the settings; なし or 分からない only with 探したこと)`);
-  const unproven = rows.filter((r) => r.behaviour && !r.none && !LOCATION.test(r.evidence));
+  // The old code or settings, not a document or a scenario of this migration.
+  const unproven = rows.filter((r) => r.behaviour && !r.none && !LOCATION.test(r.evidence.replace(/`[^`]*\.(?:md|feature)`/gi, '')));
   if (unproven.length) problems.push(`${RUNTIME}: no 根拠 for ${unproven.map((r) => r.item).join(', ')} (a file in backticks, a path, or name.ext:line)`);
   const unsearched = rows.filter((r) => r.none && !searchedEnough(r.searched));
   if (unsearched.length) problems.push(`${RUNTIME}: なし or 分からない without 探したこと (the words searched in backticks and the folders or files) for ${unsearched.map((r) => r.item).join(', ')}; search the code before saying it is not there`);

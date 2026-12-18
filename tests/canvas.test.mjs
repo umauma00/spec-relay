@@ -103,7 +103,7 @@ test('the questions page shows each question with its evidence and recommendatio
   write(dir, 'migration/questions.md', `# 進行中の質問\n\n## 進行中の質問\n${question(1, '元で確かめられない', 'なし（材料がない）').replace('### Q1', '### R1')}`);
   const none = pageHtml(dir, 'questions');
   assert.match(none, /data-heading="R1 元で確かめられない：その1" data-default="other"/);
-  assert.match(none, /<dt>推奨<\/dt><dd>なし<\/dd>/);
+  assert.match(none, /<dt>推奨<\/dt><dd>なし（材料がない）<\/dd>/);
   assert.match(none, /うち推奨どおり \{r\} 件/);
 });
 
