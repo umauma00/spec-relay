@@ -34,8 +34,8 @@ flowchart TD
 | 工程 | だれが | 成果物 | 終わりの条件 |
 |---|---|---|---|
 | 0. 導入 | オーケストレーター | 人に聞くのは2つだけ（検出した設定をまとめて確認、元を動かせるか。移行先の言語を言っていなければ、その前に1つ）。答えを `migration/kit.json` と `migration/survey/hearing.md` に、`migration/` のひな形、`tests/bdd/` | 環境チェックに FAIL がなく、サブエージェントの試運転が通る |
-| 1. 調査 | 解析担当（並列）、照合担当、オーケストレーター（質問） | `migration/survey/`（コンテキストの地図・入口の一覧・外部とのつながり・データベース・用語集）、`migration/plan.md`（機能の一覧と順番）、`hearing.md`「調査のあとの質問」（コードで分からなかったことを根拠と推奨つきでまとめて聞き、答えを書く。Copilot app では canvas でも答えられる、[CANVAS.md](CANVAS.md)） | 人がチャットで承認し、`bdd.mjs approve survey` が通る（どの入口もどれか1つの機能に入っている、質問がすべて答えられている） |
-| 2. 移行先の設計 | 解析担当が案と推奨、人が決める | `migration/design.md` | 人が承認し、`bdd.mjs approve design` |
+| 1. 調査 | 解析担当（並列）、照合担当、オーケストレーター（質問） | `migration/survey/`（コンテキストの地図・入口の一覧・外部とのつながり・データベース・用語集・動きを決める設定 runtime.md。「無い」と書くのは探した後だけで、探したことを書く）、`migration/plan.md`（機能の一覧と順番）、`hearing.md`「調査のあとの質問」（コードで分からなかったことを根拠と推奨つきでまとめて聞き、答えを書く。Copilot app では canvas でも答えられる、[CANVAS.md](CANVAS.md)） | 人がチャットで承認し、`bdd.mjs approve survey` が通る（どの入口もどれか1つの機能に入っている、質問がすべて答えられている） |
+| 2. 移行先の設計 | 解析担当が元のコードと設定も読んで書く（元の動きはそのまま再現）、人が決めることだけ「設計の質問」にまとめて聞く | `migration/design.md`（「横断的な動き」で runtime.md の各行の再現の仕方） | 人が承認し、`bdd.mjs approve design` が通る（横断的な動きに漏れがない、設計の質問がすべて答えられている） |
 | 3. シナリオを書く | 解析担当、照合担当 | `migration/features/<コンテキスト>/<機能>/<機能>.feature`、`tests/bdd/steps/`、`tests/bdd/adapters/old.mjs` | 照合担当の指摘が片付く |
 | 4. 元のシステムで実行 | オーケストレーター（実行）、解析担当（直す） | `migration/runs/old/<ID>.json`（結果と画面写真などの証拠、通った画面、確認の回数、データの変化） | 元で実行するシナリオがすべて通り、`bdd.mjs gaps` が何も挙げない |
 | 5. レビュー | 業務の人 | `migration/review/<ID>/`（HTML、回答、`agreed.json`） | `bdd.mjs agree` が通る |

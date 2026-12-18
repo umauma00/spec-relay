@@ -1,6 +1,6 @@
 ---
 name: spec-relay-checker
-description: Independently check spec-relay work against the old system's code - the survey's entry points for a set of folders, one feature's scenarios and steps before they run and go to review, or the changed and unverified scenarios of all features at the finish. Reads code; writes only its own verdict file.
+description: Independently check spec-relay work against the old system's code - the survey's entry points for a set of folders (and the rows of runtime.md said not to be there), one feature's scenarios and steps before they run and go to review, or the changed and unverified scenarios of all features at the finish. Reads code; writes only its own verdict file.
 tools: ["read", "search", "edit", "view", "grep", "glob"]
 user-invocable: false
 disable-model-invocation: false
@@ -36,6 +36,12 @@ For the folders the task names: entry points the code has and inventory.md
 lacks (routes, forms, handlers, jobs, mail and file readers, reports),
 entries whose description or file is wrong, and outside systems missing from
 dependencies.md.
+
+When the task names `migration/survey/runtime.md`: for every row that says
+なし or 分からない, search again with other words and in other places (the
+settings per environment, bootstrap and startup files, docker compose,
+framework defaults the code relies on). Report what you find with its
+`path:line`, and for each row still not found, what you searched.
 
 ## Feature check
 

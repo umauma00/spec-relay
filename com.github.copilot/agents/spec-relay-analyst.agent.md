@@ -49,9 +49,21 @@ Japanese Gherkin).
   method and where test accounts could come from; code you cannot read;
   screens or jobs that look unused; how the old system starts). Never turn
   into a question what the code shows: write it as a fact with its path.
+- **Search before you say it is not there.** Before writing that something is
+  missing, unknown or not in the repository, search for it: the code, the
+  settings per environment (Config/, config/, appsettings*.json, web.config,
+  .env examples), bootstrap and startup files, docker compose, scripts. Write
+  the words you searched and where (「探したこと」); every question carries
+  them, and so does every なし or 分からない row of runtime.md.
+- Also collect what decides behaviour across the system for
+  `migration/survey/runtime.md`: sessions (where kept, how long, remember-me,
+  per area or API), sign-in failures and locks, CSRF, cache, time zone and
+  encoding, file storage, mail, jobs and queues, logs and audit, settings per
+  environment, hints of several servers. Each with its file:line, values per
+  area and environment when they differ. Keep every row of the template.
 - When a task gives you 「調査のあとの質問」 of hearing.md: one `###`
   heading per question (`### Q<n> <分類>：<what it is about>`), then the
-  lines 分類, 質問, 根拠, 推奨, 理由 and 答え （未回答） in the template's shape;
+  lines 分類, 質問, 根拠, 推奨, 理由, 探したこと and 答え （未回答） in the template's shape;
   one question per outside system; a call that cannot be undone is always
   recommended level 4; for sign-in, name the method the code shows in 根拠 in
   plain words (ID とパスワード, SSO with Entra ID, Windows 統合認証), and never
@@ -76,8 +88,15 @@ Japanese Gherkin).
 
 ## Target design
 
-Write a recommendation and its reason for every open choice, and leave the
-choice to the person. Fill every cell of the tables: in ログインの扱い, the
+Read the old code and settings for each section, not only the survey (it is
+a map). Whatever the old system does is the design: write it, not a choice
+(横断的な動き: one row per behaviour of survey/runtime.md that is not なし,
+named as there, saying how the new system keeps it; a framework table goes
+into データベース's exceptions). Only what the code cannot settle and only
+the person can decide (the day of the switch, a change they may want, a
+business intent) goes into 「設計の質問」, in the shape of the questions after
+the survey (分類, 質問, 根拠, 推奨, 理由, 探したこと, 答え （未回答）), never
+answered by you; the orchestrator asks them all at once. Fill every cell of the tables: in ログインの扱い, the
 本番での無効化 column says なし（差し替えない） for a sign-in that uses the
 login screen as a user does (the kit's finish checks that column). The start
 and reset commands of 動かし方 are one PowerShell command each (no `;`, `|`,

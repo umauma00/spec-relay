@@ -70,8 +70,8 @@ test('the questions page shows each question with its evidence and recommendatio
   ]);
   assert.equal(r.ok, true);
   assert.equal(r.count, 2);
-  assert.match(r.prompt, /^\[canvas\] 調査のあとの質問に、本人が canvas で答えました/);
-  assert.match(r.prompt, /調査の承認ではなく/);
+  assert.match(r.prompt, /^\[canvas\] 質問に、本人が canvas で答えました/);
+  assert.match(r.prompt, /調査や設計の承認ではなく/);
   assert.match(r.prompt, /^- Q1（hearing\.md「調査のあとの質問」の、（例）を除いて 1 番目）：推奨どおり（推奨の中身は hearing\.md から写す）$/m);
   assert.match(r.prompt, /^- Q2（hearing\.md「調査のあとの質問」の、（例）を除いて 2 番目）：本人のことば：管理者は ない$/m);
   assert.doesNotMatch(r.prompt, /Q3|Q9|段階4|外部のシステム：その1/, 'no text from the file but the short name');
@@ -83,6 +83,12 @@ test('the questions page shows each question with its evidence and recommendatio
   assert.match(pageHtml(dir, 'questions'), /data-index="1" data-heading="Q2 ログイン：その2" data-default="other"/);
   assert.equal(answersPrompt(dir, []).ok, false);
   assert.equal(answersPrompt(dir, 'x').ok, false);
+  // The target design's questions come after the survey's, numbered in their own file.
+  write(dir, 'migration/design.md', `# 移行先の設計\n\n## 設計の質問\n${question(1, '本番の切り替え', '再ログイン')}`);
+  const both = pageHtml(dir, 'questions');
+  assert.match(both, /<span class="tag">移行先の設計<\/span><span class="tag">本番の切り替え<\/span>Q1 本番の切り替え：その1/);
+  const d = answersPrompt(dir, [{ index: 3, heading: 'Q1 本番の切り替え：その1', choice: 'recommended' }]);
+  assert.match(d.prompt, /^- Q1（design\.md「設計の質問」の、（例）を除いて 1 番目）：推奨どおり（推奨の中身は design\.md から写す）$/m);
 });
 
 test('the progress page shows the approvals, the features and what comes next', () => {

@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -478,6 +478,10 @@ const TEST_DB = '## テスト用のデータベース\n\n| 項目 | 元のシス
 // browser, and the new system started by the kit, once broken and once right.
 // Needs PHP and a browser: Edge on Windows, elsewhere one named by
 // SPEC_RELAY_E2E_CHANNEL (chrome) or SPEC_RELAY_E2E_EXECUTABLE (a path).
+// survey/runtime.md filled in: every row the kit asks for, here none found, each with what was searched.
+const RUNTIME_DONE = (kept = {}) => fs.readFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), 'utf8')
+  .replace(/^\| （例）.*\n/gm, '')
+  .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
 // The survey and design documents setup copies, filled in for the shop.
 function documents(root) {
   fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
@@ -486,6 +490,7 @@ function documents(root) {
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
   write(root, 'migration/design.md', `# 移行先の設計\n\n## 構成\n\n受注モジュール\n\n${TEST_DB}`);
   write(root, 'migration/survey/hearing.md', '# ヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバーに写しがある。\n\n## 調査のあとの質問\n');
+  write(root, 'migration/survey/runtime.md', RUNTIME_DONE());
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
 }
 
@@ -511,7 +516,7 @@ test('the survey is approved only when every entry point is in a feature, and a 
   // The questions after the survey: the kit's example is deleted, and every question has its answer.
   const hearing = path.join(root, 'migration/survey/hearing.md');
   const template = fs.readFileSync(path.join(KIT, 'templates/migration/survey/hearing.md'), 'utf8');
-  const asked = (answer) => `\n### Q2 外部のシステム：配送の API\n\n- **分類**：外部のシステム\n- **質問**：テスト用の環境はありますか。\n- **根拠**：\`old/export.php\`\n- **推奨**：段階3\n- **理由**：仕様書がある。\n- **答え**：${answer}\n`;
+  const asked = (answer, searched = '`delivery` を old/ と設定で検索、テスト用の接続先はない') => `\n### Q2 外部のシステム：配送の API\n\n- **分類**：外部のシステム\n- **質問**：テスト用の環境はありますか。\n- **根拠**：\`old/export.php\`\n- **推奨**：段階3\n- **理由**：仕様書がある。\n- **探したこと**：${searched}\n- **答え**：${answer}\n`;
   fs.writeFileSync(hearing, template + asked('（未回答）'));
   r = approve(root, 'survey', quietly);
   assert.match(r.problems.join('\n'), /still has the kit's example question/);
@@ -520,7 +525,10 @@ test('the survey is approved only when every entry point is in a feature, and a 
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked(''));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2 外部のシステム：配送の API/);
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
-  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', question: 'テスト用の環境はありますか。', evidence: '`old/export.php`', recommendation: '段階3', reason: '仕様書がある。', answer: '推奨どおり：段階3' }]);
+  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', question: 'テスト用の環境はありますか。', evidence: '`old/export.php`', recommendation: '段階3', reason: '仕様書がある。', searched: '`delivery` を old/ と設定で検索、テスト用の接続先はない', answer: '推奨どおり：段階3' }]);
+  // A question that says nothing about what was searched is not asked yet.
+  fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3', ''));
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /without 「- \*\*探したこと\*\*：」 .*: Q2 外部のシステム/);
   // Written on Windows (BOM, CRLF), an answer going on in an indented line; a nested 答え under 質問 is not the answer.
   fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **答え**：', '- **答え**：\n  推奨どおり：\n  段階3').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
   assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8'))[0].answer, '推奨どおり： 段階3');
@@ -1159,4 +1167,46 @@ test('the tests run on databases the kit made: design.md names one ending with _
   assert.match(testDatabaseProblems(named('sales_spec_relay_old', 'x_spec_relay')).join('\n'), /「sales_spec_relay_old」/);
   assert.deepEqual(testDatabaseProblems(named('data\\sales_spec_relay.mdb', 'data/sales_spec_relay.sqlite3')), [], 'a file database counts by its file name');
   assert.match(testDatabaseProblems(named('data/sales.db', 'なし')).join('\n'), /「data\/sales.db」/);
+});
+
+test('behaviour across the system: runtime.md needs a source or what was searched, and design.md keeps each one', () => {
+  const root = repo();
+  documents(root);
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('（まだ）', '`/export.php`'));
+  const runtime = path.join(root, 'migration/survey/runtime.md');
+  const problems = () => approve(root, 'survey', quietly).problems?.join('\n') ?? '';
+  fs.rmSync(runtime);
+  assert.match(problems(), /runtime\.md is missing/);
+  fs.copyFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), runtime);
+  assert.match(problems(), /runtime\.md is still the kit's template/);
+  // 「見つからない」 is only said after searching; a behaviour needs its file.
+  const filled = RUNTIME_DONE({ セッションの保存先: 'データベース（`cake_sessions`）', 'セッションの有効期限': '管理側 6 時間' });
+  write(root, 'migration/survey/runtime.md', filled.replace('「キャッシュ」の設定を old/ で検索', '').replace('`old/config.php:3`', 'コード'));
+  assert.match(problems(), /なし or 分からない without 探したこと .* for キャッシュ/);
+  assert.match(problems(), /no 根拠 \(file:line\) for セッションの保存先/);
+  write(root, 'migration/survey/runtime.md', filled.replace(/^\| ログ・監査の記録 .*\n/m, '').replace('| メールの送り方 | なし |', '| メールの送り方 | |'));
+  assert.match(problems(), /lost rows the kit asks for: ログ・監査の記録/);
+  assert.match(problems(), /元の動き is empty for メールの送り方/);
+  write(root, 'migration/survey/runtime.md', filled);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  // The design keeps every behaviour the survey found, row by row.
+  const design = path.join(root, 'migration/design.md');
+  assert.match(approve(root, 'design', quietly).problems.join('\n'), /has no 「## 横断的な動き」/);
+  fs.appendFileSync(design, '\n## 横断的な動き\n\n| 項目 | 元の動き | 新しいシステムでの再現 | 変える理由（変えるときだけ） |\n|---|---|---|---|\n| セッションの保存先 | DB | Spring Session JDBC | |\n| セッションの有効期限 | 6 時間 | | |\n');
+  assert.match(approve(root, 'design', quietly).problems.join('\n'), /does not say how the new system keeps: セッションの有効期限 \(/);
+  write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('| セッションの有効期限 | 6 時間 | |', '| セッションの有効期限 | 6 時間 | 管理側 6 時間（server.servlet.session.timeout） |'));
+  assert.equal(approve(root, 'design', quietly).code, 0);
+  // A survey approved before 0.97.0 has no runtime.md: the design is not asked for the section.
+  fs.rmSync(runtime);
+  assert.deepEqual(crossCuttingProblems(root), []);
+  // Setup of a later kit adds the template to such a survey: still approved as it was, until someone fills it in.
+  fs.copyFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), runtime);
+  const approvals = path.join(root, 'migration/approvals.json');
+  const a = JSON.parse(fs.readFileSync(approvals, 'utf8'));
+  delete a.survey.files['migration/survey/runtime.md'];
+  fs.writeFileSync(approvals, JSON.stringify(a));
+  assert.deepEqual(status(root).steps.survey.changed, []);
+  assert.deepEqual(crossCuttingProblems(root), [], 'nor is the design asked for it');
+  fs.appendFileSync(runtime, '| 追加 | x | `a.php:1` | |\n');
+  assert.deepEqual(status(root).steps.survey.changed, ['migration/survey/runtime.md']);
 });

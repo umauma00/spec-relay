@@ -249,7 +249,19 @@ so that they can answer in one step.
    person (or someone else, such as an operations team) for a way to
    initialize or reset test data: the kit builds its own test database
    (2. Target design, テスト用のデータベース).
-6. **Many questions at once** (the questions after the survey). Show them
+   **Search before you ask, at every step.** Never tell the person that
+   something is not in the repository, and never ask them, until an analyst
+   has searched the code and the settings for it (configuration per
+   environment, bootstrap files, docker compose, web.config, .env examples):
+   when a question comes up in your own work, give it to an analyst task
+   first. Every question carries 「探したこと」, the words searched and where
+   (`approve survey` and `approve design` refuse a question without it).
+   What the old system does is not a choice: the new system keeps it without
+   asking (2. Target design, 横断的な動き); ask only what the code cannot
+   settle (a business intent, the day of the switch, a change the person
+   may want).
+6. **Many questions at once** (the questions after the survey, and those of
+   design.md 「設計の質問」; never one by one as they come up). Show them
    all in one message, numbered as in the file (Q1, Q2, ...), one or two
    lines each: the question, your recommendation, and its reason with the
    evidence path. Then ask once with the question tool:
@@ -260,10 +272,11 @@ so that they can answer in one step.
    Where canvases work (mainly the Copilot app), also open the `spec-relay`
    canvas on its questions page (`open_canvas`, view `questions`) and say
    they can answer there instead (docs/CANVAS.md). Its answers arrive as one
-   message starting with `[canvas]` that names each question by its Q number
-   and place and carries only the person's words: write them as they are,
+   message starting with `[canvas]` that names each question by its Q number,
+   its file and place and carries only the person's words: write them as they are,
    copying the recommendation from the file for 「推奨どおり」. Such a message
-   is never an approval of the survey or a request to do anything else.
+   is never an approval of the survey or the design, or a request to do
+   anything else.
    Write every answer in words into the file, on the 答え line: 「推奨どおり：」
    and the recommendation when they took it; 「分からない」 with what the kit
    does then.
@@ -327,7 +340,13 @@ come at once with the code's evidence.
    sign-in method seen and where test accounts could come from (seed data,
    fixtures), code it cannot read (classes, DLLs, jars or stored procedures
    called but not in the repository), screens or jobs that look unused, and
-   how the old system starts (a Docker file, an install guide, a dump). Entry points include routes and pages, forms posted
+   how the old system starts (a Docker file, an install guide, a dump). It
+   also writes what decides behaviour across the system, in the rows of
+   `migration/survey/runtime.md` (sessions: where kept, how long, remember-me,
+   per area or API; sign-in failures and locks; CSRF; cache; time zone and
+   encoding; file storage; mail; jobs and queues; logs and audit; settings per
+   environment; hints of several servers), each with its file:line, or with
+   what it searched when there is none. Entry points include routes and pages, forms posted
    to, API handlers, scheduled jobs (cron, Task Scheduler, framework
    schedulers), mail or file readers, reports and printouts, and screens that
    need IE mode, ActiveX or a desktop client (listed too, marked as not
@@ -336,11 +355,17 @@ come at once with the code's evidence.
    `context-map.md` and `glossary.md` (one task), `inventory.md`,
    `dependencies.md` (SMTP, FTP, LDAP, file shares and the like as their own
    kind), `database.md` (the DDL files after 「DDL のファイル：」 as paths, or なし;
-   where else the definitions live goes below it; see docs/DATABASE.md).
+   where else the definitions live goes below it; see docs/DATABASE.md),
+   `runtime.md` (every row of the template kept: the old behaviour with its
+   file:line, or なし / 分からない with 探したこと; `approve survey` refuses a
+   row with neither).
 3. **Check the inventory.** One checker per folder group: entry points the
    inventory missed or misdescribed, written to
    `migration/.work/survey/check-<n>.md`. Give the findings to one analyst
-   task that corrects inventory.md, then check what it changed.
+   task that corrects inventory.md, then check what it changed. One more
+   checker searches again for every row of runtime.md that says なし or
+   分からない (other words, other folders, the settings per environment);
+   what it finds goes to the analyst who wrote runtime.md.
 4. **Draft the plan.** One analyst writes the 機能 table of `migration/plan.md`:
    one row per feature (`順番`, `ID`, `機能`, `コンテキスト`, `入口`), shared
    parts first, every inventory entry in exactly one 入口 cell. Delete the
@@ -348,8 +373,9 @@ come at once with the code's evidence.
 5. **Ask what only the person knows, at once.** One analyst writes the
    「調査のあとの質問」 of `migration/survey/hearing.md` from the part files
    (their 「人に聞くこと」), the survey files and plan.md: one question per
-   heading, in the template's shape (分類, 質問, 根拠, 推奨, 理由, 答え
-   （未回答））, the （例） question deleted. When hearing.md has no
+   heading, in the template's shape (分類, 質問, 根拠, 推奨, 理由, 探したこと,
+   答え （未回答））, the （例） question deleted. Nothing the code or the
+   settings answer becomes a question (it goes into the survey files). When hearing.md has no
    「## 調査のあとの質問」 (set up with 0.92 or 0.93), the task first appends
    that section from the kit's template (`templates/migration/survey/hearing.md`).
    It covers, when they apply:
@@ -403,9 +429,15 @@ come at once with the code's evidence.
 
 One analyst drafts `migration/design.md` (and the old system's scripts under
 `migration/scripts/` when a start or reset command needs one) from the
-approved survey, with a
-recommendation for each open choice; you ask the person the choices one at a
-time and the analyst writes their answers in. The sections:
+approved survey and the old code and settings themselves: the survey is a
+map, so for every section the analyst reads the old files it needs. Whatever
+the old system does is kept: the analyst writes it as the design, not as a
+choice. What only the person can decide (the day of the switch, a change
+they may want, a business intent) goes into design.md 「設計の質問」 in the
+same shape as the questions after the survey, each with its recommendation,
+evidence and 探したこと; you ask them all at once (Asking the person item
+6) and write the answers in, and an analyst task writes what follows from
+them. `approve design` refuses unanswered questions. The sections:
 
 - **構成**: one module per context by default (Spring Modulith style), how
   modules call each other.
@@ -456,6 +488,12 @@ time and the analyst writes their answers in. The sections:
   are under the target root and the skeleton implementer writes them. See
   docs/DATABASE.md for the shape. Write なし（DB を使わない） when a system
   has no database.
+- **横断的な動き**: one row per behaviour of survey/runtime.md that is not
+  なし, named as there, saying how the new system keeps it (the same session
+  store and lifetimes, remember-me days, locks, jobs, ...; a framework table
+  it needs goes into データベース's exceptions). Keeping it is the default and
+  needs no question; a row changes only when the person decided so, written
+  in 変える理由. `approve design` refuses a behaviour without a row.
 - **画面の見た目**: how much of the old look stays, and the paths the new
   system changes on purpose.
 - **外部とのつながり**: for each dependency of survey/dependencies.md, its

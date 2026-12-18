@@ -691,14 +691,17 @@ export function tableRows(text, heading, { all = false } = {}) {
 }
 const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
 
-// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, question, evidence, recommendation, reason, answer }].
+// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, question, evidence, recommendation, reason, searched, answer }].
 // Each is a ### heading with top-level lines 「- **分類**：…」, 「- **根拠**：…」 and 「- **答え**：…」
 // (a field may go on in indented lines); answer is null without that line, and the list is null
 // when hearing.md has no such section (a 0.92 / 0.93 hearing).
-export function hearingQuestions(text) {
+export function hearingQuestions(text) { return questionsIn(text, '調査のあとの質問'); }
+// design.md 「設計の質問」: the choices of the target design the code could not settle, in the same shape.
+export function designQuestions(text) { return questionsIn(text, '設計の質問'); }
+function questionsIn(text, title) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   // Every such section counts (one appended twice must not hide its questions).
-  const sections = [...plain.matchAll(/^##[ \t]*調査のあとの質問[^\n]*(?:\n|$)([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/gm)].map((m) => m[1]);
+  const sections = [...plain.matchAll(new RegExp(`^##[ \\t]*${title}[^\\n]*(?:\\n|$)([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'gm'))].map((m) => m[1]);
   if (!sections.length) return null;
   const fields = (block) => {
     const out = Object.create(null);
@@ -715,7 +718,7 @@ export function hearingQuestions(text) {
   };
   return sections.flatMap((text) => [...text.matchAll(/^###[ \t]*(?!#)(.+)\n?([\s\S]*?)(?=^###(?!#)|(?![\s\S]))/gm)]).map(([, heading, block]) => {
     const f = fields(block);
-    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', question: f['質問'] ?? '', evidence: f['根拠'] ?? '', recommendation: f['推奨'] ?? '', reason: f['理由'] ?? '', answer: f['答え'] ?? null };
+    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', question: f['質問'] ?? '', evidence: f['根拠'] ?? '', recommendation: f['推奨'] ?? '', reason: f['理由'] ?? '', searched: f['探したこと'] ?? '', answer: f['答え'] ?? null };
   });
 }
 export const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
@@ -738,6 +741,50 @@ export function oldDdlFiles(root) {
   // Paths in backticks when there are any (what follows them is a note); else split on 、 and ,.
   const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
   return quoted.length ? quoted : line.split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
+}
+// survey/runtime.md 「動きを決める設定」: the behaviour across the system (sessions, locks, jobs, ...)
+// that the new system keeps. [{ item, behaviour, evidence, searched, none }]; null without the file.
+export const RUNTIME = 'migration/survey/runtime.md';
+const NONE = /^[（(]?(?:なし|ない|無し|分からない|不明|none|n\/a)(?![\w])/i;
+export function runtimeRows(root) {
+  const text = readFile(root, RUNTIME);
+  if (text === null) return null;
+  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /動きを決める設定/).map(([item, behaviour, evidence, searched]) => {
+    const b = String(behaviour ?? '').trim();
+    return { item: String(item ?? '').replace(/`/g, '').trim(), behaviour: b, evidence: String(evidence ?? '').trim(), searched: String(searched ?? '').trim(), none: NONE.test(b.replace(/[*_]/g, '')) };
+  }).filter((r) => r.item);
+}
+// A source location: something with a folder or a file extension in it.
+const LOCATION = /[\\/]|\.[A-Za-z0-9]{1,8}\b/;
+export function runtimeProblems(root) {
+  const rows = runtimeRows(root);
+  if (rows === null) return [`${RUNTIME} is missing: copy it from the kit's template (templates/migration/survey/runtime.md) and fill it in from the code`];
+  const problems = [];
+  let fixed = [];
+  try { fixed = tableRows(fs.readFileSync(path.join(KIT, 'templates', 'migration', 'survey', 'runtime.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, ''), /動きを決める設定/).map((r) => String(r[0] ?? '').trim()); } catch { /* no template */ }
+  const have = new Set(rows.map((r) => r.item));
+  const gone = fixed.filter((item) => !have.has(item));
+  if (gone.length) problems.push(`${RUNTIME} lost rows the kit asks for: ${gone.join(', ')} (keep each row; write なし with what you searched when it does not apply)`);
+  const empty = rows.filter((r) => !r.behaviour);
+  if (empty.length) problems.push(`${RUNTIME}: 元の動き is empty for ${empty.map((r) => r.item).join(', ')} (read the code and the settings; なし or 分からない only with 探したこと)`);
+  const unproven = rows.filter((r) => r.behaviour && !r.none && !LOCATION.test(r.evidence));
+  if (unproven.length) problems.push(`${RUNTIME}: no 根拠 (file:line) for ${unproven.map((r) => r.item).join(', ')}`);
+  const unsearched = rows.filter((r) => r.none && !r.searched);
+  if (unsearched.length) problems.push(`${RUNTIME}: なし or 分からない without 探したこと (the words searched and where) for ${unsearched.map((r) => r.item).join(', ')}; search the code before saying it is not there`);
+  return problems;
+}
+// design.md 「横断的な動き」: how the new system keeps each behaviour of runtime.md.
+export function crossCuttingProblems(root) {
+  const rows = runtimeRows(root);
+  // A survey approved before 0.97.0: no runtime.md, or the template a later setup added.
+  if (rows === null || isKitTemplate(root, RUNTIME)) return [];
+  const kept = rows.filter((r) => r.behaviour && !r.none);
+  if (!kept.length) return [];
+  const design = (readFile(root, 'migration/design.md') ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  if (!/^##\s*横断的な動き/m.test(design)) return ['migration/design.md has no 「## 横断的な動き」: copy it from the kit\'s template and say, for each behaviour of survey/runtime.md, how the new system keeps it'];
+  const plan = new Map(tableRows(design, /横断的な動き/).map(([item, , how]) => [String(item ?? '').replace(/`/g, '').trim(), String(how ?? '').trim()]));
+  const missing = kept.filter((r) => !plan.get(r.item));
+  return missing.length ? [`migration/design.md 「横断的な動き」 does not say how the new system keeps: ${missing.map((r) => r.item).join(', ')} (one row each, named as in survey/runtime.md; the old behaviour is kept unless the person decided otherwise)`] : [];
 }
 const STEP_FILES = {
   survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
@@ -795,7 +842,7 @@ export function approvalProblems(root, step) {
     let kit = null;
     try { kit = fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { /* not a template */ }
     // A survey without outside systems keeps dependencies.md as it came; the map, the inventory, the plan and the design are never empty.
-    if (kit !== null && kit === text && /(plan|context-map|inventory|design|hearing)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
+    if (kit !== null && kit === text && /(plan|context-map|inventory|design|hearing|runtime)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
   }
   if (step === 'survey') {
     if (oldSystem(root) === 'unknown') problems.push('migration/kit.json does not say yet whether the old system can run (oldSystem: unknown): ask the person, then setup.mjs --old-system runs|partly|none --apply');
@@ -805,6 +852,9 @@ export function approvalProblems(root, step) {
     const questions = parsed ?? [];
     // A 0.92 / 0.93 hearing asked these before the survey in its own tables; any other hearing keeps the section.
     if (parsed === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
+    problems.push(...runtimeProblems(root));
+    const unsearched = questions.filter((q) => !q.example && !String(q.searched ?? '').trim());
+    if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without 「- **探したこと**：」 (the words searched and where, or why only a person can know): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
     if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its top-level 「- **答え**：」 line is empty or （未回答）; a longer answer goes on in indented lines): ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
@@ -827,6 +877,12 @@ export function approvalProblems(root, step) {
     const a = readApprovals(root).survey;
     if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
     problems.push(...testDatabaseProblems(readFile(root, 'migration/design.md')));
+    problems.push(...crossCuttingProblems(root));
+    const asked = (designQuestions(readFile(root, 'migration/design.md')) ?? []).filter((q) => !q.example);
+    const openDesign = asked.filter((q) => unanswered(q.answer));
+    if (openDesign.length) problems.push(`migration/design.md 「設計の質問」 not answered yet: ${openDesign.map((q) => q.heading).slice(0, 12).join(', ')}${openDesign.length > 12 ? ` and ${openDesign.length - 12} more` : ''}; ask the person (all at once) and write the answers`);
+    const unsearchedDesign = asked.filter((q) => !String(q.searched ?? '').trim());
+    if (unsearchedDesign.length) problems.push(`migration/design.md 「設計の質問」 without 「- **探したこと**：」: ${unsearchedDesign.map((q) => q.heading).slice(0, 12).join(', ')}; search the old code and settings before asking`);
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
@@ -840,12 +896,17 @@ export function approvalProblems(root, step) {
   return problems;
 }
 
+const isKitTemplate = (root, rel) => {
+  try { return readFile(root, rel) === fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { return false; }
+};
 // Whether an approval still holds: { approved, changed: [files changed since] }.
 export function approvalState(root, step) {
   const a = readApprovals(root)[step];
   if (!a) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
-  return { approved: true, at: a.at, changed: lockChanges(a.files, now) };
+  // A file a later kit's setup added, still its template (runtime.md after 0.97.0), changes nothing that was approved.
+  const added = (rel) => !(rel in a.files) && isKitTemplate(root, rel);
+  return { approved: true, at: a.at, changed: lockChanges(a.files, now).filter((rel) => !added(rel)) };
 }
 
 export function approve(root, step, { out = console.log } = {}) {
@@ -912,7 +973,7 @@ export function status(root) {
   let next = null;
   if (!steps.survey.approved) next = 'survey: fill in migration/survey/ and migration/plan.md, ask the person the questions of survey/hearing.md 「調査のあとの質問」 at once, then the person reviews them (bdd.mjs approve survey)';
   else if (steps.survey.changed.length) next = `survey: changed after the approval (${steps.survey.changed.join(', ')}); the person reads the change and approves again (bdd.mjs approve survey)`;
-  else if (!steps.design.approved) next = 'target design: fill in migration/design.md, then the person reviews it (bdd.mjs approve design)';
+  else if (!steps.design.approved) next = 'target design: fill in migration/design.md (the old behaviour kept; what only the person decides in 「設計の質問」, asked at once), then the person reviews it (bdd.mjs approve design)';
   else if (steps.design.changed.length) next = 'target design: migration/design.md changed after the approval; the person reads the change and approves again (bdd.mjs approve design)';
   else if (rows.some((r) => !r.done)) next = rows.find((r) => !r.done).id;
   else if (rows.length) {

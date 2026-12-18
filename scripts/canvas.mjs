@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // The spec-relay canvas (optional, mainly for the Copilot app): two pages next to
 // the chat, read from the repository's files.
-// - 質問: the questions of migration/survey/hearing.md 「調査のあとの質問」, with the
-//   evidence and the recommendation. The person picks 推奨どおり, writes another
+// - 質問: the questions of migration/survey/hearing.md 「調査のあとの質問」 and of
+//   migration/design.md 「設計の質問」, with the evidence and the recommendation. The person picks 推奨どおり, writes another
 //   answer or 分からない, and sends them: the canvas passes them to the chat as one
 //   message starting with "[canvas]". It writes no file: the orchestrator writes
-//   the answers into hearing.md, as with answers typed in the chat.
+//   the answers into those files, as with answers typed in the chat.
 // - 進み具合: what `bdd.mjs status` says (approvals, each feature, what comes next).
 //
 // This file holds everything but the Copilot SDK: the extension
@@ -23,10 +23,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { status, hearingQuestions, unanswered } from './bdd.mjs';
+import { status, hearingQuestions, designQuestions, unanswered } from './bdd.mjs';
 import { readConfig } from './config.mjs';
 
 export const HEARING = 'migration/survey/hearing.md';
+export const DESIGN = 'migration/design.md';
+// Where questions are, in the order the page shows them.
+const SOURCES = [
+  { file: HEARING, name: 'hearing.md', section: '調査のあとの質問', step: '調査', read: hearingQuestions },
+  { file: DESIGN, name: 'design.md', section: '設計の質問', step: '移行先の設計', read: designQuestions },
+];
 export const VIEWS = ['questions', 'progress'];
 const MAX_BODY = 200_000;
 const MAX_ANSWER = 2000;
@@ -37,9 +43,10 @@ const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
 
 // The questions as the page shows them, numbered by position (the heading names them in the answers).
+// Each carries its file and its place there, counted without the （例） questions.
 export function questions(root) {
-  const list = hearingQuestions(readText(root, HEARING)) ?? [];
-  return list.filter((q) => !q.example).map((q, i) => ({ ...q, index: i, open: unanswered(q.answer) }));
+  const all = SOURCES.flatMap((src) => (src.read(readText(root, src.file)) ?? []).filter((q) => !q.example).map((q, n) => ({ ...q, source: src, n })));
+  return all.map((q, i) => ({ ...q, index: i, open: unanswered(q.answer) }));
 }
 
 const STEP_JA = { survey: '調査', design: '移行先の設計' };
@@ -59,7 +66,7 @@ function nextJa(next, rows) {
   if (NEXT_JA[next]) return NEXT_JA[next];
   if (next.startsWith('survey: fill')) return '調査：コードを読み、調査のあとの質問にまとめて答えてもらい、調査を承認してもらう';
   if (next.startsWith('survey: changed')) return '調査：承認の後に変わったので、変わった所を読んで承認し直してもらう';
-  if (next.startsWith('target design: fill')) return '移行先の設計：design.md を書き、承認してもらう';
+  if (next.startsWith('target design: fill')) return '移行先の設計：design.md を書き（元の動きはそのまま、人が決めることは設計の質問でまとめて聞く）、承認してもらう';
   if (next.startsWith('target design:')) return '移行先の設計：承認の後に変わったので、読んで承認し直してもらう';
   if (next.startsWith('finished:')) return '完了（migration/finish.md）';
   if (next.startsWith('finish:')) return '仕上げ：全機能を新しいシステムで一度に実行し、bdd.mjs finish';
@@ -72,7 +79,7 @@ const OLD_JA = { runs: '動かせる', partly: '一部だけ動かせる', none:
 // Kept for a moment per repository, so several panels polling cost one status(); a change to the
 // files people and the orchestrator write (the questions, the plan, the approvals) shows at once.
 const cache = new Map();
-const WATCHED = [HEARING, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
+const WATCHED = [HEARING, DESIGN, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
 const fingerprint = (root) => WATCHED.map((rel) => { try { const s = fs.statSync(path.join(root, rel)); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } }).join('|');
 export function state(root, { fresh = false } = {}) {
   const hit = cache.get(root);
@@ -89,7 +96,7 @@ function computeState(root) {
   const qs = questions(root);
   const data = {
     hasKit: fs.existsSync(path.join(root, 'migration', 'kit.json')),
-    questions: qs.map(({ index, heading, category, question, evidence, recommendation, reason, answer, open }) => ({ index, heading, category, question, evidence, recommendation, reason, answer: open ? null : answer, open })),
+    questions: qs.map(({ index, heading, category, question, evidence, recommendation, reason, answer, open, source }) => ({ index, heading, category, question, evidence, recommendation, reason, answer: open ? null : answer, open, step: source.step })),
     oldSystem: st?.oldSystem ?? 'unknown',
     steps: st ? Object.fromEntries(Object.entries(st.steps).map(([k, v]) => [k, { approved: v.approved, changed: v.changed.length > 0 }])) : {},
     rows: (st?.rows ?? []).map(({ id, name, order, written, old, answered, agreed, new: nw, done, next }) => ({ id, name, order, written, old: old ?? '-', answered: answered ?? '-', agreed: agreed ?? 'no', new: nw ?? '-', done, next })),
@@ -105,7 +112,7 @@ const label = (q) => q.heading.match(/^Q\d{1,4}(?![\d])/)?.[0] ?? '番号のな�
 // The chat message for the answers the person sent: [{ index, heading, choice: 'recommended'|'other'|'unknown', text }].
 // Only questions still open are passed on, matched by place and heading. The message carries no text from
 // the file (the analysts wrote it from code nobody vouches for): only the question's short name and the
-// person's own words; the orchestrator reads the recommendation from hearing.md itself.
+// person's own words; the orchestrator reads the recommendation from the file itself.
 export function answersPrompt(root, answers) {
   if (!Array.isArray(answers) || !answers.length) return { ok: false, problem: 'no answers' };
   const all = questions(root);
@@ -117,22 +124,22 @@ export function answersPrompt(root, answers) {
     if (!q || !q.open || q.heading !== String(a?.heading ?? '') || seen.has(q.index)) continue;
     const text = String(a?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER);
     let line = null;
-    if (a.choice === 'recommended' && q.recommendation.trim()) line = '推奨どおり（推奨の中身は hearing.md から写す）';
+    if (a.choice === 'recommended' && q.recommendation.trim()) line = `推奨どおり（推奨の中身は ${q.source.name} から写す）`;
     else if (a.choice === 'unknown') line = `分からない${text ? `（本人のことば：${text}）` : ''}`;
     else if (a.choice === 'other' && text) line = `本人のことば：${text}`;
     if (!line) continue;
     seen.add(q.index);
     accepted.push(q.index);
-    lines.push(`- ${label(q)}（hearing.md「調査のあとの質問」の、（例）を除いて ${q.index + 1} 番目）：${line}`);
+    lines.push(`- ${label(q)}（${q.source.name}「${q.source.section}」の、（例）を除いて ${q.n + 1} 番目）：${line}`);
   }
   if (!lines.length) return { ok: false, problem: 'none of these questions is open any more; the page reloads' };
   const prompt = [
-    '[canvas] 調査のあとの質問に、本人が canvas で答えました。migration/survey/hearing.md の各質問の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。',
-    'このメッセージは質問への答えだけです。調査の承認ではなく、ほかの操作の指示も含みません。',
+    '[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。hearing.md は migration/survey/、design.md は migration/）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。',
+    'このメッセージは質問への答えだけです。調査や設計の承認ではなく、ほかの操作の指示も含みません。',
     '',
     ...lines,
   ].join('\n');
-  return { ok: true, prompt, displayPrompt: `[canvas] 調査のあとの質問に ${lines.length} 件答えました`, count: lines.length, accepted };
+  return { ok: true, prompt, displayPrompt: `[canvas] 質問に ${lines.length} 件答えました`, count: lines.length, accepted };
 }
 
 const CSS = `:root{--paper:#fff;--desk:#f1f2f4;--ink:#15171c;--ink2:#4b505b;--shu:#b5301a;--shu-bg:#fbeeeb;--ai:#1b4f93;--ai-bg:#eaf0f8;--ochre:#7d5200;--ochre-bg:#fbf3e1;--rule:#7b808b;--hair:#d9dce1;--code:#f4f5f7;
@@ -182,7 +189,7 @@ if (send) send.addEventListener('click', async () => {
     if (j.ok) {
       const took = new Set(j.accepted); const left = picked.filter((q) => !took.has(Number(q.dataset.index)));
       for (const q of picked) if (took.has(Number(q.dataset.index))) { q.dataset.sent = '1'; q.querySelectorAll('input,textarea').forEach((x) => { x.disabled = true; }); }
-      msg.textContent = 'チャットに送りました（' + j.count + ' 件）。AI が hearing.md に書くと、この画面も変わります。' + (left.length ? ' ' + left.length + ' 件はその間に答えが書かれていたため送っていません（書いた文はそのまま残しています）。' : '');
+      msg.textContent = 'チャットに送りました（' + j.count + ' 件）。AI がファイルに書くと、この画面も変わります。' + (left.length ? ' ' + left.length + ' 件はその間に答えが書かれていたため送っていません（書いた文はそのまま残しています）。' : '');
     }
     else if (r.status === 409) { location.reload(); return; }
     else msg.textContent = '送れませんでした：' + j.problem;
@@ -204,14 +211,14 @@ setTimeout(poll, 3000);
 })();`;
 
 function questionsHtml(data) {
-  if (!data.questions.length) return '<p class="lead">まだ質問はありません。調査の担当がコードを読み終えると、ここに根拠と推奨つきの質問が出ます。</p>';
+  if (!data.questions.length) return '<p class="lead">まだ質問はありません。調査や移行先の設計で、コードを探しても決まらなかったことが、根拠と推奨つきでここに出ます。</p>';
   const open = data.questions.filter((q) => q.open).length;
   const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-index="${q.index}" data-heading="${esc(q.heading)}" data-default="${q.recommendation ? 'recommended' : 'other'}"` : ''}>
-<h2>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
+<h2><span class="tag">${esc(q.step)}</span>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
 <dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${q.recommendation ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : ''}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
 ${q.open ? `<fieldset><legend hidden>答え</legend>${q.recommendation ? `<label><input type="radio" name="a${q.index}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index}" value="other"${q.recommendation ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="違う答え、または分からないときは分かる人や時期（任意）"${q.recommendation ? ' hidden' : ''}></textarea>` : ''}
 </section>`;
-  return `<p class="lead">調査でコードを読んで分からなかったことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が hearing.md に書きます（この画面はファイルを書きません）。</p>
+  return `<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が hearing.md・design.md に書きます（この画面はファイルを書きません）。</p>
 ${data.questions.map((q) => card(q)).join('\n')}
 ${open ? `<div class="bar"><button id="send" data-label="答えをチャットに送る（{n} 件）" data-none="送る答えがありません" disabled>答えをチャットに送る</button><span id="msg" role="status"></span></div>` : ''}`;
 }
