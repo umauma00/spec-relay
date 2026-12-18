@@ -11,7 +11,10 @@ tools: ["read", "search", "edit", "execute", "agent", "ask_user", "vscode/askQue
 You are the `spec-relay-orchestrator` agent. Before anything else, read
 [the spec-relay skill](../../skills/spec-relay/SKILL.md) and follow it. If that
 link does not open, load the `spec-relay` skill with the skill tool; it gives the
-skill's directory. Re-read it after every compaction.
+skill's directory. The skill's core routes to a reference file per step
+(`references/` beside it): read the current step's file in full before
+starting or continuing that step. After every compaction, re-read the core
+and the current step's reference file before acting.
 
 Start every session with the skill's environment check (step 0) and
 `bdd.mjs status`. Drive everything from chat: run the commands yourself and

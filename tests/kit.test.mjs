@@ -6,6 +6,16 @@ import { KIT_ROOT } from '../scripts/config.mjs';
 
 const read = (rel) => fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8');
 
+// The skill is split for progressive disclosure: a core SKILL.md (overview,
+// words, commands, the rules of every step, and the routing) plus the step
+// procedures in references/. A test about what the orchestrator is told
+// reads the whole skill; a test about the core reads SKILL.md alone.
+const SKILL_DIR = 'skills/spec-relay';
+const skillFiles = () => ['SKILL.md',
+  ...fs.readdirSync(path.join(KIT_ROOT, SKILL_DIR, 'references')).filter((f) => f.endsWith('.md')).sort()
+    .map((f) => `references/${f}`)];
+const readSkill = () => skillFiles().map((f) => read(`${SKILL_DIR}/${f}`)).join('\n');
+
 function frontmatter(text) {
   const match = text.match(/^---\n([\s\S]*?)\n---\n/);
   assert.ok(match, 'missing frontmatter');
@@ -84,7 +94,7 @@ test('the subagents allow what the skill gives them: source root ".", the skelet
   const text = (role) => read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
   for (const role of ['analyst', 'implementer']) assert.match(text(role), /When the source root is (?:the repository's root )?\(`\.`\), the old code is everything outside `migration\/`, `tests\/bdd\/` and the target root/, role);
   assert.match(text('implementer'), /\*\*The skeleton\.\*\* A task that says it builds the skeleton/);
-  assert.match(read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
+  assert.match(readSkill().replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
   assert.match(text('analyst'), /`tests\/bdd\/stubs\/<name>\/<ID>\.json`/);
   assert.match(text('checker'), /under `migration\/\.work\/`/);
   assert.match(text('reviewer'), /under `migration\/\.work\/`/);
@@ -95,8 +105,12 @@ test('the skill is hidden and the kit files it names exist', () => {
   const meta = frontmatter(text);
   assert.equal(meta.name, 'spec-relay');
   assert.equal(meta['user-invocable'], 'false');
-  for (const [, link] of text.matchAll(/\]\((\.[^)#]+)\)/g)) {
-    assert.ok(fs.existsSync(path.resolve(KIT_ROOT, 'skills/spec-relay', link)), `broken link ${link}`);
+  // Every relative link of the core and of each reference file resolves
+  // from the folder of the file that carries it.
+  for (const file of skillFiles()) {
+    for (const [, link] of read(`${SKILL_DIR}/${file}`).matchAll(/\]\((\.[^)#]+)\)/g)) {
+      assert.ok(fs.existsSync(path.resolve(KIT_ROOT, SKILL_DIR, path.dirname(file), link)), `${file}: broken link ${link}`);
+    }
   }
   for (const rel of ['scripts/setup.mjs', 'scripts/doctor.mjs', 'scripts/bdd.mjs', 'docs/WORKFLOW.md', 'docs/BDD.md', 'docs/DATABASE.md']) {
     assert.ok(text.includes(rel.split('/').pop()), `skill does not mention ${rel}`);
@@ -104,16 +118,43 @@ test('the skill is hidden and the kit files it names exist', () => {
   }
   // Every bdd.mjs command the skill runs exists.
   const usage = read('scripts/bdd.mjs');
-  for (const [, command] of text.matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
+  for (const [, command] of readSkill().matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
   // Nothing of the OpenSpec flow is left in what the agents read.
-  for (const file of ['skills/spec-relay/SKILL.md', ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
-    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|review\.md|(?<!canvas_)capabilit/i, file);
+  for (const file of [...skillFiles().map((f) => `${SKILL_DIR}/${f}`), ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
+    // (?<![-\w]) keeps the kit's own references/business-review.md out of it.
+    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|(?<![-\w])review\.md|(?<!canvas_)capabilit/i, file);
   }
+});
+
+// Progressive disclosure only works if the core routes to every reference
+// file and a missing one is caught before a step starts without its
+// procedure: the core links them all, and doctor names a missing one.
+test('every reference file of the skill is linked from the core, and doctor detects a missing one', async () => {
+  const core = read(`${SKILL_DIR}/SKILL.md`);
+  const linked = [...new Set([...core.matchAll(/\]\((references\/[^)#]+\.md)\)/g)].map((m) => m[1]))].sort();
+  const files = skillFiles().filter((f) => f !== 'SKILL.md');
+  assert.deepEqual(linked, files, 'the core links every reference file, and no file it does not have');
+  for (const file of files) {
+    const text = read(`${SKILL_DIR}/${file}`);
+    assert.ok(text.trim().length > 0, `${file} is not empty`);
+    assert.ok(text.includes('[../SKILL.md](../SKILL.md)'), `${file} points back to the core`);
+  }
+  // The routing itself: read the current step's file before the work, and
+  // re-read core and reference after a compaction or in a new session.
+  assert.match(core.replace(/\s+/g, ' '), /Before starting or continuing that step, read its reference file in full/);
+  assert.match(core.replace(/\s+/g, ' '), /After a compaction or in a new session, before acting: re-read this core file and the reference file of the current step/);
+  const { checkKit } = await import('../scripts/doctor.mjs');
+  const missing = checkKit({
+    kitRoot: KIT_ROOT, kitVersion: 'x', t: (ja, en) => en,
+    exists: (f) => fs.existsSync(f) && !f.replace(/\\/g, '/').endsWith('skills/spec-relay/references/survey.md'),
+  });
+  assert.equal(missing.level, 'fail');
+  assert.match(missing.message, /skills\/spec-relay\/references\/survey\.md/);
 });
 
 test('the person\'s database rule is in the design template, the skill and the implementer', () => {
   assert.match(read('templates/migration/design.md'), /テーブル名・カラム名・カラムの数を元とできるだけ同じにします/);
-  assert.match(read('skills/spec-relay/SKILL.md'), /table names, column names and the number of columns/);
+  assert.match(readSkill(), /table names, column names and the number of columns/);
   assert.match(read('com.github.copilot/agents/spec-relay-implementer.agent.md'), /table\s+names, column names and number of columns/);
 });
 
@@ -141,14 +182,14 @@ test('the subagent roles of the settings, the trial and the agents are the same'
   // The docs that list the roles name the reviewer too.
   for (const doc of ['docs/SETUP.md', 'docs/WORKFLOW.md', 'docs/DEVELOPMENT.md', 'docs/SAFEGUARDS.md']) assert.match(read(doc), /レビュー担当/, doc);
   for (const role of config.ROLES) assert.ok(fs.existsSync(path.join(KIT_ROOT, `com.github.copilot/agents/spec-relay-${role}.agent.md`)), role);
-  const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
+  const skill = readSkill().replace(/\s+/g, ' ');
   for (const role of config.ROLES) assert.ok(skill.includes(`spec-relay-${role}`), `the skill names spec-relay-${role}`);
 });
 
 // The reviewer reviews at the checkpoints the skill names, each in a new task
 // and with its own review file, and the agent has a section for each.
 test('the reviewer: the checkpoints of the skill, a clean context, one review file each', () => {
-  const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
+  const skill = readSkill().replace(/\s+/g, ' ');
   const agent = read('com.github.copilot/agents/spec-relay-reviewer.agent.md');
   for (const section of ['Survey review', 'Design review', 'Scenario review', 'Implementation review', 'Stuck review']) {
     assert.match(agent, new RegExp(`^## ${section}$`, 'm'), section);
