@@ -109,12 +109,13 @@ export function checkNode(ctx) {
 
 export function checkKit(ctx) {
   const needed = [
-    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail'].map((s) => `scripts/${s}.mjs`),
-    'com.github.copilot/hooks/hooks.json',
+    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail', 'canvas', 'util'].map((s) => `scripts/${s}.mjs`),
+    'scripts/bdd-review/review.css', 'scripts/bdd-review/review.js',
+    'com.github.copilot/hooks/hooks.json', 'com.github.copilot/extensions/spec-relay-canvas/extension.mjs',
     ...['orchestrator', ...ROLES].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
     'skills/spec-relay/SKILL.md', 'skills/spec-relay/recommendations.md',
-    ...['plan.md', 'design.md', 'survey/inventory.md'].map((f) => `templates/migration/${f}`),
-    ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs'].map((f) => `templates/bdd/${f}`),
+    ...['plan.md', 'design.md', 'questions.md', 'survey/context-map.md', 'survey/database.md', 'survey/dependencies.md', 'survey/glossary.md', 'survey/hearing.md', 'survey/inventory.md', 'survey/runtime.md'].map((f) => `templates/migration/${f}`),
+    ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs', 'adapters/old.mjs', 'adapters/new.mjs', 'steps/README.md'].map((f) => `templates/bdd/${f}`),
     ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/postgresql/${f}`),
   ];
   const missing = needed.filter((rel) => !ctx.exists(path.join(ctx.kitRoot, rel)));
@@ -381,7 +382,7 @@ function checkToolchain(ctx, tool) {
 // the orchestrator compares the model each trial subagent ran on (SKILL.md, setup item 5).
 // Changed since -> run it again.
 export function trialRun(ctx) {
-  const runs = (readJson(ctx.readFile(path.join(ctx.target, TRIAL_RECORD))) || {}).runs || {};
+  const runs = readJson(ctx.readFile(path.join(ctx.target, TRIAL_RECORD)))?.runs || {};
   const mine = Object.keys(runs).filter((key) => key.split('/')[0] === ctx.machine).map((key) => runs[key]);
   if (ctx.client) return mine.find((run) => run.client === ctx.client) || (mine.length ? { otherClient: mine[0].client } : null);
   return mine[0] || null;
@@ -411,13 +412,13 @@ function checkTrialRecord(ctx) {
     fix: ctx.t(`オーケストレーターがサブエージェントの試運転（${ROLES.length}つの小さな作業）を1回行います。各サブエージェントがファイルを1つ書くので、許可の確認が出たら許可してください。`, `The orchestrator runs the subagent trial once (${ROLES.length} tiny tasks). Each subagent writes one file: allow it when asked.`),
   });
   if (trialLeftovers(ctx).length) return again(ctx.t('終わっていない試運転のファイルが残っています。', 'an unfinished trial left its files.'));
-  if (record && record.otherClient) return again(ctx.t(`この PC では別のアプリ（${record.otherClient}）でしか試運転していません。`, `on this machine the trial ran only in another client (${record.otherClient}).`));
+  if (record?.otherClient) return again(ctx.t(`この PC では別のアプリ（${record.otherClient}）でしか試運転していません。`, `on this machine the trial ran only in another client (${record.otherClient}).`));
   if (!record) return again(ctx.t('この PC ではサブエージェントの試運転をまだしていません。', 'the subagent trial has not run on this machine yet.'));
   const saved = record.models && typeof record.models === 'object' ? record.models : {};
   const fresh = ROLES.filter((r) => !(r in saved));
   if (fresh.length) return again(ctx.t(`新しいサブエージェント（${fresh.join(', ')}）をまだ試運転していません。`, `the new subagent role (${fresh.join(', ')}) has not run the trial yet.`));
   // A record made before 0.98.0 has no efforts: they were not chosen then (session).
-  const changed = ROLES.filter((r) => saved[r] !== models[r] || ((record.efforts || {})[r] || 'session') !== efforts[r]);
+  const changed = ROLES.filter((r) => saved[r] !== models[r] || (record.efforts?.[r] || 'session') !== efforts[r]);
   if (changed.length) return again(ctx.t(`試運転のあとでモデルか effort の設定が変わりました（${changed.join(', ')}）。`, `the model or effort settings changed since the trial (${changed.join(', ')}).`));
   return { id: 'trial', level: 'ok', message: ctx.t(`サブエージェントの試運転は済んでいます（${record.date}、${record.client || 'アプリ不明'}）。`, `the subagent trial passed (${record.date}, ${record.client || 'client unknown'}).`) };
 }
@@ -469,8 +470,8 @@ export function configModels(ctx) {
   const models = {};
   const efforts = {};
   for (const role of ROLES) {
-    models[role] = pick(ctx.config && ctx.config.models, role, 'session');
-    efforts[role] = pick(ctx.config && ctx.config.efforts, role, DEFAULT_EFFORT[role] || 'session').toLowerCase();
+    models[role] = pick(ctx.config?.models, role, 'session');
+    efforts[role] = pick(ctx.config?.efforts, role, DEFAULT_EFFORT[role] || 'session').toLowerCase();
   }
   return { models, efforts };
 }
@@ -493,7 +494,7 @@ export function runChecks(ctx) {
 // work will.
 export function trialTasks(ctx) {
   const { models, efforts } = configModels(ctx);
-  const targetRoot = String((ctx.config && ctx.config.targetRoot) || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
+  const targetRoot = String((ctx.config?.targetRoot) || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
   return ROLES.map((role) => {
     const file = role === 'implementer' && targetRoot ? `${targetRoot}/${TRIAL_FILE}` : `${TRIAL_DIR}/${role}.md`;
     const line = `spec-relay trial: ${role}`;
@@ -661,7 +662,7 @@ async function machineContext(opts, overrides = {}) {
     target: opts.target, client: opts.client, platform, env,
     nodeVersion: process.version,
     kitRoot: KIT_ROOT,
-    kitVersion: (readJson(readFileOrNull(path.join(KIT_ROOT, 'package.json'))) || {}).version || '?',
+    kitVersion: readJson(readFileOrNull(path.join(KIT_ROOT, 'package.json')))?.version || '?',
     config: settings.readConfig(opts.target),
     normalizeText: (text) => String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
     machine: machineId(),
@@ -814,7 +815,7 @@ function invokedDirectly() {
 
 if (invokedDirectly()) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => {
-    console.error(`doctor: ${error && error.message ? error.message : error}`);
+    console.error(`doctor: ${error?.message ? error.message : error}`);
     process.exitCode = 2;
   });
 }

@@ -1,0 +1,32 @@
+{
+  // Lint only. The formatter is deliberately off: applying it would rewrite
+  // every file at once (a huge diff across parallel branches). Turn it on in
+  // its own change, if ever.
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "files": {
+    "includes": [
+      "scripts/**/*.mjs",
+      "scripts/bdd-review/review.js",
+      "tests/*.test.mjs",
+      "tests/helpers.mjs",
+      "com.github.copilot/**/*.mjs",
+      "templates/bdd/*.mjs",
+      "templates/bdd/*.cjs"
+    ]
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        // Matching control characters is the point (ASCII-only hook output,
+        // mail headers, trail text).
+        "noControlCharactersInRegex": "off",
+        // The while ((m = re.exec(...))) idiom, used on purpose.
+        "noAssignInExpressions": "off"
+      }
+    }
+  }
+}

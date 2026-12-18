@@ -22,6 +22,8 @@ const unquote = (name) => {
   return t;
 };
 // One identifier: quoted (`a`, "a", [a]) or bare, Japanese letters included.
+// biome-ignore lint/style/useTemplate: the pattern itself contains backticks
+// biome-ignore lint/complexity/noUselessStringRaw: String.raw keeps the escapes readable
 const PART = String.raw`(?:` + '`(?:[^`]|``)+`' + String.raw`|"(?:[^"]|"")+"|\[(?:[^\]]|\]\])+\]|[\p{L}\p{N}_$#@]+)`;
 const NAME = String.raw`${PART}(?:\s*\.\s*${PART})*`;
 const parts = (name) => String(name ?? '').trim().match(new RegExp(PART, 'gu')) ?? [''];

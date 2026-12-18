@@ -1,3 +1,4 @@
+// @ts-check
 // The settings of a migration, in migration/kit.json of the repository being
 // migrated. setup.mjs writes the file; the person may change the values later.
 //
@@ -20,12 +21,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { posix } from './util.mjs';
+
+export { posix };
 
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const KIT_VERSION = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'package.json'), 'utf8')).version;
 export const CONFIG = 'migration/kit.json';
 // The subagent roles, each an agent of com.github.copilot/agents/spec-relay-<role>.agent.md.
 export const ROLES = ['analyst', 'checker', 'reviewer', 'implementer'];
+/** @param {string} value @returns {Record<string, string>} */
 const each = (value) => Object.fromEntries(ROLES.map((role) => [role, value]));
 export const DEFAULTS = { sourceRoot: '.', targetRoot: '', sourceLanguage: '', targetLanguage: '', language: 'ja', parallel: 4, models: each('session'), efforts: { ...each('session'), reviewer: 'high' }, hooks: 'off', oldSystem: 'unknown' };
 // Reasoning efforts a model may offer; a model that lacks the one asked for runs on its own default.
@@ -35,6 +40,7 @@ export const OLD_SYSTEM = ['runs', 'partly', 'none', 'unknown'];
 
 // The settings with defaults for what is missing, or null when the repository
 // was not set up (no migration/kit.json, or a file that is not JSON).
+/** @param {string} root @returns {any} */
 export function readConfig(root) {
   let text;
   try { text = fs.readFileSync(path.join(root, CONFIG), 'utf8'); } catch { return null; }
@@ -47,7 +53,9 @@ export function readConfig(root) {
 // The settings with a model and an effort for every role: what kit.json holds,
 // the defaults for what it lacks (a kit.json made before 0.98.0 has no
 // reviewer and no efforts). A value that is not text counts as missing.
+/** @param {any} config @returns {any} */
 export function withRoles(config) {
+  /** @param {any} saved @param {Record<string, string>} defaults @returns {Record<string, string>} */
   const fill = (saved, defaults) => Object.fromEntries(ROLES.map((role) => {
     const value = saved && typeof saved === 'object' && typeof saved[role] === 'string' ? saved[role].trim() : '';
     return [role, !value ? defaults[role] : value.toLowerCase() === 'session' ? 'session' : value];
@@ -58,6 +66,7 @@ export function withRoles(config) {
 }
 
 // The repository at or above `start` that spec-relay set up, or null.
+/** @param {string} [start] @returns {string | null} */
 export function findRoot(start) {
   for (let dir = path.resolve(start || '.'); ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, CONFIG))) return dir;
@@ -65,7 +74,8 @@ export function findRoot(start) {
   }
 }
 
+/** @param {{ hooks?: unknown } | null | undefined} config @returns {boolean} */
 export const hooksOn = (config) => /^(on|true|yes|enforce)$/i.test(String(config?.hooks ?? '').trim());
-export const posix = (p) => String(p).split(path.sep).join('/').replace(/\\/g, '/');
 // A folder setting as a repository-relative path without ./ and trailing slashes ('' for the repository itself).
+/** @param {unknown} value @returns {string} */
 export const folder = (value) => posix(String(value ?? '').trim()).replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');

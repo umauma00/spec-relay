@@ -35,13 +35,13 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseMail } from './mail.mjs';
+import { posix } from './util.mjs';
 
 export const STUBS_FILE = 'stubs.json';
 export const STUBS_DIR = 'stubs';
 const BODY_KEPT = 8000;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-const posix = (p) => p.split(path.sep).join('/');
 
 // { deps: [{ name, kind, port, level, target, folder }], problems }
 export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd')) {

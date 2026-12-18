@@ -127,7 +127,7 @@ test('the plan and inventory templates have the columns bdd.mjs reads', async ()
 
 test('doctor names every kit file setup and the agents need, and they exist', async () => {
   const { checkKit } = await import('../scripts/doctor.mjs');
-  const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (ja, en) => en });
+  const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (_ja, en) => en });
   assert.equal(result.level, 'ok', result.message);
 });
 
@@ -175,7 +175,7 @@ test('the reviewer: the checkpoints of the skill, a clean context, one review fi
 test('doctor knows the same efforts as setup', async () => {
   const config = await import('../scripts/config.mjs');
   const doctor = await import('../scripts/doctor.mjs');
-  const ctx = (efforts) => ({ config: { efforts }, t: (ja, en) => en });
+  const ctx = (efforts) => ({ config: { efforts }, t: (_ja, en) => en });
   assert.equal(doctor.checkEfforts(ctx({})), null);
   for (const effort of [...config.EFFORTS, 'session']) assert.equal(doctor.checkEfforts(ctx({ reviewer: effort })), null, effort);
   const odd = doctor.checkEfforts(ctx({ checker: 'Turbo' }));

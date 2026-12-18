@@ -4,7 +4,25 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push makes the older run of the same ref pointless.
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
+  lint:
+    # Biome (lint only, no formatter) and tsc over the files that opted in
+    # with // @ts-check. Dev dependencies only; the kit itself stays
+    # dependency-free at runtime.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
   test:
     strategy:
       # Windows is the main platform: one job failing must not cancel the others.
@@ -15,6 +33,7 @@ jobs:
         # 26 is the LTS that `winget install OpenJS.NodeJS.LTS` installs now.
         node: ['22.1.0', 22, 24, 26]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -30,6 +49,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -55,6 +75,7 @@ jobs:
         # `winget install OpenJS.NodeJS.LTS`.
         node: [22, 26]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     env:
       SPEC_RELAY_E2E_REAL: '1'
       SPEC_RELAY_E2E_CHANNEL: ${{ matrix.os == 'ubuntu-latest' && 'chrome' || '' }}

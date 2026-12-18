@@ -32,7 +32,7 @@ export function decodeWords(text) {
     .replace(word, (_, charset, enc, data) => {
       const bytes = /b/i.test(enc)
         ? Buffer.from(data, 'base64')
-        : Buffer.from(data.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (m, h) => String.fromCharCode(parseInt(h, 16))), 'latin1');
+        : Buffer.from(data.replace(/_/g, ' ').replace(/=([0-9A-Fa-f]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))), 'latin1');
       return decoderFor(charset.split('*')[0]).decode(bytes);
     });
 }
@@ -61,7 +61,7 @@ const param = (value, name) => {
   if (pieces.length) {
     const joined = pieces.sort((a, b) => Number(a[1] ?? 0) - Number(b[1] ?? 0)).map((m) => m[3] ?? m[2]).join('');
     const m = joined.match(/^([^']*)'[^']*'(.*)$/);
-    if (m) { try { return decoderFor(m[1] || 'utf-8').decode(Buffer.from(m[2].replace(/%([0-9A-Fa-f]{2})/g, (x, h) => String.fromCharCode(parseInt(h, 16))), 'latin1')); } catch { return m[2]; } }
+    if (m) { try { return decoderFor(m[1] || 'utf-8').decode(Buffer.from(m[2].replace(/%([0-9A-Fa-f]{2})/g, (_x, h) => String.fromCharCode(parseInt(h, 16))), 'latin1')); } catch { return m[2]; } }
     return joined;
   }
   const m = v.match(new RegExp(`;\\s*${name}\\s*=\\s*("([^"]*)"|[^;\\s]+)`, 'i'));
@@ -72,7 +72,7 @@ function bodyBytes(body, encoding) {
   const enc = String(encoding ?? '').trim().toLowerCase();
   if (enc === 'base64') return Buffer.from(latin1(body).replace(/[^A-Za-z0-9+/=]/g, ''), 'base64');
   if (enc === 'quoted-printable') {
-    return Buffer.from(latin1(body).replace(/=\r?\n/g, '').replace(/=([0-9A-Fa-f]{2})/g, (m, h) => String.fromCharCode(parseInt(h, 16))), 'latin1');
+    return Buffer.from(latin1(body).replace(/=\r?\n/g, '').replace(/=([0-9A-Fa-f]{2})/g, (_m, h) => String.fromCharCode(parseInt(h, 16))), 'latin1');
   }
   return Buffer.from(body);
 }

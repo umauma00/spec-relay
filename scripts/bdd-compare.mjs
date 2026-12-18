@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RUNS_DIR, readFeatures, readRun, runImages, safeName } from './bdd-model.mjs';
 import { compareRuns } from './bdd-trail.mjs';
+import { esc } from './util.mjs';
 
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const stamp = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16).replace('T', ' '); };
 export const compareFile = (root, id) => path.join(root, RUNS_DIR, 'compare', `${safeName(id)}.html`);
 

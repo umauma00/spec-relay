@@ -25,6 +25,7 @@ test('without --apply only the plan is printed and nothing is written', () => {
   assert.match(text, /create migration\/kit\.json/);
   assert.match(text, /create migration\/plan\.md/);
   assert.match(text, /create tests\/bdd\/package-lock\.json/);
+  assert.match(text, /create migration\/\.gitignore/, 'the plan names every file apply writes');
   assert.match(text, /Nothing was changed/);
   assert.deepEqual(fs.readdirSync(dir), []);
 });

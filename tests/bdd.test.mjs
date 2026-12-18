@@ -482,7 +482,7 @@ const runtimeProblemsFor = (root, questions) => runtimeProblems(root, questions)
 // survey/runtime.md filled in: every row the kit asks for, here none found, each with what was searched.
 const RUNTIME_DONE = (kept = {}) => fs.readFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), 'utf8')
   .replace(/^\| （例）.*\n/gm, '')
-  .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
+  .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (_line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
 // The survey and design documents setup copies, filled in for the shop.
 function documents(root) {
   fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });

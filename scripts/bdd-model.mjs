@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { posix } from './util.mjs';
 
 export const FEATURES_DIR = 'migration/features';
 export const RUNS_DIR = 'migration/runs';
@@ -33,7 +34,6 @@ export const TAG = {
 };
 const ID = /^@id:(.+)$/;
 const MEANING = new Set([TAG.change, TAG.unverified, TAG.manual]);
-const posix = (p) => p.split(path.sep).join('/');
 export const sha = (text, size = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, size);
 
 // --- the parser -------------------------------------------------------------------

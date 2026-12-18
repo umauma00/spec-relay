@@ -13,6 +13,7 @@ import path from 'node:path';
 import { CONFIG, DEFAULTS, EFFORTS, KIT_ROOT, KIT_VERSION, OLD_SYSTEM, ROLES, folder, readConfig, withRoles } from './config.mjs';
 import { findNpm, runCommand } from './command.mjs';
 import { init as initBdd } from './bdd.mjs';
+import { invokedDirectly } from './util.mjs';
 
 const USAGE = `Usage: node scripts/setup.mjs [--target DIR] --source-language LANG --target-language LANG
          --target-root DIR [--source-root DIR] [--language ja|en] [--parallel N]
@@ -148,6 +149,8 @@ export function plan(opts) {
   const keep = [];
   const add = (rel) => (fs.existsSync(path.join(opts.target, rel)) ? keep : create).push(rel);
   add(CONFIG);
+  // init (bdd.mjs) makes it and apply appends the machine-local lines.
+  add('migration/.gitignore');
   for (const rel of listFiles(path.join(KIT_ROOT, 'templates', 'migration'))) add(`migration/${rel}`);
   for (const rel of listFiles(path.join(KIT_ROOT, 'templates', 'bdd')).filter((r) => !r.startsWith('node_modules/'))) add(`tests/bdd/${rel}`);
   const notes = [];
@@ -230,5 +233,4 @@ export function main(argv) {
   return 0;
 }
 
-const invokedDirectly = () => { try { return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(import.meta.url)); } catch { return false; } };
-if (invokedDirectly()) process.exitCode = main(process.argv.slice(2));
+if (invokedDirectly(import.meta.url)) process.exitCode = main(process.argv.slice(2));
