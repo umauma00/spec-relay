@@ -5,8 +5,8 @@
       {
         "type": "command",
         "matcher": "bash|powershell|write_bash|write_powershell|edit|create|str_replace_editor|apply_patch",
-        "bash": "node \"$PLUGIN_ROOT/scripts/hook.mjs\" || true",
-        "powershell": "node \"$env:PLUGIN_ROOT/scripts/hook.mjs\"; exit 0",
+        "bash": "r=\"${PLUGIN_ROOT:-$COPILOT_PLUGIN_ROOT}\"; if [ -f \"$r/scripts/hook.mjs\" ]; then node \"$r/scripts/hook.mjs\" || true; else echo \"spec-relay hook: scripts/hook.mjs not found under PLUGIN_ROOT or COPILOT_PLUGIN_ROOT; the hook is off\" >&2; fi",
+        "powershell": "$r = if ($env:PLUGIN_ROOT) { $env:PLUGIN_ROOT } else { $env:COPILOT_PLUGIN_ROOT }; if ($r -and (Test-Path \"$r/scripts/hook.mjs\")) { node \"$r/scripts/hook.mjs\" } else { [Console]::Error.WriteLine('spec-relay hook: scripts/hook.mjs not found under PLUGIN_ROOT or COPILOT_PLUGIN_ROOT; the hook is off') }; exit 0",
         "timeoutSec": 15
       }
     ]

@@ -361,6 +361,8 @@ test('what reviewers read about a rule is part of each scenario, and shows when 
   assert.notEqual(after[1], before[1]);
   fakeRun(root, 'old');
   const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
+  // The page is self-contained and says so: nothing may be loaded or sent out.
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
   assert.match(html, /<span>前<\/span> {2}取り寄せ品は在庫を見ない。/);
   assert.match(html, /<span>今<\/span> {2}取り寄せ品も在庫を見る。/);
 });
@@ -1054,6 +1056,7 @@ test('scenarios run on the old system, go through the review page and then judge
   // 5. The old and the new side by side: the same screens, requests and data; the last screens in the page.
   const compared = renderCompare(root, 'ORD');
   assert.equal(compared.code, 0, compared.problems?.join('\n'));
+  assert.match(fs.readFileSync(compared.file, 'utf8'), /<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
   assert.equal(compared.differing, 0, differenceLines(compared.compared).join('\n'));
   const viewer = await chromium.launch(process.env.SPEC_RELAY_E2E_EXECUTABLE ? { executablePath: process.env.SPEC_RELAY_E2E_EXECUTABLE } : { channel });
   try {

@@ -56,6 +56,33 @@ test('stubs.json: kinds, levels, ports and the mail folder are checked before a 
   assert.deepEqual(readOutside(tempDir()), { deps: [], problems: [] });
 });
 
+test('stubs.json: a target calls go on to is guarded like --base', () => {
+  const root = tempDir();
+  const stubs = (target, level = 1) => write(root, 'tests/bdd/stubs.json', JSON.stringify({ zip: { kind: 'http', port: 9102, level, target } }));
+  // This machine needs no naming, by loopback address or by name.
+  for (const target of ['http://127.0.0.1:8080/api', 'http://localhost:8080', 'http://[::1]:8080']) {
+    stubs(target);
+    assert.deepEqual(readOutside(root).problems, [], target);
+  }
+  // Another host only when the person named it with --allow-host.
+  stubs('https://zip.test.example.jp');
+  assert.match(readOutside(root).problems.join('\n'), /zip: "target" https:\/\/zip\.test\.example\.jp\/ is not this machine.*--allow-host zip\.test\.example\.jp/);
+  assert.deepEqual(readOutside(root, undefined, ['zip.test.example.jp']).problems, []);
+  // A level 2 recording target is guarded the same way, and so is a target
+  // written on a level that never sends (it would be a trap if the level changed).
+  stubs('https://api.example.com', 2);
+  assert.match(readOutside(root).problems.join('\n'), /--allow-host api\.example\.com/);
+  stubs('https://api.example.com', 4);
+  assert.match(readOutside(root).problems.join('\n'), /--allow-host api\.example\.com/);
+  // Only http(s), no credentials, no query or fragment.
+  stubs('ftp://127.0.0.1/files', 2);
+  assert.match(readOutside(root).problems.join('\n'), /is not an http or https URL/);
+  stubs('https://user:pass@127.0.0.1/api', 2);
+  assert.match(readOutside(root).problems.join('\n'), /holds a user name or password/);
+  stubs('http://127.0.0.1/api?key=secret', 2);
+  assert.match(readOutside(root).problems.join('\n'), /has a query or a fragment/);
+});
+
 test('replies: a step first, then the feature\'s own file, then the shared ones; recordings by scenario', () => {
   const root = tempDir();
   const bdd = path.join(root, 'tests', 'bdd');

@@ -15,6 +15,9 @@ import { RUNS_DIR, readFeatures, readRun, runImages, safeName } from './bdd-mode
 import { compareRuns } from './bdd-trail.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// The page loads nothing from elsewhere; the policy says so in the file
+// itself, so a stray link or script in the evidence cannot call out.
+const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
 const stamp = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16).replace('T', ' '); };
 export const compareFile = (root, id) => path.join(root, RUNS_DIR, 'compare', `${safeName(id)}.html`);
 
@@ -124,7 +127,7 @@ export function renderCompare(root, id, { out } = {}) {
     return `<section class="sc${differs ? ' differs' : ''}" id="sc-${esc(c.s.id)}"><h2><code>${esc(c.s.id)}</code> ${esc(c.s.name)}${differs ? '<span class="tag ng">差あり</span>' : ''}</h2>${pickles}</section>`;
   }).join('');
   const html = `<!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>新旧の比較：${esc(feature.name)}</title><style>${CSS}</style></head>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${CSP}<title>新旧の比較：${esc(feature.name)}</title><style>${CSS}</style></head>
 <body><h1>新旧の比較：${esc(feature.name)} <code>${esc(feature.id)}</code></h1>
 <p class="lead">同じシナリオを元と新のシステムで動かしたときの、ステップが確かめていない所の違いです。画面の流れ、ブラウザーが送った書き込みのリクエスト（GET 以外）、データの変化（アダプターに snapshot() があるとき）、最後の画面。違いがあっても、それだけでは誤りとは限りません。わざとの違いか、ステップの見落としかを人が判断します。</p>
 <div class="sum"><div><b>${compared.length}</b>シナリオ</div><div><b>${differing}</b>差あり</div><div>元 ${esc(stamp(oldRun.at))}<br>新 ${esc(stamp(newRun.at))}</div></div>

@@ -17,8 +17,27 @@ test('hooks.json runs the hook before exactly the tools hook.mjs knows, and alwa
   assert.deepEqual(Object.keys(hooks), ['preToolUse']);
   const [entry] = hooks.preToolUse;
   assert.deepEqual(entry.matcher.split('|').sort(), [...SHELL_TOOLS, ...EDIT_TOOLS].sort());
-  assert.match(entry.bash, /scripts\/hook\.mjs" \|\| true$/);
+  // Either root variable finds the hook; a missing script warns on stderr
+  // instead of the hook going silently off, and the call still goes through.
+  for (const command of [entry.bash, entry.powershell]) {
+    assert.match(command, /PLUGIN_ROOT/);
+    assert.match(command, /COPILOT_PLUGIN_ROOT/);
+    assert.match(command, /scripts\/hook\.mjs/);
+    assert.match(command, /the hook is off/);
+  }
+  assert.match(entry.bash, />&2/);
+  assert.match(entry.powershell, /\[Console\]::Error\.WriteLine/);
   assert.match(entry.powershell, /; exit 0$/);
+  // The bash form, run for real: with only COPILOT_PLUGIN_ROOT it runs the
+  // hook, and with neither variable it warns and still exits 0.
+  if (process.platform !== 'win32') {
+    const payload = JSON.stringify({ cwd: '/tmp', toolName: 'edit', toolArgs: { path: 'x.php' } });
+    const found = spawnSync('bash', ['-c', entry.bash], { input: payload, encoding: 'utf8', env: { ...process.env, PLUGIN_ROOT: '', COPILOT_PLUGIN_ROOT: KIT_ROOT } });
+    assert.deepEqual([found.status, found.stderr], [0, '']);
+    const missing = spawnSync('bash', ['-c', entry.bash], { input: payload, encoding: 'utf8', env: { ...process.env, PLUGIN_ROOT: '', COPILOT_PLUGIN_ROOT: '' } });
+    assert.equal(missing.status, 0);
+    assert.match(missing.stderr, /scripts\/hook\.mjs not found .* the hook is off/);
+  }
 });
 
 test('off by default: nothing is denied', () => {
@@ -127,6 +146,13 @@ test('main prints an ASCII deny, nothing otherwise, and survives bad input', () 
   const out = main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'migration/kit.json' } }));
   assert.match(out, /^[\x00-\x7f]+$/);
   assert.equal(JSON.parse(out).permissionDecision, 'deny');
+  // A Japanese path in the reason comes out escaped, so a CP932 console
+  // cannot garble it; the parsed reason still reads as written.
+  const ja = main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: '受注/注文.php' } }));
+  assert.match(ja, /^[\x00-\x7f]+$/);
+  assert.match(JSON.parse(ja).permissionDecisionReason, /受注\/注文\.php/);
+  // A BOM before the payload is read past.
+  assert.match(main(`\uFEFF${JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'migration/kit.json' } })}`), /deny/);
   assert.equal(main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'migration/plan.md' } })), '');
   assert.equal(main('not json'), '');
   assert.equal(main(''), '');
