@@ -988,6 +988,13 @@ test('scenarios run on the old system, go through the review page and then judge
   } finally { await viewer.close(); }
 });
 
+test('a draft page made before the old run carries no tests lock, so its answers cannot agree', () => {
+  const root = repo();
+  const page = renderReview(root, 'ORD', { out: 'draft.html', draft: true });
+  const meta = JSON.parse(fs.readFileSync(page.file, 'utf8').match(/<script type="application\/json" id="meta">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(meta.lock, null);
+});
+
 test('the old system cannot run: asked at setup, every scenario read from the code, no old run, and the page and report say so', async () => {
   const root = repo();
   documents(root);
@@ -995,7 +1002,10 @@ test('the old system cannot run: asked at setup, every scenario read from the co
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'unknown' }));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /does not say yet whether the old system can run/);
   assert.match(status(root).oldSystem, /^unknown$/);
-  write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'none' }));
+  write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'yes' }));
+  assert.equal(status(root).oldSystem, 'unknown', 'a value the kit does not know is unknown');
+  write(root, 'migration/kit.json', JSON.stringify({ oldSystem: ' None ' }));
+  assert.equal(status(root).oldSystem, 'none');
   // Nothing runs on the old system, and a scenario that would need it is named.
   const r = await run(root, 'old', { base: 'http://127.0.0.1:1/', features: [], allow: [] });
   assert.equal(r.code, 2);
@@ -1020,6 +1030,20 @@ test('the old system cannot run: asked at setup, every scenario read from the co
   take(root, answers(root, '佐藤', allKeep));
   assert.equal(agree(root, 'ORD', quietly).code, 0);
   assert.deepEqual(newRunProblems(root, f, testsLock(root, f)), []);
-  const report = fs.readFileSync(finish(root).file, 'utf8');
+  let fin = finish(root);
+  const report = fs.readFileSync(fin.file, 'utf8');
   assert.match(report, /元のシステム：動かせない。\*\*すべてのシナリオは、元のプログラムを読んで書き/);
+  assert.doesNotMatch(fin.problems.join('\n'), /ログインの扱い|no run on the old system/);
+  // SSO named in the hearing: the design says how the tests sign in, and how that stays off in production.
+  write(root, 'migration/survey/hearing.md', '# 最初のヒアリング\n\n## ログイン\n\n| 方式 | どの画面・誰が使うか | テスト用のアカウント | 備考 |\n|---|---|---|---|\n| SSO（Entra ID） | 全画面・社員 | ない | |\n');
+  assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in, but design\.md 「ログインの扱い」 lists no way/);
+  const design = fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8');
+  write(root, 'migration/design.md', design.replace('| 利用者（役割） | 元でのログイン | 新でのログイン | 環境変数 | 本番での無効化 |\n|---|---|---|---|---|\n', '| 利用者（役割） | 元でのログイン | 新でのログイン | 環境変数 | 本番での無効化 |\n|---|---|---|---|---|\n| 営業担当 | 検証環境の開発用ログイン | test プロファイルの固定利用者 | なし | |\n'));
+  fin = finish(root);
+  assert.match(fin.problems.join('\n'), /「営業担当」 does not say how its test sign-in stays off in production/);
+  assert.doesNotMatch(fin.problems.join('\n'), /lists no way/);
+  write(root, 'migration/design.md', fs.readFileSync(path.join(root, 'migration/design.md'), 'utf8').replace('| なし | |', '| なし | 本番の設定ファイルに test プロファイルを入れない |'));
+  fin = finish(root);
+  assert.doesNotMatch(fin.problems.join('\n'), /ログインの扱い/);
+  assert.match(fs.readFileSync(fin.file, 'utf8'), /## テストのためのログインの差し替え[\s\S]*\| 営業担当 \| 検証環境の開発用ログイン/);
 });

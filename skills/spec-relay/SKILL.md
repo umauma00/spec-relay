@@ -273,6 +273,9 @@ read the code and write the files.
 Goal: every entry point of the old system is known and belongs to one feature,
 and the person agrees with the map.
 
+Every survey task names `migration/survey/hearing.md` and kit.json's
+`oldSystem`: the analysts read them before the code.
+
 1. **Read the whole code first.** Split the source root into folder groups of
    similar size and start one analyst per group (at most `parallel`). Each
    writes `migration/.work/survey/<n>.md`: the entry points it found (table
@@ -370,7 +373,8 @@ When the person approves in the chat, run
 For the next feature `bdd.mjs status` shows with "write the scenarios":
 
 1. **Analyst task.** Give it the plan.md row (ID, name, context, entry
-   points), the survey files, design.md, lessons.md, and these paths to write:
+   points), the survey files (hearing.md among them), kit.json's
+   `oldSystem`, design.md, lessons.md, and these paths to write:
    `migration/features/<context>/<feature>/<feature>.feature`,
    `tests/bdd/steps/<ID>.mjs`, and `tests/bdd/adapters/old.mjs` or
    `tests/bdd/steps/common.mjs` only when this task holds them (Working in

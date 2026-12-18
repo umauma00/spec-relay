@@ -17,7 +17,7 @@ import {
   CHOICES, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha, testsLock,
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
-import { readConfig } from './config.mjs';
+import { OLD_SYSTEM, readConfig } from './config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -225,7 +225,8 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
     changed: feature.scenarios.filter((s) => state[s.id].earlier && !state[s.id].current.length).length,
   };
   // The person said at setup that the old system cannot run: the whole page is read from the code.
-  const readOnly = (readConfig(root)?.oldSystem ?? 'unknown') === 'none';
+  const said = String(readConfig(root)?.oldSystem ?? '').trim().toLowerCase();
+  const readOnly = OLD_SYSTEM.includes(said) && said === 'none';
   const screens = flowSvg(featureFlow(feature, run), { label: `「${feature.name}」の画面の流れ` });
   const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev, lock.hash)).join('')}</section>`).join('');
   const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#sc-${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
@@ -235,8 +236,10 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   const meta = {
     kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: notReady.length > 0 || Boolean(run && run.lock !== lock.hash),
     // The tests the evidence on this page came from: the answers carry it back.
-    // Without an old run (nothing of the feature runs there) it is the tests as they are now.
-    lock: run?.lock ?? lock.hash,
+    // Without an old run it is the tests as they are now, but only when nothing
+    // of the feature runs there: a draft before the old run carries no lock,
+    // so its answers cannot agree.
+    lock: run?.lock ?? (feature.scenarios.some((s) => !excludedOn(s, 'old')) ? null : lock.hash),
     // Pages opened from files share one browser storage: keep this project's answers apart.
     store: `${feature.id}:${sha(path.resolve(root), 8)}`,
     scenarios: feature.scenarios.map((s) => ({ id: s.id, name: s.name, hash: s.hash, text: s.text, ask: toAsk.includes(s) })),
@@ -286,10 +289,10 @@ ${dev ? `<details class="block dev"><summary>開発者向けの情報</summary><
   fs.writeFileSync(file, html);
   // Which tests/bdd/ files the page's evidence came from, for bdd.mjs agree to
   // name what changed after the review.
-  if (run?.lock) {
-    const record = pageLockFile(root, id, run.lock);
+  if (meta.lock) {
+    const record = pageLockFile(root, id, meta.lock);
     fs.mkdirSync(path.dirname(record), { recursive: true });
-    fs.writeFileSync(record, `${JSON.stringify({ lock: run.lock, lockFiles: run.lockFiles ?? {} }, null, 2)}\n`);
+    fs.writeFileSync(record, `${JSON.stringify({ lock: meta.lock, lockFiles: run?.lock ? run.lockFiles ?? {} : lock.files }, null, 2)}\n`);
   }
   const bytes = Buffer.byteLength(html);
   const warnings = [];

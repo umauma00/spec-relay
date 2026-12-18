@@ -336,7 +336,7 @@ export const test = base.extend({
 export const { Given, When, Then } = createBdd(test);
 
 // The kit's step for signing in: how is the adapter's (design.md ログインの扱い).
-Given(/^「(.+?)」(?:として|で)ログインしている$/, async ({ page, context }, user) => {
+Given(/^「([^」]+)」(?:として|で)ログインしている$/, async ({ page, context }, user) => {
   if (typeof adapter.signIn !== 'function') {
     throw new Error(`adapters/${side}.mjs has no signIn({ page, context, user }): write how this system signs in 「${user}」 during the tests (docs/BDD.md ログイン)`);
   }

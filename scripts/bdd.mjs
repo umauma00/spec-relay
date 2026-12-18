@@ -92,7 +92,7 @@ import { answers as systemAnswers, baseUrl, startSystem } from './system.mjs';
 import { compareRuns, differenceLines, findGaps } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside, startOutside } from './outside.mjs';
-import { readConfig } from './config.mjs';
+import { OLD_SYSTEM, readConfig } from './config.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
   featureDirs, gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
@@ -184,7 +184,8 @@ function pick(features, ids, problems) {
 
 // What the person said at setup about running the old system (migration/kit.json):
 // runs, partly, none or unknown.
-export const oldSystem = (root) => readConfig(root)?.oldSystem ?? 'unknown';
+// A hand-edited value the kit does not know counts as unknown.
+export const oldSystem = (root) => { const v = String(readConfig(root)?.oldSystem ?? '').trim().toLowerCase(); return OLD_SYSTEM.includes(v) ? v : 'unknown'; };
 const OLD_SYSTEM_JA = { runs: '動かせる', partly: '一部だけ動かせる', none: '動かせない', unknown: 'まだ分からない' };
 
 // What keeps a feature from running on the new system: [] when it may run.
@@ -563,7 +564,9 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     if (differences.length && !accept) problems.push(`${f.id}: ${differences.length} difference(s) between the old and the new system that the steps do not check (bdd.mjs compare ${f.id}); decide with the person whether each is meant, fix the rest, then run finish --accept-differences`);
     // What gaps finds blocks the end too; a feature that cannot run on the old
     // system at all has no old run to look in.
-    if (oldSystem(root) === 'none' || f.scenarios.some((s) => !excludedOn(s, 'old'))) for (const p of gaps(root, f).problems) problems.push(`gaps: ${p}`);
+    // A feature with nothing to run on the old system has no old run to look in.
+    const nothingOld = f.scenarios.every((s) => excludedOn(s, 'old'));
+    for (const p of gaps(root, f).problems) if (!(nothingOld && p.startsWith(`${f.id}: no run on the old system`))) problems.push(`gaps: ${p}`);
     rows.push({ f, run: nwRun?.run ?? null, passed, onNew: onNew.length, differences, open: Object.keys(nwRun?.open ?? {}) });
   }
   // One run for all: a feature built later must not have broken an earlier one.
@@ -577,6 +580,12 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
       if (ddlResult.code !== 0) problems.push(...(ddlResult.problems ?? []).map((x) => `ddl: ${x}`));
     }
   }
+  // Sign-in swapped for the tests: each way says how it stays off in production.
+  const signIns = tableRows(readFile(root, 'migration/design.md') ?? '', /ログインの扱い/).filter((r) => r.some((c) => c.trim()));
+  const hearing = (readFile(root, 'migration/survey/hearing.md') ?? '').replace(/<!--[\s\S]*?-->/g, '').match(/^## ログイン\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] ?? '';
+  const federated = /SSO|SAML|OpenID|OIDC|IdP|Entra|Okta|Azure AD|Active Directory|統合認証|Kerberos|NTLM/i.test(tableRows(hearing, null).map((r) => r.join(' ')).join('\n'));
+  if (federated && !signIns.length) problems.push('survey/hearing.md names SSO, an outside IdP or Windows sign-in, but design.md 「ログインの扱い」 lists no way the tests sign in: write it there (per role, old and new, and how it stays off in production)');
+  for (const r of signIns) if (!String(r[4] ?? '').trim()) problems.push(`design.md 「ログインの扱い」: 「${r[0]}」 does not say how its test sign-in stays off in production (the 本番での無効化 column)`);
   const { deps } = readOutside(root, path.join(root, BDD_DIR));
   const tagged = (tag) => features.flatMap((f) => f.scenarios.filter((s) => s.tags.includes(tag)).map((s) => `- ${s.id} ${s.name}（${f.name}）`));
   const decided = (() => {
@@ -630,7 +639,7 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     ...(rows.some((r) => r.open.length) ? ['## 新しいシステムのために書いたテストの部品', '', '次のファイルは、新しいシステムに合わせて書いたもので、合意の後も変えられます。翻訳だけをしているか、人が読んで確かめてください。', '', ...[...new Set(rows.flatMap((r) => r.open))].map((x) => `- tests/bdd/${x}`), ''] : []),
     ...(() => {
       // Sign-in switches for the tests must be off in production: the person checks each.
-      const rows = tableRows(readFile(root, 'migration/design.md') ?? '', /ログインの扱い/).filter((r) => r.some((c) => c.trim()));
+      const rows = signIns;
       return rows.length ? ['## テストのためのログインの差し替え', '', 'design.md「ログインの扱い」のとおりです。テストのときだけの差し替えが、本番で無効になっていることを人が確かめてください。', '', '| 利用者（役割） | 元でのログイン | 新でのログイン | 環境変数 | 本番での無効化 |', '|---|---|---|---|---|', ...rows.map((r) => `| ${r.slice(0, 5).join(' | ')} |`), ''] : [];
     })(),
     '## 決めたこと（plan.md）',

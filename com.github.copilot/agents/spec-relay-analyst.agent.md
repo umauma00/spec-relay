@@ -25,6 +25,10 @@ Japanese Gherkin).
 
 ## Survey
 
+- Read `migration/survey/hearing.md` and `oldSystem` in `migration/kit.json`
+  first: what the person said about running the old system, its outside
+  systems, how users sign in and what cannot be read. Write in your files
+  where the code agrees with it and where it does not.
 - Entry points are every place a user or another system touches the old
   system: pages and routes, forms posted to, API handlers, scheduled jobs
   (cron, Task Scheduler, framework schedulers), mail and file readers, reports

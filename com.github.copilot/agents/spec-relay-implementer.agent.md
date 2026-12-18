@@ -43,8 +43,9 @@ without changing it (with why).
   context, user })`, the way design.md ログインの扱い says. With SSO, an
   outside IdP or Windows sign-in, build the test-only way in (a test profile
   or setting that signs in a fixed user with the same roles) so that it is
-  off unless the test settings turn it on, and say in your report how it
-  stays off in production. Never weaken the real sign-in for it.
+  off unless the test settings turn it on (the setting is in no production
+  configuration file or image), and say in your report how it stays off in
+  production. Never weaken the real sign-in for it.
 - **What the steps do not check counts too.** When the task gives you the
   differences `check` or `compare` found (other screens, other requests, other
   data changes than the old system), make the new system do what the old one
