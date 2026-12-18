@@ -347,6 +347,8 @@ export function checkSetup(ctx) {
   }
   const tool = toolchainFor(String(config.targetLanguage || ''));
   if (tool) results.push(checkToolchain(ctx, tool));
+  const efforts = checkEfforts(ctx);
+  if (efforts) results.push(efforts);
   results.push(checkTrialRecord(ctx));
   return results;
 }
@@ -382,6 +384,21 @@ export function trialRun(ctx) {
   const mine = Object.keys(runs).filter((key) => key.split('/')[0] === ctx.machine).map((key) => runs[key]);
   if (ctx.client) return mine.find((run) => run.client === ctx.client) || (mine.length ? { otherClient: mine[0].client } : null);
   return mine[0] || null;
+}
+
+// Efforts Copilot knows (config.mjs EFFORTS). setup.mjs refuses others; this
+// catches a hand-edited kit.json before the value goes to every call.
+const EFFORT_NAMES = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'session'];
+
+export function checkEfforts(ctx) {
+  const { efforts } = configModels(ctx);
+  const odd = ROLES.filter((r) => EFFORT_NAMES.indexOf(efforts[r]) < 0);
+  if (!odd.length) return null;
+  return {
+    id: 'efforts', level: 'warn',
+    message: ctx.t(`migration/kit.json の effort に Copilot が知らない値があります（${odd.map((r) => `${r}: ${efforts[r]}`).join(', ')}）。`, `migration/kit.json has an effort Copilot does not know (${odd.map((r) => `${r}: ${efforts[r]}`).join(', ')}).`),
+    fix: ctx.t(`導入スクリプトを \`--${odd[0]}-effort high\`（または ${EFFORT_NAMES.join('・')}）を付けて実行し直してください。`, `Run setup again with \`--${odd[0]}-effort high\` (or one of ${EFFORT_NAMES.join(', ')}).`),
+  };
 }
 
 function checkTrialRecord(ctx) {

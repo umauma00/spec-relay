@@ -158,10 +158,28 @@ test('the reviewer: the checkpoints of the skill, a clean context, one review fi
     assert.ok(skill.includes(`\`${file}\``), file);
   }
   assert.match(skill, /Start a new reviewer task for every review and every recheck/);
+  // Each step starts its review, and a recheck has its own file name.
+  for (const phrase of [/one reviewer task reviews the survey files, plan\.md and the questions together/, /One reviewer task then reviews the draft against the survey/,
+    /\*\*Checker and reviewer tasks\*\*, at the same time/, /start one reviewer task for the stuck review/, /reviewer's stuck review \(`migration\/\.work\/<ID>\/review-stuck-new\.md`\) comes before the third/,
+    /one reviewer task reviews the feature's new code/, /start one recheck reviewer \(`review-new-2\.md`\)/, /`-2` before `\.md` \(`review-new-2\.md`, `survey-2\.md`\)/]) {
+    assert.match(skill, phrase);
+  }
   assert.match(skill, /Never give it the writer's report, your summary or what you expect it to find/);
   // The model and the effort go with every call, and a refused model is never swapped silently.
   assert.match(skill, /set the subagent tool's model to the role's `models` value and its reasoning effort to the role's `efforts` value/);
   assert.match(skill, /Never swap one silently/);
   // The reviewer judges, it does not write the work.
   assert.match(agent.replace(/\s+/g, ' '), /Never change the work you review/);
+});
+
+test('doctor knows the same efforts as setup', async () => {
+  const config = await import('../scripts/config.mjs');
+  const doctor = await import('../scripts/doctor.mjs');
+  const ctx = (efforts) => ({ config: { efforts }, t: (ja, en) => en });
+  assert.equal(doctor.checkEfforts(ctx({})), null);
+  for (const effort of [...config.EFFORTS, 'session']) assert.equal(doctor.checkEfforts(ctx({ reviewer: effort })), null, effort);
+  const odd = doctor.checkEfforts(ctx({ checker: 'Turbo' }));
+  assert.equal(odd.level, 'warn');
+  assert.match(odd.message, /checker: turbo/);
+  assert.match(odd.fix, /--checker-effort high/);
 });

@@ -103,7 +103,7 @@ test('the efforts: session, the reviewer high, one for all, one per role', () =>
   assert.throws(() => settings(opts(['--reviewer-effort', 'extreme']), null), /--reviewer-effort must be one of none, minimal, low, medium, high, xhigh, max or session/);
 });
 
-test('a later run changes only what it names: a model of one role, without installing again', () => {
+test('a later run changes only what it names: a model of one role', () => {
   const dir = tempDir();
   assert.equal(run(dir, [...BASE, '--skip-install', '--apply']), 0);
   // kit.json made before 0.97.0: no reviewer, no efforts.
@@ -201,10 +201,25 @@ test('setup --apply does not run npm ci again when tests/bdd already has what it
     have[key] = { version: value.version };
   }
   write(dir, 'tests/bdd/node_modules/.package-lock.json', JSON.stringify({ packages: have }));
-  // No --skip-install: an npm ci would fail here (no network, a fake node_modules); it must not start.
+  // npm ci deletes node_modules first: this file survives only if it did not run.
+  write(dir, 'tests/bdd/node_modules/sentinel.txt', 'kept');
+  // No --skip-install.
   const { code, text } = output(() => main(['--target', dir, '--reviewer-model', 'claude-opus-5.5', '--apply']));
   assert.equal(code, 0, text);
   assert.match(text, /npm ci was not run again/);
   assert.match(text, /reviewer claude-opus-5\.5 \/ high/);
   assert.equal(readConfig(dir).models.reviewer, 'claude-opus-5.5');
+  assert.equal(read(dir, 'tests/bdd/node_modules/sentinel.txt'), 'kept');
+});
+
+test('a bad value from a hand-edited kit.json is named there, not as a flag', () => {
+  const dir = tempDir();
+  assert.equal(run(dir, [...BASE, '--apply']), 0);
+  const file = path.join(dir, 'migration/kit.json');
+  const saved = JSON.parse(read(dir, 'migration/kit.json'));
+  saved.efforts.analyst = 'banana';
+  fs.writeFileSync(file, JSON.stringify(saved));
+  assert.throws(() => settings(parseArgs(['--target', dir])), /migration\/kit\.json efforts\.analyst must be one of/);
+  assert.throws(() => settings(parseArgs(['--target', dir, '--analyst-effort', 'banana'])), /--analyst-effort must be one of/);
+  assert.equal(settings(parseArgs(['--target', dir, '--subagent-effort', 'low'])).efforts.analyst, 'low');
 });

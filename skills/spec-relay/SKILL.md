@@ -177,7 +177,9 @@ of a feature starts only after its agreement.
      recommend `session` for the analyst and the implementer, and for the
      reviewer and the checker a model of another family than this session's
      at effort `high`, for a second opinion; name the models the person's
-     plan offers when they said which, else say what `session` means). For
+     plan offers when they said which, else say what `session` means; when
+     the model picker of this session shows Auto, say that the subagent
+     models may then be ignored and recommend picking a model). For
      the number at once, recommend the limit of
      the person's Copilot plan when they said it (2 on Free, 4 on Pro or
      Pro+, 8 on Max, 16 on Business, 32 on Enterprise or usage-based
@@ -200,9 +202,10 @@ of a feature starts only after its agreement.
 4. Run `node "<kit>/scripts/setup.mjs" --target . --source-language "..."
    --target-language "..." --source-root "..." --target-root "..."
    --language ja --parallel <n> --old-system <runs|partly|none|unknown>`
-   with the models and efforts the person chose (`--subagent-model`,
-   `--reviewer-model "<model>"`, `--reviewer-effort high`, and the like; leave
-   out what stays `session`) without `--apply`
+   with every model and effort the person chose that differs from the
+   defaults (`session` everywhere, except the reviewer's effort `high`):
+   `--subagent-model`, `--reviewer-model "<model>"`, `--reviewer-effort
+   session` and the like, without `--apply`
    and read its plan. The settings question already said what setup does
    (it creates `migration/` and `tests/bdd/` and installs the test tools), so
    when the plan holds no surprise (a `note`, a file it keeps), run it again
@@ -334,9 +337,9 @@ reasoning effort of each subagent role are in `migration/kit.json`
   or the subagent's row shows another model than the one asked for (Copilot
   CLI shows it in the task list and `/tasks`), tell the person once, run the
   task on `session` only if they agree, and suggest setting the role to a
-  model their plan offers. When this session's model is Auto (or Copilot
-  Fusion), the subagents may run on what Auto picked instead: if you can
-  tell, say so when the person chose models for the subagents.
+  model their plan offers. When this session's model is Auto, Copilot CLI
+  runs the subagents on the model Auto picked, whatever their role's model
+  says (the setup question warns about it).
 - **Where it works.** Copilot CLI documents the model and the effort named
   in the call. In VS Code (Copilot harness) and the Copilot app a model or
   effort named in the call is not documented, so it may be ignored: compare
@@ -380,16 +383,17 @@ next reader will.
   `migration/.work/<ID>/review-scenarios.md`,
   `migration/.work/<ID>/review-new.md`,
   `migration/.work/<ID>/review-stuck-old.md` and
-  `migration/.work/<ID>/review-stuck-new.md`; a recheck adds `-2` (and names
-  the earlier file).
+  `migration/.work/<ID>/review-stuck-new.md`. A recheck writes the same
+  name with `-2` before `.md` (`review-new-2.md`, `survey-2.md`) and is
+  given the earlier file.
 - **Acting on it.** Give every `必須` and `推奨` finding to one fix task of
   the role that wrote the work (analyst or implementer), except those marked
   `人に確認` and those that would change a person's decision: those you put
   to the person, with the reviewer's evidence and your recommendation (Asking
   the person). Then start one new reviewer to recheck what changed: one
-  recheck per checkpoint. A `必須` finding still open after it goes to the
-  person; open `推奨` findings are listed to the person in one line and do
-  not hold the work up. When you show the work to the person, say in one
+  recheck per checkpoint. Every `必須` finding the recheck lists, still open
+  or new, goes to the person; its `推奨` findings are listed to the person in
+  one line and do not hold the work up. When you show the work to the person, say in one
   line what the review found and what was fixed.
 - **A stuck review that blames an agreed scenario** (step 6): only the
   person can decide to change it; tell them, with the evidence, and run
@@ -590,8 +594,9 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    support, steps that check nothing. Give the reviewer the feature folder,
    the step file, glossary.md and lessons.md for the scenario review
    (`migration/.work/<ID>/review-scenarios.md`). Give the findings of both
-   to one analyst fix task, then have each recheck what changed. After two
-   rounds on the same finding, put it to the person.
+   to one analyst fix task, then have each recheck what changed (the
+   reviewer once, `review-scenarios-2.md`). After two checker rounds on the
+   same finding, put it to the person.
 
 ## 4. Run on the old system
 
@@ -728,7 +733,9 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    code (implementation review: the module, `adapters/new.mjs`,
    `paths.json`, design.md, lessons.md and the old code behind the entry
    points; `migration/.work/<ID>/review-new.md`). Give its findings to one
-   implementer fix task and run new again.
+   implementer fix task, run new again until every scenario passes, then
+   start one recheck reviewer (`review-new-2.md`) as Reviews at the
+   checkpoints says.
 3. Run `node "<kit>/scripts/bdd.mjs" check <ID>`. It names
    `adapters/new.mjs` and `paths.json` every time: show the person their
    current content in a few lines (an adapter only translates where data is;
@@ -809,8 +816,12 @@ would no longer be a checked specification and offer what the kit allows
 
 After a compaction or in a new session: re-read this skill, run the
 environment check, run `node "<kit>/scripts/bdd.mjs" status`, read
-lessons.md, and continue with the first step it names. Before you start or
-skip a review of Reviews at the checkpoints, look for its review file under
-`migration/.work/`: a checkpoint whose file is missing (another machine, a
-cleaned folder) is reviewed. Tell the person in one or two lines where the
+lessons.md, and continue with the first step it names. When that step has a
+review checkpoint (the survey before its questions, the design before its
+choices, the current feature's step 3 or step 6), look for its review file
+and its `-2` recheck under `migration/.work/`. A missing file (another
+machine, a cleaned folder) means that review still has to run, unless the
+person said to skip it; when you cannot tell whether its fixes were made,
+run the recheck. Never review again a step `status` shows as passed, and
+never a checkpoint of an agreed or done feature. Tell the person in one or two lines where the
 migration stands.

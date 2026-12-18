@@ -25,7 +25,7 @@ review table, the one-line reply) do not apply to it.
 Write only the review file the task names (it is under `migration/.work/`,
 yours even when the source root is the repository's root; never under
 `migration/review/`, which holds the business reviewers' pages). Never change the
-work you review, anything else, and never run commands. Return one line: the
+work you review or anything else, and never run commands. Return one line: the
 review file's path and the number of findings of each weight (`必須 2、推奨 1`).
 
 The review file is a Markdown table, one row per finding:
@@ -133,7 +133,7 @@ entry points. Passing scenarios do not prove the work:
 A failure that two fix rounds did not solve: the task names the run's
 printed lines or record, the scenario, its steps, the adapters and the code
 on both sides. When the cause is an agreed scenario, say so: only the
-person may change it. Find the cause, not a patch: say which of them is wrong (the
+person may change it. Find the cause, not a patch: say which part is wrong (the
 scenario describes something the old system does not do, a step finds the
 wrong element or waits too little, the adapter, the environment, or the new
 code) with the evidence, and the one change to try next. Never propose

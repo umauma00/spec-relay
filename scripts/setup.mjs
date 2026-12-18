@@ -111,9 +111,11 @@ export function settings(opts, existing = readConfig(opts.target)) {
   out.oldSystem = String(out.oldSystem).trim().toLowerCase();
   if (!OLD_SYSTEM.includes(out.oldSystem)) throw new UsageError(`--old-system must be one of ${OLD_SYSTEM.join(', ')}`);
   for (const role of ROLES) {
-    if (!/^[^\r\n#{}"'`]{1,80}$/.test(out.models[role])) throw new UsageError(`--${role}-model must be a model name on one line, or "session"`);
+    // A value the person did not give now came from a hand-edited kit.json: name it there.
+    const where = (kind, flag) => (g[`${role}${kind}`] ?? g[`subagent${kind}`]) !== undefined ? `--${flag}` : `${CONFIG} ${kind.toLowerCase()}s.${role}`;
+    if (!/^[^\r\n#{}"'`]{1,80}$/.test(out.models[role])) throw new UsageError(`${where('Model', `${role}-model`)} must be a model name on one line, or "session"`);
     out.efforts[role] = String(out.efforts[role]).trim().toLowerCase();
-    if (![...EFFORTS, 'session'].includes(out.efforts[role])) throw new UsageError(`--${role}-effort must be one of ${EFFORTS.join(', ')} or session`);
+    if (![...EFFORTS, 'session'].includes(out.efforts[role])) throw new UsageError(`${where('Effort', `${role}-effort`)} must be one of ${EFFORTS.join(', ')} or session`);
   }
   for (const key of ['sourceRoot', 'targetRoot']) {
     const flag = key === 'sourceRoot' ? '--source-root' : '--target-root';
