@@ -782,10 +782,16 @@ export const searchedEnough = (text) => {
 };
 // Every question carries the answer the survey points to (推奨), why (理由) and where it was seen (根拠).
 // 推奨 なし is allowed only when nothing in the code or the survey leans either way, said in 理由.
-const NO_ADVICE = /^[（(]?(?:推奨)?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a)[)）]?[。.]?$/i;
-const PLACEHOLDER = /^[（(][^）)]*[)）]$/;
-const filled = (text) => { const t = String(text ?? '').trim(); return Boolean(t) && !PLACEHOLDER.test(t); };
-export const hasRecommendation = (q) => filled(q?.recommendation) && !NO_ADVICE.test(String(q.recommendation).replace(/[*_]/g, '').trim());
+// 推奨 なし, alone or with a note (「なし：材料がない」「なし（…）」); 「なしのまま」 is an answer.
+const NO_ADVICE = /^[（(]?(?:推奨)?(?:なし|無し|特になし|ない|分からない|わからない|不明|判断できない|none|n\/a)(?:$|[)）：:。.、,（(\s—-])/i;
+// The kit's own placeholders count as nothing written.
+const PLACEHOLDER = /^[（(](?:例|未回答|未記入)[)）]$/;
+const plainCell = (text) => String(text ?? '').replace(/[*_]/g, '').trim();
+const filled = (text) => { const t = plainCell(text); return Boolean(t) && !PLACEHOLDER.test(t); };
+export const noAdvice = (q) => filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
+export const hasRecommendation = (q) => filled(q?.recommendation) && !noAdvice(q);
+// 根拠 of a question may also name a survey file (.md) or a scenario (.feature).
+const ADVICE_LOCATION = new RegExp(`${LOCATION.source}|[\\w-]+\\.(?:md|feature)\\b`);
 export function adviceProblems(questions, where) {
   const problems = [];
   const name = (list) => `${list.map((q) => q.heading).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
@@ -793,37 +799,56 @@ export function adviceProblems(questions, where) {
   if (blank.length) problems.push(`${where} without 「- **推奨**：」: ${name(blank)}; recommend the answer the survey and the code point to, with 理由 and 根拠 (推奨 なし only when nothing leans either way, and 理由 says why)`);
   const why = questions.filter((q) => filled(q.recommendation) && !filled(q.reason));
   if (why.length) problems.push(`${where} without 「- **理由**：」 for its 推奨: ${name(why)}; say why, from what the survey found`);
-  const source = questions.filter((q) => hasRecommendation(q) && !LOCATION.test(String(q.evidence ?? '')));
+  const source = questions.filter((q) => hasRecommendation(q) && !ADVICE_LOCATION.test(String(q.evidence ?? '')));
   if (source.length) problems.push(`${where} whose 「- **根拠**：」 names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
+  const kind = questions.filter((q) => !plainKey(q.category) && !plainKey(String(q.heading ?? '').replace(/^[QDR]\d+/, '').split(/[：:]/)[0]));
+  if (kind.length) problems.push(`${where} without 「- **分類**：」: ${name(kind)}`);
   return problems;
 }
 // The kit's table of recommendations (skills/spec-relay/recommendations.md): the same evidence gives the
 // same recommendation. A question of a 分類 the table covers starts its 理由 with 決まり <番号>：,
 // 決まりから外す（<番号>）： or 決まりなし：.
-export function recommendationRules() {
-  let text = '';
-  try { text = fs.readFileSync(path.join(KIT, 'skills', 'spec-relay', 'recommendations.md'), 'utf8'); } catch { return []; }
-  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /^#\s*推奨の決まり/).map(([id, category, when, recommendation]) => ({ id: plainKey(id), category: plainKey(category), when, recommendation })).filter((r) => r.id && r.category);
+export const RULES_FILE = path.join(KIT, 'skills', 'spec-relay', 'recommendations.md');
+export function recommendationRules(file = RULES_FILE) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /^#\s*推奨の決まり/).map(([id, category, when, recommendation]) => ({ id: plainKey(id), category: plainKey(category), when, recommendation: String(recommendation ?? '') })).filter((r) => r.id && r.category);
 }
-const RULE_CITED = /^(?:決まりなし[：:]|決まりから外す[（(](?<off>[^）)]+)[)）][：:]?|決まり[：:]?(?<id>[^：:（()）、。\s]+)[：:])/;
+const RULE_CITED = /^(?:決まりなし[：:]|決まりから外す[（(](?<off>[^）)]+)[)）][：:]?|決まり[：:]?(?<id>[^：:（()）。\s]+)[：:])/;
+// The 段階 and @tags of a rule's recommendation; the question recommends the same.
+const ruleTokens = (text) => String(text ?? '').normalize('NFKC').match(/段階\s*[1-4]|@[^\s、。，,（()）]+/g)?.map((t) => t.replace(/\s/g, '')) ?? [];
 export function ruleProblems(questions, where, rules = recommendationRules()) {
+  if (!rules?.length) return [`the kit's ${path.relative(KIT, RULES_FILE).replace(/\\/g, '/')} is missing or empty: reinstall the kit`];
   const categories = new Set(rules.map((r) => r.category));
   const ids = new Map(rules.map((r) => [r.id, r]));
-  const covered = (q) => [...categories].find((c) => plainKey(q.category).includes(c));
+  // The 分類 field, or the heading's 「### Q1 <分類>：」 when it is empty; a 分類 may name several, split by 、・/ and parentheses.
+  const kinds = (q) => {
+    const raw = String(q.category ?? '').trim() || String(q.heading ?? '').replace(/^[QDR]\d+\s*/, '').split(/[：:]/)[0];
+    return raw.normalize('NFKC').split(/[、,・/（）()]/).map(plainKey).filter((k) => categories.has(k));
+  };
   const uncited = [];
   const unknown = [];
+  const mismatch = [];
   for (const q of questions) {
-    const category = covered(q);
-    if (!category) continue;
+    const mine = kinds(q);
+    if (!mine.length) continue;
     const m = plainKey(q.reason).match(RULE_CITED);
     if (!m) { uncited.push(q); continue; }
-    const id = m.groups.id ?? m.groups.off;
-    if (id && ids.get(id)?.category !== category) unknown.push(`${q.heading} (${id})`);
+    const cited = (m.groups.id ?? m.groups.off ?? '').split(/[、,]/).filter(Boolean);
+    const bad = cited.filter((id) => !mine.includes(ids.get(id)?.category));
+    if (bad.length) { unknown.push(`${q.heading} (${bad.join(', ')})`); continue; }
+    // Following a rule (not leaving it) means its 段階 or tag is the recommendation's too.
+    if (m.groups.id) {
+      const have = new Set(ruleTokens(q.recommendation));
+      const want = cited.flatMap((id) => ruleTokens(ids.get(id).recommendation));
+      if (want.length && !want.some((t) => have.has(t))) mismatch.push(`${q.heading} (${cited.join(', ')}: ${want.join(' / ')})`);
+    }
   }
   const problems = [];
   const name = (list) => `${list.map((q) => q.heading ?? q).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
   if (uncited.length) problems.push(`${where}: 理由 does not start with 決まり <番号>：, 決まりから外す（<番号>）： or 決まりなし： (the kit's skills/spec-relay/recommendations.md covers its 分類): ${name(uncited)}`);
   if (unknown.length) problems.push(`${where}: 理由 names a rule that the kit's skills/spec-relay/recommendations.md does not have for that 分類: ${name(unknown)}`);
+  if (mismatch.length) problems.push(`${where}: 推奨 does not follow the rule its 理由 names (write the rule's 段階 or tag, or start 理由 with 決まりから外す（<番号>）： and why): ${name(mismatch)}`);
   return problems;
 }
 // The template as copied, of this kit or another: nothing filled in yet.
@@ -1073,16 +1098,22 @@ export function status(root) {
     next = fin?.ok && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
   }
   // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
-  const running = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example);
-  const openRunning = running.filter((q) => unanswered(q.answer));
-  problems.push(...adviceProblems(openRunning, `${QUESTIONS} 「進行中の質問」`), ...ruleProblems(openRunning, `${QUESTIONS} 「進行中の質問」`));
-  const unsearchedRunning = openRunning.filter((q) => !searchedEnough(q.searched));
-  if (unsearchedRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 without a real 「- **探したこと**：」: ${unsearchedRunning.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the runs and the survey before asking`);
-  const waitingList = [
-    ...(steps.survey.approved ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? []),
-    ...(steps.design.approved && !steps.design.changed.length ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? []),
-    ...running,
-  ].filter((q) => !q.example && unanswered(q.answer));
+  // Each is checked before it is shown: a recommendation with its reason and source, the rule, what was searched.
+  const current = (step) => steps[step].approved && !steps[step].changed.length;
+  const sources = [
+    [current('survey') ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? [], 'migration/survey/hearing.md 「調査のあとの質問」'],
+    [current('design') ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? [], 'migration/design.md 「設計の質問」'],
+    [runningQuestions(readFile(root, QUESTIONS)) ?? [], `${QUESTIONS} 「進行中の質問」`],
+  ];
+  const waitingList = [];
+  for (const [list, where] of sources) {
+    const open = list.filter((q) => !q.example && unanswered(q.answer));
+    if (!open.length) continue;
+    waitingList.push(...open);
+    problems.push(...adviceProblems(open, where), ...ruleProblems(open, where));
+    const unsearched = open.filter((q) => !searchedEnough(q.searched));
+    if (unsearched.length) problems.push(`${where} without a real 「- **探したこと**：」: ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the survey and the runs before asking`);
+  }
   const waiting = { questions: waitingList.map((q) => q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
   return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting };
 }

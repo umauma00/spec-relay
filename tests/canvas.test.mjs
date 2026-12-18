@@ -99,6 +99,12 @@ test('the questions page shows each question with its evidence and recommendatio
   const folded = all.indexOf('<details class="answered">');
   assert.ok(folded > all.indexOf('R1 元で確かめられない') && folded < all.indexOf('Q3 順番'), 'answered questions are folded after the open ones');
   assert.match(all, /<summary>答えたもの（1 件）<\/summary>/);
+  // 推奨 なし (with a note) preselects 違う答え and says なし; the send button counts the recommended ones.
+  write(dir, 'migration/questions.md', `# 進行中の質問\n\n## 進行中の質問\n${question(1, '元で確かめられない', 'なし（材料がない）').replace('### Q1', '### R1')}`);
+  const none = pageHtml(dir, 'questions');
+  assert.match(none, /data-heading="R1 元で確かめられない：その1" data-default="other"/);
+  assert.match(none, /<dt>推奨<\/dt><dd>なし<\/dd>/);
+  assert.match(none, /うち推奨どおり \{r\} 件/);
 });
 
 test('the progress page shows the approvals, the features and what comes next', () => {

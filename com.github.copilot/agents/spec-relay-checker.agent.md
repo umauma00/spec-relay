@@ -53,7 +53,9 @@ which, with `path:line`), and one whose 推奨 does not follow from its 根拠
 and 理由, or differs from what the same kind of evidence got in another
 question, or from the row of the kit's `skills/spec-relay/recommendations.md`
 that fits its 根拠 (a wrong rule number, or 「決まりから外す」 whose reason the
-evidence does not support).
+evidence does not support). The kit's own check only sees that 根拠 names
+a file and that the rule number and its 段階 or tag match; whether the
+evidence really says so is yours to check.
 
 ## Feature check
 

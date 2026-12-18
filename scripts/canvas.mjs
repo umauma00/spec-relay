@@ -24,7 +24,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { status, hearingQuestions, designQuestions, runningQuestions, unanswered, hasRecommendation } from './bdd.mjs';
+import { status, hearingQuestions, designQuestions, runningQuestions, unanswered, hasRecommendation, noAdvice } from './bdd.mjs';
 import { readConfig } from './config.mjs';
 
 export const HEARING = 'migration/survey/hearing.md';
@@ -177,12 +177,13 @@ const msg = document.getElementById('msg'); const send = document.getElementById
 const cards = () => [...document.querySelectorAll('.q[data-open]')];
 // The folded answered questions stay as the person left them across the reloads.
 const folded = document.querySelector('details.answered');
-if (folded) { try { const kept = sessionStorage.getItem('spec-relay-answered'); if (kept) folded.open = kept === '1'; folded.addEventListener('toggle', () => { try { sessionStorage.setItem('spec-relay-answered', folded.open ? '1' : '0'); } catch { /* no storage */ } }); } catch { /* no storage */ } }
+const foldKey = 'spec-relay-answered-' + token;
+if (folded && cards().length) { try { const kept = sessionStorage.getItem(foldKey); if (kept) folded.open = kept === '1'; folded.addEventListener('toggle', () => { try { sessionStorage.setItem(foldKey, folded.open ? '1' : '0'); } catch { /* no storage */ } }); } catch { /* no storage */ } }
 const choice = (q) => q.querySelector('input[type=radio]:checked')?.value;
 const ready = (q) => { const c = choice(q); return c && (c !== 'other' || q.querySelector('textarea').value.trim()); };
 // Changed from what the page started with and not sent yet.
 const dirty = () => cards().some((q) => !q.dataset.sent && (choice(q) !== q.dataset.default || q.querySelector('textarea').value.trim()));
-const update = () => { if (!send) return; const n = cards().filter((q) => !q.dataset.sent && ready(q)).length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n) : send.dataset.none; };
+const update = () => { if (!send) return; const going = cards().filter((q) => !q.dataset.sent && ready(q)); const n = going.length; const r = going.filter((q) => choice(q) === 'recommended').length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n).replace('{r}', r) : send.dataset.none; };
 document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') q.querySelector('textarea').hidden = e.target.value === 'recommended'; update(); });
 document.addEventListener('input', update); update();
 let busy = false;
@@ -221,13 +222,13 @@ function questionsHtml(data) {
   const open = data.questions.filter((q) => q.open).length;
   const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-index="${q.index}" data-heading="${esc(q.heading)}" data-default="${hasRecommendation(q) ? 'recommended' : 'other'}"` : ''}>
 <h2><span class="tag">${esc(q.step)}</span>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
-<dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${hasRecommendation(q) ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : `<dt>推奨</dt><dd>なし（コードと調査から、どちらとも言えません）</dd>`}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.searched ? `<dt>探したこと</dt><dd>${inline(q.searched)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
+<dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${hasRecommendation(q) ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : (noAdvice(q) ? `<dt>推奨</dt><dd>なし${q.reason ? '' : '（コードと調査から、どちらとも言えません）'}</dd>` : `<dt>推奨</dt><dd>（未記入）</dd>`)}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.searched ? `<dt>探したこと</dt><dd>${inline(q.searched)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
 ${q.open ? `<fieldset><legend hidden>答え</legend>${hasRecommendation(q) ? `<label><input type="radio" name="a${q.index}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index}" value="other"${hasRecommendation(q) ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="違う答え、または分からないときは分かる人や時期（任意）"${hasRecommendation(q) ? ' hidden' : ''}></textarea>` : ''}
 </section>`;
   return `<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が hearing.md・design.md・questions.md に書きます（この画面はファイルを書きません）。</p>
 ${data.questions.filter((q) => q.open).map((q) => card(q)).join('\n')}
 ${open < data.questions.length ? `<details class="answered"${open ? '' : ' open'}><summary>答えたもの（${data.questions.length - open} 件）</summary>${data.questions.filter((q) => !q.open).map((q) => card(q)).join('\n')}</details>` : ''}
-${open ? `<div class="bar"><button id="send" data-label="答えをチャットに送る（{n} 件）" data-none="送る答えがありません" disabled>答えをチャットに送る</button><span id="msg" role="status"></span></div>` : ''}`;
+${open ? `<div class="bar"><button id="send" data-label="答えをチャットに送る（{n} 件。うち推奨どおり {r} 件）" data-none="送る答えがありません" disabled>答えをチャットに送る</button><span id="msg" role="status"></span></div>` : ''}`;
 }
 
 function progressHtml(data) {
