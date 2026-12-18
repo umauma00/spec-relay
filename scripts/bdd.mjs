@@ -746,10 +746,12 @@ export function oldDdlFiles(root) {
 // that the new system keeps. [{ item, key, behaviour, evidence, searched, none, unknown }]; null without the file.
 export const RUNTIME = 'migration/survey/runtime.md';
 // Only a cell that says nothing else counts as none / unknown: 「なしではなく Redis」 is a behaviour.
-const NONE_CELL = /^[（(]?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a|unknown)[)）]?[。.]?(?:[（(][^）)]*[)）])?$/i;
+// A note in parentheses may give the reason, but not a setting (a name, a path, a number): that is a behaviour.
+const NONE_CELL = /^[（(]?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a|unknown)[)）]?[。.]?(?:[（(][^）)A-Za-z0-9`/\\]*[)）])?$/i;
 const UNKNOWN_CELL = /^[（(]?(?:分からない|わからない|不明|unknown)/i;
 // The name rows are matched by: NFKC, no spaces or backticks, what comes before the first parenthesis.
-export const itemKey = (item) => String(item ?? '').normalize('NFKC').replace(/[`*_\s]/g, '').replace(/\(.*$/, '');
+const plainKey = (text) => String(text ?? '').normalize('NFKC').replace(/[`*_\s]/g, '');
+export const itemKey = (item) => plainKey(item).replace(/\(.*$/, '');
 // The table under a level-2 heading with exactly this title (a ### heading that mentions it does not count).
 function sectionRows(text, title) {
   const plain = String(text ?? '').replace(/<!--[\s\S]*?-->/g, '');
@@ -766,17 +768,19 @@ export function runtimeRows(root) {
   }).filter((r) => r.item);
 }
 // A source location: a path in backticks, a path with a folder, name.ext:line, or a build file by name.
-const LOCATION = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile)\b/;
+const LOCATION = /`[^`]*[./\\][^`]*`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*\.[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|(?:^|[^\w.])\.?[\w-]*\.(?:php|inc|ctp|ya?ml|json|xml|config|ini|properties|conf|env[\w.]*|example|cs|vb|aspx|java|kt|py|rb|js|ts|go|sql|sh|ps1|toml)\b|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile)\b/;
 // What was searched: a term or a path in backticks, a path, or that only a person can know.
 const SEARCHED = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*|人にしか分からない/;
 export const searchedEnough = (text) => {
   const t = String(text ?? '').trim();
   return Boolean(t) && !/^[（(]検索した言葉と場所[)）]$/.test(t) && SEARCHED.test(t);
 };
+// The template as copied, of this kit or another: nothing filled in yet.
+export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return rows !== null && rows.every((r) => !r.behaviour && !r.evidence && !r.searched); };
 export function runtimeProblems(root, questions = []) {
   const rows = runtimeRows(root);
   if (rows === null) return [`${RUNTIME} is missing: copy it from the kit's template (templates/migration/survey/runtime.md) and fill it in from the code`];
-  if (isKitTemplate(root, RUNTIME)) return []; // 「still the kit's template」 says it once
+  if (runtimeUntouched(root)) return [`${RUNTIME} is not filled in yet: write each row from the code and the settings`];
   const problems = [];
   let fixed = [];
   try { fixed = tableRows(fs.readFileSync(path.join(KIT, 'templates', 'migration', 'survey', 'runtime.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, ''), /^#\s*動きを決める設定/).map((r) => String(r[0] ?? '').trim()); } catch { /* no template */ }
@@ -789,17 +793,20 @@ export function runtimeProblems(root, questions = []) {
   if (unproven.length) problems.push(`${RUNTIME}: no 根拠 for ${unproven.map((r) => r.item).join(', ')} (a file in backticks, a path, or name.ext:line)`);
   const unsearched = rows.filter((r) => r.none && !searchedEnough(r.searched));
   if (unsearched.length) problems.push(`${RUNTIME}: なし or 分からない without 探したこと (the words searched in backticks and the folders or files) for ${unsearched.map((r) => r.item).join(', ')}; search the code before saying it is not there`);
-  // What stays unknown after searching is asked: one question that names the row.
-  const asked = (r) => questions.some((q) => itemKey(`${q.heading}${q.question}`).includes(r.key));
-  const unasked = rows.filter((r) => r.unknown && !asked(r));
-  if (unasked.length) problems.push(`${RUNTIME}: 分からない with no question in hearing.md 「調査のあとの質問」 naming it: ${unasked.map((r) => r.item).join(', ')} (ask it, then write the answer back into the row)`);
+  // What stays unknown after searching is asked: a question of 分類 動きを決める設定 that names the row.
+  const about = (r) => questions.filter((q) => plainKey(q.category).includes('動きを決める設定') && r.key.length >= 2 && [plainKey(q.heading), plainKey(q.question)].some((t) => t.includes(r.key)));
+  const unasked = rows.filter((r) => r.unknown && !about(r).length);
+  if (unasked.length) problems.push(`${RUNTIME}: 分からない with no question in hearing.md 「調査のあとの質問」 (分類 動きを決める設定) naming it: ${unasked.map((r) => r.item).join(', ')} (ask it, then write the answer back into the row)`);
+  // An answer the person gave goes back into the row.
+  const unwritten = rows.filter((r) => r.unknown && about(r).some((q) => !unanswered(q.answer) && !/^[（(]?(?:分からない|わからない|不明)/.test(q.answer.trim())));
+  if (unwritten.length) problems.push(`${RUNTIME}: still 分からない though the person answered: ${unwritten.map((r) => r.item).join(', ')} (write the answer into 元の動き, with its source when the code shows it)`);
   return problems;
 }
 // design.md 「横断的な動き」: how the new system keeps each behaviour of runtime.md.
 export function crossCuttingProblems(root) {
   const rows = runtimeRows(root);
   // A survey approved before 0.97.0: no runtime.md, or the template a later setup added.
-  if (rows === null || isKitTemplate(root, RUNTIME)) return [];
+  if (rows === null || runtimeUntouched(root)) return [];
   const kept = rows.filter((r) => r.behaviour && !r.none);
   if (!kept.length) return [];
   const table = sectionRows(readFile(root, 'migration/design.md'), '横断的な動き');
@@ -864,7 +871,7 @@ export function approvalProblems(root, step) {
     let kit = null;
     try { kit = fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { /* not a template */ }
     // A survey without outside systems keeps dependencies.md as it came; the map, the inventory, the plan and the design are never empty.
-    if (kit !== null && kit === text && /(plan|context-map|inventory|design|hearing|runtime)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
+    if (kit !== null && kit === text && /(plan|context-map|inventory|design|hearing)\.md$/.test(rel)) problems.push(`${rel} is still the kit's template; fill it in`);
   }
   if (step === 'survey') {
     if (oldSystem(root) === 'unknown') problems.push('migration/kit.json does not say yet whether the old system can run (oldSystem: unknown): ask the person, then setup.mjs --old-system runs|partly|none --apply');
@@ -877,7 +884,7 @@ export function approvalProblems(root, step) {
     // A survey first approved before 0.97.0 keeps its answered questions as they were.
     const before = readApprovals(root).survey;
     const legacy = Boolean(before) && (before.first ?? before.kit ?? LEGACY) === LEGACY;
-    const runtimeMissing = runtimeRows(root) === null || isKitTemplate(root, RUNTIME);
+    const runtimeMissing = runtimeRows(root) === null || runtimeUntouched(root);
     if (!(legacy && runtimeMissing)) problems.push(...runtimeProblems(root, questions.filter((q) => !q.example)));
     const unsearched = questions.filter((q) => !q.example && !searchedEnough(q.searched) && !(legacy && !unanswered(q.answer)));
     if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without a real 「- **探したこと**：」 (the words searched in backticks and the folders or files, or 人にしか分からない and why): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
@@ -932,7 +939,7 @@ export function approvalState(root, step) {
   if (!a) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
   // A file a later kit's setup added, still its template (runtime.md after 0.97.0), changes nothing that was approved.
-  const added = (rel) => !(rel in a.files) && isKitTemplate(root, rel);
+  const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
   return { approved: true, at: a.at, changed: lockChanges(a.files, now).filter((rel) => !added(rel)) };
 }
 

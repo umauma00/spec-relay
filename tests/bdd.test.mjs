@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -478,6 +478,7 @@ const TEST_DB = '## テスト用のデータベース\n\n| 項目 | 元のシス
 // browser, and the new system started by the kit, once broken and once right.
 // Needs PHP and a browser: Edge on Windows, elsewhere one named by
 // SPEC_RELAY_E2E_CHANNEL (chrome) or SPEC_RELAY_E2E_EXECUTABLE (a path).
+const runtimeProblemsFor = (root, questions) => runtimeProblems(root, questions).join('\n');
 // survey/runtime.md filled in: every row the kit asks for, here none found, each with what was searched.
 const RUNTIME_DONE = (kept = {}) => fs.readFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), 'utf8')
   .replace(/^\| （例）.*\n/gm, '')
@@ -1178,7 +1179,7 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   fs.rmSync(runtime);
   assert.match(problems(), /runtime\.md is missing/);
   fs.copyFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), runtime);
-  assert.match(problems(), /runtime\.md is still the kit's template/);
+  assert.match(problems(), /runtime\.md is not filled in yet/);
   // 「見つからない」 is only said after searching; a behaviour needs its file.
   const filled = RUNTIME_DONE({ セッションの保存先: 'データベース（`cake_sessions`）', 'セッションの有効期限': '管理側 6 時間' });
   write(root, 'migration/survey/runtime.md', filled.replace('「キャッシュ」の設定を old/ で検索', '').replace('`old/config.php:3`', 'コード'));
@@ -1191,15 +1192,20 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | なしではなく Redis に 2 時間 |').replace('| メールの送り方 | なし | | 「メールの送り方」の設定を old/ で検索 |', '| メールの送り方 | なし | | 検索した |'));
   assert.match(problems(), /no 根拠 for キャッシュ/);
   assert.match(problems(), /without 探したこと .* for メールの送り方/);
-  for (const [evidence, ok] of [['`web.config`', true], ['application.properties:12', true], ['Dockerfile', true], ['app/Config/core.php', true], ['24/7', false], ['e.g. 確認済み', false], ['Spring Boot 3.2', false]]) {
+  write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | なし（file に保存） |'));
+  assert.match(problems(), /no 根拠 for キャッシュ/, 'a note naming a setting is a behaviour');
+  for (const [evidence, ok] of [['`web.config`', true], ['application.properties:12', true], ['Dockerfile', true], ['app/Config/core.php', true], ['24/7', false], ['e.g. 確認済み', false], ['Spring Boot 3.2', false], ['docker-compose.yml', true], ['web.config の sessionState', true], ['.env.example', true], ['Gemfile', true], ['`Redis`', false], ['Redis/Memcached', false]]) {
     write(root, 'migration/survey/runtime.md', filled.replace('`old/config.php:3`', evidence));
     assert.equal(/no 根拠/.test(problems()), !ok, evidence);
   }
   // What stays 分からない after searching is asked, by name.
   write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | 分からない |'));
   assert.match(problems(), /分からない with no question .* naming it: キャッシュ/);
-  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}\n### Q1 そのほか：キャッシュ\n\n- **分類**：そのほか\n- **質問**：キャッシュは使っていますか。\n- **根拠**：\`old/\`\n- **推奨**：使っていない\n- **理由**：設定がない\n- **探したこと**：\`cache\` を old/ で検索\n- **答え**：推奨どおり：使っていない\n`);
+  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}\n### Q1 動きを決める設定：キャッシュ\n\n- **分類**：動きを決める設定\n- **質問**：キャッシュは使っていますか。\n- **根拠**：\`old/\`\n- **推奨**：使っていない\n- **理由**：設定がない\n- **探したこと**：\`cache\` を old/ で検索\n- **答え**：推奨どおり：使っていない\n`);
   assert.doesNotMatch(problems(), /分からない with no question/);
+  assert.match(problems(), /still 分からない though the person answered: キャッシュ/);
+  // A question of another kind that mentions the word does not count; a note naming a setting is a behaviour.
+  assert.match(runtimeProblemsFor(root, [{ heading: 'Q9 外部のシステム：キャッシュのサーバー', category: '外部のシステム', question: '', answer: null }]), /分からない with no question/);
   write(root, 'migration/survey/runtime.md', filled);
   assert.equal(approve(root, 'survey', quietly).code, 0);
   // The design keeps every behaviour the survey found, row by row.
@@ -1237,6 +1243,11 @@ test('a survey first approved before 0.97.0 is approved again without runtime.md
   // A new question still needs what was searched; a survey without that old approval needs runtime.md.
   write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}${old.replace('Q1', 'Q2').replace('推奨どおり：段階4', '（未回答）')}`);
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /without a real 「- \*\*探したこと\*\*：」 .*: Q2/);
+  // Setup of a later kit puts the template in: still not asked for.
+  write(root, 'migration/survey/hearing.md', fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8').replace(/\n### Q2[\s\S]*$/, ''));
+  fs.copyFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), path.join(root, 'migration/survey/runtime.md'));
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  fs.rmSync(path.join(root, 'migration/survey/runtime.md'));
   fs.rmSync(path.join(root, 'migration/approvals.json'));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /runtime\.md is missing/);
 });

@@ -259,10 +259,15 @@ so that they can answer in one step.
    What the old system does is not a choice: the new system keeps it without
    asking (2. Target design, 横断的な動き); ask only what the code cannot
    settle (a business intent, the day of the switch, a change the person
-   may want). Never ask in the chat a question that is not a numbered
-   question in hearing.md or design.md (the two setup questions aside): a
-   question that comes up later goes into design.md 「設計の質問」 and is
-   asked with the others still open, at once.
+   may want). A question about what the old system does or how to build
+   the new one is never asked in the chat on its own: it is a numbered
+   question in hearing.md or design.md, asked with the others still open,
+   at once. One that comes up after the design was approved goes into
+   design.md 「設計の質問」 too; the design then shows as changed, and the
+   person approves it again after the answer (`bdd.mjs approve design`).
+   The asks of running the work stay as this procedure gives them (setup,
+   starting the test copy, a tag the person decides, the review, approvals,
+   differences at the finish).
 6. **Many questions at once** (the questions after the survey, and those of
    design.md 「設計の質問」; never one by one as they come up). Show them
    all in one message, numbered as in the file (Q1, Q2, ...), one or two
