@@ -99,7 +99,7 @@ node <kit>/scripts/bdd.mjs status               # 調査・設計の承認と、
 node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ：合意を退けて（agreed-<日時>.json に残す）やり直す
 ```
 
-- `run` は Playwright を1並列・再試行なしで動かします。`--reset` のコマンドは、シナリオごとに実行の前に、移行するリポジトリのフォルダーで動きます（Windows では PowerShell）。`--feature ID` で機能を絞れます。この PC 以外のアドレスは拒否します（人がテスト用と言ったものだけ、`--allow-host` で明示して通します）。失敗したときは `--start` の出力の末尾を `migration/.work/<old|new>-system.log` に残します。
+- `run` は Playwright を1並列・再試行なしで動かします。`--reset` のコマンドは、シナリオごとに実行の前に、移行するリポジトリのフォルダーで動きます（Windows では PowerShell）。そのコマンドは、キットが作ったテスト用のデータベース（名前が `_spec_relay` で終わり、印のあるもの）だけを戻します（[DATABASE.md](DATABASE.md)「テスト用のデータベース」）。`--feature ID` で機能を絞れます。この PC 以外のアドレスは拒否します（人がテスト用と言ったものだけ、`--allow-host` で明示して通します）。失敗したときは `--start` の出力の末尾を `migration/.work/<old|new>-system.log` に残します。
 - 元のシステムで失敗したら、**誤っているのはシナリオかステップです。** 元のシステムは直しません。
 - `review` は、元のシステムで実行するシナリオがすべて、今の文面と今の `tests/bdd/` のまま通っていないと作りません（`--draft` で下書きとして作れます）。
 - `run new` は、合意がなく、合意の後にシナリオが変わり、または元のシステムでの最後の実行の後に `tests/bdd/` が変わっていると止まります。

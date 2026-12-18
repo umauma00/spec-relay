@@ -115,6 +115,7 @@ export function checkKit(ctx) {
     'skills/spec-relay/SKILL.md',
     ...['plan.md', 'design.md', 'survey/inventory.md'].map((f) => `templates/migration/${f}`),
     ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs'].map((f) => `templates/bdd/${f}`),
+    ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/postgresql/${f}`),
   ];
   const missing = needed.filter((rel) => !ctx.exists(path.join(ctx.kitRoot, rel)));
   if (!missing.length) return { id: 'kit', level: 'ok', message: `spec-relay ${ctx.kitVersion} (${ctx.kitRoot})` };
@@ -415,7 +416,7 @@ function checkTrialRecord(ctx) {
   const saved = record.models && typeof record.models === 'object' ? record.models : {};
   const fresh = ROLES.filter((r) => !(r in saved));
   if (fresh.length) return again(ctx.t(`新しいサブエージェント（${fresh.join(', ')}）をまだ試運転していません。`, `the new subagent role (${fresh.join(', ')}) has not run the trial yet.`));
-  // A record made before 0.97.0 has no efforts: they were not chosen then (session).
+  // A record made before 0.98.0 has no efforts: they were not chosen then (session).
   const changed = ROLES.filter((r) => saved[r] !== models[r] || ((record.efforts || {})[r] || 'session') !== efforts[r]);
   if (changed.length) return again(ctx.t(`試運転のあとでモデルか effort の設定が変わりました（${changed.join(', ')}）。`, `the model or effort settings changed since the trial (${changed.join(', ')}).`));
   return { id: 'trial', level: 'ok', message: ctx.t(`サブエージェントの試運転は済んでいます（${record.date}、${record.client || 'アプリ不明'}）。`, `the subagent trial passed (${record.date}, ${record.client || 'client unknown'}).`) };

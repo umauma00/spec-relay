@@ -45,7 +45,7 @@ export function readConfig(root) {
 }
 
 // The settings with a model and an effort for every role: what kit.json holds,
-// the defaults for what it lacks (a kit.json made before 0.97.0 has no
+// the defaults for what it lacks (a kit.json made before 0.98.0 has no
 // reviewer and no efforts). A value that is not text counts as missing.
 export function withRoles(config) {
   const fill = (saved, defaults) => Object.fromEntries(ROLES.map((role) => {

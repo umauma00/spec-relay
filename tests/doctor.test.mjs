@@ -313,9 +313,9 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   assert.equal(await trial(['--client', 'cli']), 'warn');
 });
 
-// A repository set up before 0.97.0: kit.json and the trial record
+// A repository set up before 0.98.0: kit.json and the trial record
 // have no reviewer and no efforts. The new role must run the trial once.
-test('a trial made before 0.97.0 asks for the new reviewer once', async () => {
+test('a trial made before 0.98.0 asks for the new reviewer once', async () => {
   const dir = setUpRepo(SETUP);
   installed(dir);
   const config = path.join(dir, 'migration/kit.json');

@@ -106,7 +106,7 @@ test('the efforts: session, the reviewer high, one for all, one per role', () =>
 test('a later run changes only what it names: a model of one role', () => {
   const dir = tempDir();
   assert.equal(run(dir, [...BASE, '--skip-install', '--apply']), 0);
-  // kit.json made before 0.97.0: no reviewer, no efforts.
+  // kit.json made before 0.98.0: no reviewer, no efforts.
   const file = path.join(dir, 'migration/kit.json');
   const old = JSON.parse(read(dir, 'migration/kit.json'));
   delete old.efforts;

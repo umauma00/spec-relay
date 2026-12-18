@@ -85,7 +85,27 @@ and reset commands of 動かし方 are one PowerShell command each (no `;`, `|`,
 steps or a SQL file fed to a client go into a script the command calls
 (`& ./migration/scripts/reset-old.ps1`), which you write when the task gives
 you its path; inside it a SQL file is fed as `Get-Content -Raw reset.sql |
-mysql ...`, never with `<`. The new system's scripts live under the target
+mysql ...`, never with `<`. The test database is the kit's own (design.md
+テスト用のデータベース, the kit's docs/DATABASE.md): a new database whose
+name ends with `_spec_relay`; the create script puts in the mark
+(`spec_relay_owner`) and loads the tables and the initial data, and the reset
+script checks the name and the mark (again inside the transaction that
+empties the tables) and stops before changing anything when either is
+missing; it keeps migration history tables and resets the sequences. Never write a script that empties, drops or resets a
+database the kit did not create, and never ask anyone for a reset procedure.
+Use what the repository already has and build only what is missing: when it
+has its own way to build or reset a database (a migration tool's
+fresh-and-seed command, a fixture loader, an init script), the scripts call
+that, following the kit's docs/DATABASE.md リポジトリの仕組みを呼ぶとき:
+both checks before the call, the target passed as an argument or a process
+environment variable and confirmed by the tool's own read-only command, the
+mark put back after; never a way that drops a database, a schema or a
+volume, or that cannot be pointed elsewhere (reuse its SQL instead, without
+`\c`, `USE`, `CREATE`/`DROP DATABASE`, `DROP SCHEMA`, `BEGIN` or `COMMIT`). Otherwise build it from the DDL, the migrations and
+the seed or demo data you found (the kit's templates/test-db/ has working
+PowerShell scripts to start from). In the survey, write in database.md
+テスト用のデータ what exists for this, where it points, which setting wins
+(argument, environment variable, file) and how to make it print its target. The new system's scripts live under the target
 root, and the implementer writes them. In データベース, name tables
 and columns in backticks (`sessions`, `orders.note`): the kit's `ddl` reads
 only those, and keep the person's rule: with DDL, the
