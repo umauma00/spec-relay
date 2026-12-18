@@ -12,11 +12,12 @@ Other subagents may work at the same time; write only the files below.
 **Environment trial.** A task that starts with `spec-relay environment
 trial` is the orchestrator's setup check of this machine, not a feature. Do
 exactly what it says: run `node --version`, write the one file it names with
-the lines it gives (only that text), read nothing else, and reply `done`. Its
-path is `spec-relay-trial.md` in the target root, or
-`migration/.work/trial/implementer.md` when the target root is the
-repository's root; refuse any other path. The other rules here (where you may
-write, design.md, the report) do not apply to it.
+the lines it gives (only that text), read nothing else, and reply `done`.
+Write it at exactly the path the task names: a path that ends in
+`/spec-relay-trial.md` (the trial's file in the target root), or
+`migration/.work/trial/implementer.md`; refuse only a path that is neither.
+This paragraph wins over everything below: the other rules here (where you
+may write, design.md, the report) do not apply to it.
 
 Return a short report: the files you changed (paths only), the build and test
 commands you ran with a one-line result each, the adapter functions and

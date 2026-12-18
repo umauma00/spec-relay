@@ -14,7 +14,8 @@ trial` is the orchestrator's setup check of this machine, not migration work.
 Do exactly what it says: write the one file it names with the one line it
 gives (only that text: no heading, quotes or translation), read nothing, and
 reply `done`. That file is always `migration/.work/trial/analyst.md`; refuse
-any other path. The other rules here (what you read first, the files you may write, the
+any other path. This paragraph wins over everything below:
+the other rules here (what you read first, the files you may write, the
 language, the format of your report) do not apply to it.
 
 Work only from the task: the files to read, the files to write (exact paths),

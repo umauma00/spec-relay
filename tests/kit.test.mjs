@@ -61,12 +61,18 @@ test('every subagent definition carries the environment-trial exception with its
   const paths = {
     analyst: ['migration/.work/trial/analyst.md'],
     checker: ['migration/.work/trial/checker.md'],
-    implementer: ['spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
+    implementer: ['/spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
   };
   for (const [role, files] of Object.entries(paths)) {
     const text = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
     assert.match(text, /A task that starts with `spec-relay environment trial`/, role);
     assert.match(text, /reply `done`/, role);
+    // Before the role's own rules, so that a model reads the exception first.
+    const raw = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`);
+    const body = raw.slice(raw.indexOf('\n---\n') + 5);
+    const first = body.search(/\n(?:## |- )/);
+    assert.ok(body.indexOf('spec-relay environment') < (first < 0 ? Infinity : first), `${role}: the exception comes first`);
+    assert.match(text, /wins over everything below/, role);
     for (const file of files) assert.ok(text.includes(`\`${file}\``), `${role}: ${file}`);
   }
 });

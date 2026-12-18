@@ -200,7 +200,8 @@ of a feature starts only after its agreement.
    that allowing file edits for `migration/`, `tests/bdd/` and the target root
    for this session keeps later waves from stopping at a permission prompt.
    Run `node "<kit>/scripts/doctor.mjs" --trial` and start every task in
-   `tasks` (at most `parallel` at once): give its `task` text as it is to its `agent`, with its
+   `tasks` (at most `parallel` at once): give its `task` text as it is (add,
+   shorten or translate nothing) to its `agent`, with its
    `model` unless that is `session`. When all have returned, run
    `node "<kit>/scripts/doctor.mjs" --trial-check --client <client> --json`.
    On a `fail`, tell the person what that subagent replied and the `fix`. If

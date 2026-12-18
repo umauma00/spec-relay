@@ -488,7 +488,7 @@ export function checkTrial(ctx) {
   const results = trialTasks(ctx).map((task) => {
     const text = ctx.readFile(path.join(ctx.target, task.file));
     const lines = text === null ? [] : ctx.normalizeText(text).split('\n').map(trialLine);
-    const ran = task.role !== 'implementer' || lines.some((l) => /\bv\d+\.\d+/.test(l));
+    const ran = task.role !== 'implementer' || lines.some((l) => /^(?:node(?:\.js)?:?\s*)?v\d+\.\d+\.\d+$/i.test(l));
     if (lines.includes(task.line) && ran) {
       return { id: `trial-${task.role}`, level: 'ok', message: ctx.t(`${task.agent} が起動し、ファイルを書けました（モデル: ${task.model}）。`, `${task.agent} started and wrote its file (model: ${task.model}).`) };
     }

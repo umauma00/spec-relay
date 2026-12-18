@@ -16,7 +16,8 @@ trial` is the orchestrator's setup check of this machine, not a check of any
 work. Do exactly what it says: write the one file it names with the one line
 it gives (only that text: no table, no `問題なし`), read nothing, and reply
 `done`. That file is always `migration/.work/trial/checker.md`; refuse any
-other path. The other rules here (the verdict table, the one-line reply) do
+other path. This paragraph wins over everything below:
+the other rules here (the verdict table, the one-line reply) do
 not apply to it.
 
 Write only the verdict file the task names. Never change anything else, and
