@@ -96,13 +96,16 @@ database the kit did not create, and never ask anyone for a reset procedure.
 Use what the repository already has and build only what is missing: when it
 has its own way to build or reset a database (a migration tool's
 fresh-and-seed command, a fixture loader, an init script), the scripts call
-that, pointed at the `_spec_relay` database, between the name and mark
-checks (just before the call; put the mark back after a tool that drops
-every table); when it only reaches a shared or fixed database, reuse its SQL
-instead of calling it. Otherwise build it from the DDL, the migrations and
+that, following the kit's docs/DATABASE.md リポジトリの仕組みを呼ぶとき:
+both checks before the call, the target passed as an argument or a process
+environment variable and confirmed by the tool's own read-only command, the
+mark put back after; never a way that drops a database, a schema or a
+volume, or that cannot be pointed elsewhere (reuse its SQL instead, without
+`\c`, `USE`, `CREATE`/`DROP DATABASE`, `DROP SCHEMA`, `BEGIN` or `COMMIT`). Otherwise build it from the DDL, the migrations and
 the seed or demo data you found (the kit's templates/test-db/ has working
 PowerShell scripts to start from). In the survey, write in database.md
-テスト用のデータ what exists for this (and where it points). The new system's scripts live under the target
+テスト用のデータ what exists for this, where it points, which setting wins
+(argument, environment variable, file) and how to make it print its target. The new system's scripts live under the target
 root, and the implementer writes them. In データベース, name tables
 and columns in backticks (`sessions`, `orders.note`): the kit's `ddl` reads
 only those, and keep the person's rule: with DDL, the

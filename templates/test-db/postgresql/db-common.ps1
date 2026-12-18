@@ -53,6 +53,8 @@ function Get-Files([string[]]$Paths) {
     $file = Join-Path $Root $p
     # 戻す処理は1つのトランザクションにまとめるので、ファイルの中で BEGIN・COMMIT をしない（すると途中までが確定してしまう）。
     if (Select-String -Path $file -Pattern '^\s*(begin|commit|rollback|start\s+transaction)\s*;' -Quiet) { throw "$p に BEGIN・COMMIT があります。取り除いてください（キットが1つのトランザクションにまとめます）" }
+    # ほかのデータベースへ移る文や、データベース・スキーマごと消す文があれば使わない。
+    if (Select-String -Path $file -Pattern '^\s*(\\c(onnect)?\s|use\s|(create|drop)\s+database\b|drop\s+schema\b)' -Quiet) { throw "$p に \c・USE・CREATE/DROP DATABASE・DROP SCHEMA があります。テスト用のデータベースの外に届くので、取り除いてください" }
     $list += @('-f', $file)
   }
   $list

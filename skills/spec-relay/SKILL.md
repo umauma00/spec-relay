@@ -445,11 +445,13 @@ time and the analyst writes their answers in. The sections:
   only what is missing: when it has its own way to build or reset a
   database (a migration tool's fresh-and-seed command, a fixture loader, an
   init script of its docker definition), the create and reset scripts call
-  that, pointed at the `_spec_relay` database, between the kit's name and
-  mark checks (checked just before the call; a tool that drops every table
-  takes the mark too, so the script puts it back after). A way that can only reach a shared or fixed database (its
-  name written in it, no setting to point it elsewhere) is not called as it
-  is; its SQL may still be reused. The old system's scripts are under
+  that. Before the call, both checks (name and mark) and the tool's own
+  read-only command showing where it will go (it must be the `_spec_relay`
+  database), with the target passed as an argument or a process environment
+  variable; after the call, the mark is put back (a tool that drops every
+  table takes it). Never call a way that drops a database, a schema or a
+  volume, or that cannot be pointed elsewhere: reuse its SQL instead (see
+  docs/DATABASE.md リポジトリの仕組みを呼ぶとき). The old system's scripts are under
   `migration/scripts/` and the design analyst writes them; the new system's
   are under the target root and the skeleton implementer writes them. See
   docs/DATABASE.md for the shape. Write なし（DB を使わない） when a system

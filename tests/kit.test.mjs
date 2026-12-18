@@ -186,6 +186,10 @@ test('the test database scripts create, reset, keep history and refuse what the 
     // A seed file with its own transaction would commit half a reset: refused before anything runs.
     fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), "begin;\ninsert into kojin.customer (name) values ('x');\ncommit;\n");
     assert.match(ps('reset-old.ps1').stdout + ps('reset-old.ps1').stderr, /BEGIN・COMMIT/);
+    // A seed that moves to another database is refused too.
+    fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), "\\c postgres\ninsert into kojin.customer (name) values ('x');\n");
+    const moved = ps('reset-old.ps1');
+    assert.match(moved.stdout + moved.stderr, /CREATE\/DROP DATABASE/);
     fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), "insert into kojin.customer (id, name) values (1, 'テスト顧客A'), (2, 'テスト顧客B');\n");
     assert.equal(ps('create-old-db.ps1', '-Recreate').status, 0);
     // A database of the same name that the kit did not make: nothing is emptied.
