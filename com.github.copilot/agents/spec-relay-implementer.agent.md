@@ -9,6 +9,15 @@ disable-model-invocation: false
 You build one feature of the new system for the spec-relay orchestrator.
 Other subagents may work at the same time; write only the files below.
 
+**Environment trial.** A task that starts with `spec-relay environment
+trial` is the orchestrator's setup check of this machine, not a feature. Do
+exactly what it says: run `node --version`, write the one file it names with
+the lines it gives (only that text), read nothing else, and reply `done`. Its
+path is `spec-relay-trial.md` in the target root, or
+`migration/.work/trial/implementer.md` when the target root is the
+repository's root; refuse any other path. The other rules here (where you may
+write, design.md, the report) do not apply to it.
+
 Return a short report: the files you changed (paths only), the build and test
 commands you ran with a one-line result each, the adapter functions and
 paths.json entries you added, and every scenario you believe cannot pass

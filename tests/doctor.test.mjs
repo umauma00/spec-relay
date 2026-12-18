@@ -251,10 +251,13 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
 
   const check = (client = 'cli', extra) => doctor(['--target', dir, '--trial-check', '--client', client, '--json', '--lang', 'en'], machine(dir, extra));
   write(dir, tasks[0].file, `${tasks[0].line}\n`);
+  // A checker that did its usual job instead of the trial: its own verdict, not the line.
+  write(dir, tasks[1].file, '問題なし\n');
   write(dir, tasks[2].file, `${tasks[2].line}\r\n`);
   let result = await check();
   assert.equal(result.code, 1);
   assert.deepEqual(result.json.checks.map((c) => c.level), ['ok', 'fail', 'fail']);
+  assert.match(result.json.checks[1].message, /unexpected content/);
   assert.match(result.json.checks[1].fix, /--checker-model session/);
   assert.match(result.json.checks[2].message, /node --version/);
   assert.equal(fs.existsSync(path.join(dir, TRIAL_RECORD)), false);
@@ -262,9 +265,10 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   assert.equal(fs.existsSync(path.join(dir, 'ts')), false);
 
   await doctor(['--target', dir, '--trial'], machine(dir));
-  write(dir, tasks[0].file, `${tasks[0].line}\n`);
-  write(dir, tasks[1].file, `${tasks[1].line}\n`);
-  write(dir, tasks[2].file, `${tasks[2].line}\r\nv22.12.0\r\n`);
+  // A model may wrap the line (quotes, a heading, a period); the trial checks that it wrote, not how it copies.
+  write(dir, tasks[0].file, `"${tasks[0].line}".\n`);
+  write(dir, tasks[1].file, `# ${tasks[1].line}\n`);
+  write(dir, tasks[2].file, `${tasks[2].line}\r\n\`v22.12.0\`\r\n`);
   result = await check();
   assert.equal(result.code, 0, JSON.stringify(result.json));
   const runs = JSON.parse(fs.readFileSync(path.join(dir, TRIAL_RECORD), 'utf8')).runs;

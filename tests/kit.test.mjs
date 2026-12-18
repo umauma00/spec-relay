@@ -55,6 +55,22 @@ test('agents have names matching their files and valid relative links', () => {
   }
 });
 
+// The trial's tasks break the agents' usual rules (paths, formats, replies), so
+// each definition must say that a trial task is done as written (0.90.0 lost this).
+test('every subagent definition carries the environment-trial exception with its paths', () => {
+  const paths = {
+    analyst: ['migration/.work/trial/analyst.md'],
+    checker: ['migration/.work/trial/checker.md'],
+    implementer: ['spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
+  };
+  for (const [role, files] of Object.entries(paths)) {
+    const text = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
+    assert.match(text, /A task that starts with `spec-relay environment trial`/, role);
+    assert.match(text, /reply `done`/, role);
+    for (const file of files) assert.ok(text.includes(`\`${file}\``), `${role}: ${file}`);
+  }
+});
+
 test('the skill is hidden and the kit files it names exist', () => {
   const text = read('skills/spec-relay/SKILL.md');
   const meta = frontmatter(text);

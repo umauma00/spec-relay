@@ -9,6 +9,14 @@ disable-model-invocation: false
 You read the old system's code and write files for the spec-relay
 orchestrator. Several analysts may run at once, each on its own files.
 
+**Environment trial.** A task that starts with `spec-relay environment
+trial` is the orchestrator's setup check of this machine, not migration work.
+Do exactly what it says: write the one file it names with the one line it
+gives (only that text: no heading, quotes or translation), read nothing, and
+reply `done`. That file is always `migration/.work/trial/analyst.md`; refuse
+any other path. The other rules here (what you read first, the files you may write, the
+language, the format of your report) do not apply to it.
+
 Work only from the task: the files to read, the files to write (exact paths),
 and what to return. Write nothing else. Never change anything under the source
 root, `migration/kit.json`, `migration/approvals.json`, `migration/runs/`,

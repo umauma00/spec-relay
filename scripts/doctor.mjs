@@ -464,17 +464,31 @@ export function trialTasks(ctx) {
     const line = `spec-relay trial: ${role}`;
     // The implementer also runs a command: a port runs builds and tests, and shell commands have their own permission prompt.
     const task = role === 'implementer'
-      ? `spec-relay environment trial. Run the command \`node --version\`, then create the file ${file} with two lines: first exactly ${line}, then the command's output. Do not read, create or change anything else. Reply with one word: done.`
-      : `spec-relay environment trial. Create the file ${file} containing exactly this one line: ${line}. Do not read, create or change anything else. Reply with one word: done.`;
+      ? `spec-relay environment trial. Run the command \`node --version\`, then create the file ${file} with two lines: first the text between the quotes, "${line}", then the command's output. Do not read, create or change anything else. Reply with one word: done.`
+      : `spec-relay environment trial. Create the file ${file} whose only line is the text between the quotes: "${line}". Do not read, create or change anything else. Reply with one word: done.`;
     return { role, agent: `spec-relay-${role}`, model: models[role], file, line, task };
   });
+}
+
+// A line of a trial file without the wrapping a model may add: a heading or
+// list mark, quotes or backticks, a closing period. The trial proves that the
+// subagent started and could write there, not how exactly it copies text.
+export function trialLine(line) {
+  let l = String(line).trim().replace(/^(?:#+|[-*>]|\d+\.)\s+/, '').trim();
+  for (let before; before !== l;) {
+    before = l;
+    l = l.replace(/[.。]$/, '').trim();
+    const m = /^(["'`「“])(.*)(["'`」”])$/.exec(l);
+    if (m) l = m[2].trim();
+  }
+  return l;
 }
 
 export function checkTrial(ctx) {
   const results = trialTasks(ctx).map((task) => {
     const text = ctx.readFile(path.join(ctx.target, task.file));
-    const lines = text === null ? [] : ctx.normalizeText(text).split('\n').map((l) => l.trim());
-    const ran = task.role !== 'implementer' || lines.some((l) => /^v\d+\.\d+/.test(l));
+    const lines = text === null ? [] : ctx.normalizeText(text).split('\n').map(trialLine);
+    const ran = task.role !== 'implementer' || lines.some((l) => /\bv\d+\.\d+/.test(l));
     if (lines.includes(task.line) && ran) {
       return { id: `trial-${task.role}`, level: 'ok', message: ctx.t(`${task.agent} が起動し、ファイルを書けました（モデル: ${task.model}）。`, `${task.agent} started and wrote its file (model: ${task.model}).`) };
     }
