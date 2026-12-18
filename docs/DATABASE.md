@@ -107,7 +107,7 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 - **新しいデータベースを作る。** 名前は英小文字・数字・`_` だけの 63 文字以内で、`_spec_relay` で終わらせます（例：`sales_spec_relay`。PostgreSQL は大文字を小文字に変え、長い名前を切り詰めるため。SQLite や Access のようなファイルは、拡張子を除いた名前）。`approve design` は、design.md「テスト用のデータベース」の名前がこの形でないと通しません。共有の DEV、ほかの人のデータベース、本番には、どちらのシステムもつなぎません。
 - **印を入れる。** 作るスクリプトは、作ったときにキットの印（PostgreSQL と SQL Server は `spec_relay` スキーマの表 `spec_relay_owner`、MySQL は同じデータベースの表 `spec_relay_owner`）を入れます。
-- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。確かめる SQL は、消す処理と同じトランザクションの先頭にも置きます（スクリプトを書き換えても、印のないデータベースでは消す前に止まります）。空にするのは、印のスキーマ、マイグレーションの履歴の表（`flyway_schema_history`、`__EFMigrationsHistory`、`schema_migrations`、`phinxlog` など）、拡張機能の表を除く全テーブルの行です。空にする・初期データを入れる・連番を初期データの最大値に合わせる、を1つのトランザクションにします（失敗すれば元のまま）。
+- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。確かめる SQL は、消す処理と同じトランザクションの先頭にも置きます（スクリプトを書き換えても、印のないデータベースでは消す前に止まります）。空にするのは、印のスキーマ、マイグレーションの履歴の表（`flyway_schema_history`、`__EFMigrationsHistory`、`schema_migrations`、`phinxlog` など）、拡張機能の表を除く全テーブルの行です。空にする・初期データを入れる・連番を初期データの最大値に合わせる、を1つのトランザクションにします（失敗すれば元のまま）。そのため初期データのファイルには `BEGIN`・`COMMIT` を書きません（例のスクリプトは見つけると止まります）。残す表が空にする表を外部キーで指しているときは、残す表を消さないよう、その表の名前を出して止まります。
 - **作るスクリプトは何度実行してもよい。** 作ってあれば戻すだけ。テーブルの定義を変えたときは作り直します（例では `-Recreate`。印のあるデータベースだけを消して作り直す）。同じ名前のデータベースが印なしで中身を持っていれば、ほかの人のものとして止まります（前の実行が途中で止まった空のデータベースだけ続けます）。
 - **テーブルは定義から、初期データはリポジトリから。** テーブルは調査で見つけた DDL やマイグレーションから作り、初期データはリポジトリのシードやデモデータ、調査で置いたマスタの表（`migration/survey/db/<データベース>/data/`）、シナリオに要る最小限のマスタ（`migration/scripts/seed-old.sql` など）から入れます。シナリオごとのデータは、ステップがアダプターで入れます。個人情報や業務データの行は入れません。レビューの HTML は業務の人に配ります。
 - **接続先はテストのときだけ向ける。** 設定ファイルの写しか環境変数で、テスト用のデータベースに向けます。パスワードはファイルに書かず環境変数（例：`TEST_DB_PASSWORD`）にします。
@@ -126,7 +126,7 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 ### 例（PostgreSQL と PowerShell）
 
-キットの `templates/test-db/postgresql/` に、そのまま動く例があります（PostgreSQL 9.6 以上、Windows PowerShell 5.1 と PowerShell 7、`psql` が PATH にあること）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の値（データベース名、テーブルの作り方、初期データ、空にしない表）を書き換えます。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。接続は環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD` です。
+キットの `templates/test-db/postgresql/` に、そのまま動く例があります（PostgreSQL 10 以上、Windows PowerShell 5.1 と PowerShell 7、`psql` が PATH にあること）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の値（データベース名、テーブルの作り方、初期データ、空にしない表）を書き換えます。パスはリポジトリの根からで、根は `git` で探します（新しいシステムのフォルダーに置いても同じ）。データベースは UTF8 で作り、サーバーの既定が違えば止まります。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。接続は環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD` です。
 
 design.md の書き方の例：
 

@@ -764,9 +764,15 @@ export function testDatabaseProblems(design) {
   if (!names) return ['migration/design.md 「テスト用のデータベース」 has no データベース名 row filled in (the （例） rows do not count)'];
   const problems = [];
   for (const [i, side] of [[1, '元のシステム'], [2, '新しいシステム']]) {
-    // Notes go in （…）; the rest of the cell is one name or several, split by 、 or a comma.
-    const cell = String(names[i] ?? '').replace(/`/g, '').replace(/[（(][^）)]*[）)]/g, '').trim();
-    if (/^なし/.test(cell) || /^[（(]?なし/.test(String(names[i] ?? '').trim())) continue;
+    // Notes go in （…）; the rest of the cell is なし, or one name or several split by 、 or a comma.
+    const raw = String(names[i] ?? '').replace(/`/g, '').trim();
+    let cell = raw;
+    for (let before = ''; before !== cell;) { before = cell; cell = cell.replace(/[（(][^（()）]*[）)]/g, ''); }
+    cell = cell.trim();
+    if (cell === 'なし' || (!cell && /^[（(]なし/.test(raw))) continue;
+    // A connection string such as Server=.;Database=x counts by its database.
+    const named = cell.match(/(?:^|;)\s*(?:database|initial catalog|dbname)\s*=\s*([^;]+)/i);
+    if (named) cell = named[1].trim();
     const parts = cell.split(/[、,，;；]/).map((p) => p.trim()).filter(Boolean);
     if (!parts.length) { problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} is empty (a new database whose name ends with ${TEST_DB_SUFFIX}, or なし（DB を使わない）)`); continue; }
     for (const part of parts) {

@@ -1146,6 +1146,10 @@ test('the tests run on databases the kit made: design.md names one ending with _
   assert.deepEqual(testDatabaseProblems(named('（なし。元を動かさない）', 'jdbc:postgresql://localhost/sales_spec_relay?ssl=true')), []);
   assert.deepEqual(testDatabaseProblems(named('C:\\Program Files\\app\\sales_spec_relay.mdb', 'x_spec_relay')), [], 'a path with spaces counts by its file name');
   // PostgreSQL folds an unquoted name to lower case and cuts it past 63 bytes; the suffix alone names no database.
+  assert.deepEqual(testDatabaseProblems(named('Server=.\\SQLEXPRESS;Database=sales_spec_relay;Trusted_Connection=True', 'sales_spec_relay（旧（予備））')), [], 'a connection string counts by its database; notes may nest');
+  for (const bad of ['なし、prod', 'なしsales', 'なし（DB を使わない）、prod', '（なし）、prod', 'Server=.;Database=sales']) {
+    assert.ok(testDatabaseProblems(named(bad, 'x_spec_relay')).length >= 1, bad);
+  }
   for (const bad of ['Sales_Spec_Relay', '_spec_relay', `${'a'.repeat(53)}_spec_relay`, 'sales_spec_relay、sales', 'sales_spec_relay / sales', 'sales_spec_relay sales']) {
     assert.equal(testDatabaseProblems(named(bad, 'x_spec_relay')).length, 1, bad);
   }
