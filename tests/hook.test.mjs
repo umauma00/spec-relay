@@ -37,6 +37,9 @@ test('hooks.json runs the hook before exactly the tools hook.mjs knows, and alwa
     const missing = spawnSync('bash', ['-c', entry.bash], { input: payload, encoding: 'utf8', env: { ...process.env, PLUGIN_ROOT: '', COPILOT_PLUGIN_ROOT: '' } });
     assert.equal(missing.status, 0);
     assert.match(missing.stderr, /scripts\/hook\.mjs not found .* the hook is off/);
+    const badRoot = spawnSync('bash', ['-c', entry.bash], { input: payload, encoding: 'utf8', env: { ...process.env, PLUGIN_ROOT: path.join(tempDir(), 'missing'), COPILOT_PLUGIN_ROOT: '' } });
+    assert.equal(badRoot.status, 0);
+    assert.match(badRoot.stderr, /scripts\/hook\.mjs not found .* the hook is off/);
   }
 });
 

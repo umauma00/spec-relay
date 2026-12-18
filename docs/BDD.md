@@ -127,7 +127,7 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 | 3 契約から作る | 仕様書や型定義から応答を書く。その応答を受けたシナリオには `@推定` を付ける（`gaps` が確かめる）。段階1・2 でも、応答ファイルやステップ、別の呼び出しの記録が答えたシナリオには `@推定` が要ります | 応答ファイル |
 | 4 送らない | 送金・メール・ほかのシステムへの書き込みなど、取り消せない呼び出し。どこにも送らず、受けた中身を新旧で比べる | 応答ファイル |
 
-段階1・2 の `target` は `--base` と同じ決まりで確かめます。http/https だけ、ユーザー名・パスワードやクエリ・フラグメントは書けません。この PC 以外のアドレス（上の例の `zip.test.example.jp` など）は、人が検証環境と言ったものだけ、`run` のコマンドに `--allow-host zip.test.example.jp` と明示して通します。明示がないと `run` は止まります（本番のアドレスを書き間違えても、そこへは送りません）。
+段階1・2 の `target` は `--base` と同じ決まりで確かめます（段階3・4 に書いた `target` も、後から段階を変えたときの落とし穴にならないよう同様に検査します）。http/https だけ、ユーザー名・パスワードやクエリ・フラグメントは書けません。この PC 以外のアドレス（上の例の `zip.test.example.jp` など）は、人が検証環境と言ったものだけ、`run` のコマンドに `--allow-host zip.test.example.jp` と明示して通します。明示がないと `run` は止まります（本番のアドレスを書き間違えても、そこへは送りません）。
 
 - **応答ファイル**：`stubs/<名前>/*.json`（全機能で共通）と `stubs/<名前>/<機能 ID>.json`（その機能だけ）。中身は `[{ "method": "POST", "path": "/shipments", "status": 201, "json": { "accepted": true } }]` のような一覧で、`path` には `*`（`/` を含めて何文字でも）、`query`、`scenario`（そのシナリオだけ）も書けます。ステップが `outside.reply(名前, 応答)` でそのシナリオだけの応答を決めることもできます。どれにも当たらない呼び出しには 501 を返し、`run`（新旧とも、出力の「Outside systems:」）と `gaps` が知らせます。
 - **メール**：SMTP の受け口（`port`）か、.eml を置くフォルダー（`folder`）か、その両方です。.NET の `SpecifiedPickupDirectory` はフォルダーに書きます。PHP は php.ini の `sendmail_path = "node C:/リポジトリ/tests/bdd/sendmail.cjs C:/リポジトリ/migration/.work/mail"` でフォルダーに置けます（Windows でも動きます。`node` は PATH にあるものを使い、パスは `/` で区切り、空白を入れないでください）。Windows の PHP は、`sendmail_path` を書かずに `SMTP = 127.0.0.1` と `smtp_port = <port>` で SMTP の受け口へ送ることもできます。ISO-2022-JP や Shift_JIS のメールも、件名と本文を文字で比べます。フォルダーは `tests/bdd/` の外に置きます。

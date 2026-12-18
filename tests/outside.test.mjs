@@ -81,6 +81,40 @@ test('stubs.json: a target calls go on to is guarded like --base', () => {
   assert.match(readOutside(root).problems.join('\n'), /holds a user name or password/);
   stubs('http://127.0.0.1/api?key=secret', 2);
   assert.match(readOutside(root).problems.join('\n'), /has a query or a fragment/);
+  stubs('http://127.0.0.1/api#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /has a query or a fragment/);
+    assert.doesNotMatch(text, /fragsecret/);
+  }
+  // Credentials, query or fragment never leak in other target errors either.
+  stubs('http://alice:s3cr3tpass@127.0.0.1/api?key=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /holds a user name or password/);
+    assert.match(text, /has a query or a fragment/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+  stubs('https://alice:s3cr3tpass@api.example.com/api?key=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /holds a user name or password/);
+    assert.match(text, /has a query or a fragment/);
+    assert.match(text, /"target" https:\/\/api\.example\.com\/api is not this machine.*--allow-host api\.example\.com/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+  stubs('ftp://alice:s3cr3tpass@127.0.0.1/files?key=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /"target" ftp:\/\/127\.0\.0\.1\/files is not an http or https URL/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+  stubs('mailto:alice:s3cr3tpass@example.com?subject=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /"target" mailto: is not an http or https URL/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
 });
 
 test('replies: a step first, then the feature\'s own file, then the shared ones; recordings by scenario', () => {

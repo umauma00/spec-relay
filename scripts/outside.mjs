@@ -47,10 +47,12 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const posix = (p) => p.split(path.sep).join('/');
 
 // { deps: [{ name, kind, port, level, target, folder }], problems }
-// allow: the hosts the person named with --allow-host. A level 1 or 2 target
-// on another host is a problem without it, the same rule as --base
-// (system.mjs): calls go on to the target, so it must be a test environment
-// the person named, never production by a typo in stubs.json.
+// allow: the hosts the person named with --allow-host. Every target,
+// whether level 1 or 2 or written on level 3 or 4, is checked the same way
+// as --base (system.mjs): calls go on to a level 1 or 2 target, so it must
+// be a test environment the person named, never production by a typo (and a
+// target on level 3 or 4 would be a trap if the level later changed).
+const shownTarget = (url) => (url.host ? `${url.protocol}//${url.host}${url.pathname}` : url.protocol);
 export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd'), allow = []) {
   const file = path.join(bddDir, STUBS_FILE);
   if (!fs.existsSync(file)) return { deps: [], problems: [] };
@@ -82,13 +84,17 @@ export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd'), allo
         }
       }
       if (target) {
-        if (target.protocol !== 'http:' && target.protocol !== 'https:') problems.push(`${where}: "target" ${target.href} is not an http or https URL`);
+        const shown = shownTarget(target);
+        if (target.protocol !== 'http:' && target.protocol !== 'https:') problems.push(`${where}: "target" ${shown} is not an http or https URL`);
         if (target.username || target.password) problems.push(`${where}: "target" holds a user name or password; the test environment's own sign-in belongs in its settings, not in stubs.json`);
-        if (target.search || target.hash) problems.push(`${where}: "target" ${target.href} has a query or a fragment; give the address the paths start from`);
+        if (target.search || target.hash) problems.push(`${where}: "target" ${shown} has a query or a fragment; give the address the paths start from`);
         if (!isLocalHost(target.hostname) && !allow.includes(target.hostname.toLowerCase())) {
-          problems.push(`${where}: "target" ${target.href} is not this machine. Calls go on to it, so it must be the test environment the person named: after they did, add --allow-host ${target.hostname} to the run command`);
+          problems.push(`${where}: "target" ${shown} is not this machine. Calls go on to it, so it must be the test environment the person named: after they did, add --allow-host ${target.hostname} to the run command`);
         }
       }
+      // Keep the entry even when target validation added problems: gaps and
+      // finish call readOutside with allow=[] and still need deps for their
+      // level checks and report.
       deps.push({ name, kind: 'http', port, host, level, target: target?.href ?? null });
     } else if (d.kind === 'mail') {
       if (port === null && !d.folder) { problems.push(`${where}: a mail dependency needs a port (SMTP), a folder (pickup), or both`); continue; }

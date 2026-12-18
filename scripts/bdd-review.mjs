@@ -21,8 +21,10 @@ import { OLD_SYSTEM, readConfig } from './config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-// The page loads nothing from elsewhere; the policy says so in the file
-// itself, so a stray link or script in the evidence cannot call out.
+// The page loads nothing from elsewhere. Because script-src allows
+// 'unsafe-inline' for the bundled script, this policy does not block inline
+// scripts; it blocks external resource loads, fetch/XHR (connect-src), form
+// submissions (form-action), and <base> rewrites (base-uri).
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
 const MANY_SCENARIOS = 40;
 const BIG_BYTES = 15 * 1024 * 1024;

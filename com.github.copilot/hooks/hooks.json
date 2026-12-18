@@ -5,8 +5,8 @@
       {
         "type": "command",
         "matcher": "bash|powershell|write_bash|write_powershell|edit|create|str_replace_editor|apply_patch",
-        "bash": "r=\"${PLUGIN_ROOT:-$COPILOT_PLUGIN_ROOT}\"; if [ -f \"$r/scripts/hook.mjs\" ]; then node \"$r/scripts/hook.mjs\" || true; else echo \"spec-relay hook: scripts/hook.mjs not found under PLUGIN_ROOT or COPILOT_PLUGIN_ROOT; the hook is off\" >&2; fi",
-        "powershell": "$r = if ($env:PLUGIN_ROOT) { $env:PLUGIN_ROOT } else { $env:COPILOT_PLUGIN_ROOT }; if ($r -and (Test-Path \"$r/scripts/hook.mjs\")) { node \"$r/scripts/hook.mjs\" } else { [Console]::Error.WriteLine('spec-relay hook: scripts/hook.mjs not found under PLUGIN_ROOT or COPILOT_PLUGIN_ROOT; the hook is off') }; exit 0",
+        "bash": "r=\"${PLUGIN_ROOT:-$COPILOT_PLUGIN_ROOT}\"; if [ -n \"$r\" ] && [ -f \"$r/scripts/hook.mjs\" ]; then if ! command -v node >/dev/null 2>&1; then echo \"spec-relay hook: node not found; the hook is off\" >&2; else node \"$r/scripts/hook.mjs\" || echo \"spec-relay hook: scripts/hook.mjs exited with status $?; the hook is off\" >&2; fi; else echo \"spec-relay hook: scripts/hook.mjs not found under PLUGIN_ROOT or COPILOT_PLUGIN_ROOT; the hook is off\" >&2; fi; exit 0",
+        "powershell": "$r = if ($env:PLUGIN_ROOT) { $env:PLUGIN_ROOT } else { $env:COPILOT_PLUGIN_ROOT }; try { if ($r -and (Test-Path -LiteralPath \"$r/scripts/hook.mjs\" -PathType Leaf)) { if (-not (Get-Command node -ErrorAction SilentlyContinue)) { [Console]::Error.WriteLine('spec-relay hook: node not found; the hook is off') } else { $global:LASTEXITCODE = 0; node \"$r/scripts/hook.mjs\"; if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine(\"spec-relay hook: scripts/hook.mjs exited with status $LASTEXITCODE; the hook is off\") } } } else { [Console]::Error.WriteLine('spec-relay hook: scripts/hook.mjs not found under PLUGIN_ROOT or COPILOT_PLUGIN_ROOT; the hook is off') } } catch { [Console]::Error.WriteLine(\"spec-relay hook: failed to run scripts/hook.mjs ($($_.Exception.Message)); the hook is off\") }; exit 0",
         "timeoutSec": 15
       }
     ]

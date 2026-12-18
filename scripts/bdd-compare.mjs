@@ -15,8 +15,10 @@ import { RUNS_DIR, readFeatures, readRun, runImages, safeName } from './bdd-mode
 import { compareRuns } from './bdd-trail.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-// The page loads nothing from elsewhere; the policy says so in the file
-// itself, so a stray link or script in the evidence cannot call out.
+// The page loads nothing from elsewhere. Because script-src allows
+// 'unsafe-inline' for the bundled script, this policy does not block inline
+// scripts; it blocks external resource loads, fetch/XHR (connect-src), form
+// submissions (form-action), and <base> rewrites (base-uri).
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">`;
 const stamp = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16).replace('T', ' '); };
 export const compareFile = (root, id) => path.join(root, RUNS_DIR, 'compare', `${safeName(id)}.html`);

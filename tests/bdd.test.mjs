@@ -367,6 +367,16 @@ test('what reviewers read about a rule is part of each scenario, and shows when 
   assert.match(html, /<span>今<\/span> {2}取り寄せ品も在庫を見る。/);
 });
 
+test('the compare page carries the same self-contained CSP policy', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  fakeRun(root, 'new');
+  const compared = renderCompare(root, 'ORD', { out: 'compare.html' });
+  assert.equal(compared.code, 0, compared.problems?.join('\n'));
+  const html = fs.readFileSync(compared.file, 'utf8');
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
+});
+
 test('answers pasted into a mail saved as HTML or quoted-printable still come in; ids that differ only in case are one id', () => {
   const data = { kind: ANSWERS_KIND, version: 1, feature: 'ORD', reviewer: '佐藤', exportedAt: '2026-12-17T01:00:00.000Z', answers: [{ id: 'ORD-001', hash: 'h', choice: 'keep', comment: '' }], missing: 'あ'.repeat(60) };
   const json = JSON.stringify(data);
