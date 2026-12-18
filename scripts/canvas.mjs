@@ -49,9 +49,9 @@ const NEXT_JA = Object.assign(Object.create(null), {
   agree: '合意を記録する',
   'answer the review (change scenarios, or ask again)': 'レビューの回答に対応する',
   'review: make the page and send it': 'レビューのページを作って送る',
-  'implement, then run on the new system': '新しいシステムを作って実行する',
+  'implement, run on the new system, then review the new code (reviewer)': '新しいシステムを作って実行し、新しいコードをレビューする',
   'run on the old system until every scenario passes': '元のシステムで全シナリオを通す',
-  'check the scenarios against the code (checker), then run on the old system until every scenario passes': 'コードと照合してから、元のシステムで実行する',
+  'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes': 'コードとの照合と読み手の目でのレビューをしてから、元のシステムで実行する',
 });
 // What `status` says comes next, in the person's words.
 function nextJa(next, rows) {

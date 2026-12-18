@@ -41,7 +41,7 @@ node "C:\path\to\spec-relay\scripts\doctor.mjs" --target . --client cli
 | git | git があるか、リポジトリの一番上か、「所有者が違う」で拒否されていないか、長いパス | WARN |
 | フォルダー | 書き込めるか、同期フォルダーやネットワーク上のフォルダーでないか | FAIL・WARN |
 | 導入済みのリポジトリ | 新しい版のキットで導入されていないか、元のフォルダーがあるか、移行先の言語のビルド道具（JDK・Python・.NET SDK など） | FAIL・WARN |
-| サブエージェント | 導入のあとに1回、解析・照合・実装担当を同時に起動して、それぞれファイルを1つ書かせる試運転（`--trial`・`--trial-check`） | FAIL |
+| サブエージェント | 導入のあとに1回、解析・照合・レビュー・実装担当を、設定したモデルと effort で同時に起動して、それぞれファイルを1つ書かせる試運転（`--trial`・`--trial-check`）。モデルか effort を変えると、もう一度試運転します | FAIL |
 
 終了コードは、0 なら始められる（WARN が残ることはある）、1 なら FAIL を直してからです。試運転の結果は PC とアプリごとに `migration/.local/trial.json`（git では無視）に残ります。
 
@@ -54,15 +54,36 @@ node "C:\path\to\spec-relay\scripts\setup.mjs" --target . --source-language "PHP
 ```
 
 - これは確認だけで、何も書き換えません。内容を見てから、同じコマンドの最後に `--apply` を付けて反映します。
-- もう一度実行すると、足りないファイルだけを足し、コマンドで渡した設定だけを `migration/kit.json` に上書きします。置いてあるファイルは上書きしません。
+- もう一度実行すると、足りないファイルだけを足し、コマンドで渡した設定だけを `migration/kit.json` に上書きします。置いてあるファイルは上書きしません。`tests/bdd` に package-lock.json どおりの道具が入っていれば、`npm ci` もやり直しません。
 - `--skip-install` を付けると、`tests/bdd` での `npm ci` を飛ばします（あとで自分で実行します）。
 
 | オプション | 中身 | 既定 |
 |---|---|---|
 | `--parallel 16` | 同時に動かすサブエージェントの数（1〜32） | 4 |
-| `--subagent-model "<モデル>"` | サブエージェントのモデル | `session`（オーケストレーターと同じ） |
-| `--checker-model "<モデル>"` など | 役割ごとのモデル（`--analyst-model`・`--implementer-model` も） | `--subagent-model` と同じ |
+| `--subagent-model "<モデル>"` | すべてのサブエージェントのモデル | `session`（下を参照） |
+| `--reviewer-model "<モデル>"` など | 役割ごとのモデル（`--analyst-model`・`--checker-model`・`--implementer-model` も） | `--subagent-model` と同じ |
+| `--subagent-effort high` | すべてのサブエージェントの effort（推論の深さ。`low`・`medium`・`high`・`xhigh`・`max`・`session`） | `session`。レビュー担当だけ `high` |
+| `--reviewer-effort max` など | 役割ごとの effort | `--subagent-effort` と同じ |
 | `--hooks on` | フック（[TROUBLESHOOTING.md](TROUBLESHOOTING.md#フック試験中既定は無効)） | off |
+
+### サブエージェントのモデルと effort
+
+オーケストレーターのモデルは、Copilot の画面（モデルの選択）で選びます。サブエージェントのモデルと effort は、役割ごとに `migration/kit.json` に入り、オーケストレーターが呼び出すたびに指定します。
+
+| 役割 | 仕事 | おすすめ |
+|---|---|---|
+| 解析担当 `analyst` | 元のコードを読んで調査・シナリオを書く | `session` |
+| 照合担当 `checker` | シナリオを元のコードと突き合わせる | 別系統のモデル、`high` |
+| レビュー担当 `reviewer` | 要所で、出来上がったものを新しい目で見直す（[WORKFLOW.md](WORKFLOW.md#レビュー担当の要所)） | 別系統のモデル、`high` 以上 |
+| 実装担当 `implementer` | 新しいシステムを作る | `session` |
+
+- **モデルの名前**は、Copilot のモデルの一覧に出る ID です（Copilot CLI では `/model` に出るもの）。契約で使えないモデルは、エラーになるか、セッションのモデルで動きます。試運転で一度確かめます。
+- **`session`** は「キットからは指定しない」という意味です。そのときは Copilot 側の設定（Copilot CLI の `/subagents` でエージェントごとに選んだモデル）が使われ、それもなければオーケストレーターと同じモデルになります。キットが指定した値は `/subagents` より優先されます（Copilot CLI のリファレンスの順番：呼び出しごとの指定 → `/subagents` → エージェント定義 → セッション）。
+- **別系統のモデル**（オーケストレーターが GPT なら Claude、など）にすると、同じ思い込みで見落とすことが減ります。Copilot CLI の組み込みのレビュー役 rubber duck と同じ考え方です。
+- **オーケストレーターのモデルが Auto**（自動選択）や Copilot Fusion のときは、サブエージェントも Auto が選んだモデルで動くことがあります（Copilot CLI のリファレンスでは、Auto のときエージェント定義のモデルは使われない、とあります）。役割ごとにモデルを決めたいときは、オーケストレーターも特定のモデルにしてください。
+- **使っている途中で変える**ときは、オーケストレーターに「レビュー担当を claude-opus-5.5 の max にして」のように頼みます。導入スクリプトを `--reviewer-model "claude-opus-5.5" --reviewer-effort max` で実行し直し、ほかの設定はそのまま残ります。そのあと試運転をもう一度します。
+- effort に対応していないモデルは、そのモデルの既定の effort で動きます。
+- VS Code（Copilot ハーネス）と Copilot app でも同じ Copilot の実行環境ですが、呼び出しごとのモデル指定が効くかは実機で確かめていません。効かないときは試運転の結果か、サブエージェントの表示に出るモデルで分かります。
 
 同時実行数の上限は Copilot の契約で違います（Copilot CLI のリファレンスでは Free 2、Pro・Pro+ 4、Max 8、Business 16、Enterprise と従量課金 32）。契約の上限にすると待ちが減り、同じ作業を同時に動かすだけなので AI Credits はほぼ変わりません。
 

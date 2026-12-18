@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { main, plan, settings, parseArgs } from '../scripts/setup.mjs';
+import { main, plan, settings, parseArgs, installed } from '../scripts/setup.mjs';
 import { KIT_ROOT, KIT_VERSION, readConfig } from '../scripts/config.mjs';
 import { tempDir, write, quiet } from './helpers.mjs';
 
@@ -35,7 +35,8 @@ test('--apply writes the settings, the documents to fill in and the scenario too
   const config = readConfig(dir);
   assert.deepEqual(config, {
     kit: KIT_VERSION, sourceRoot: '.', targetRoot: 'app', sourceLanguage: 'PHP', targetLanguage: 'Java', language: 'ja', parallel: 16,
-    models: { analyst: 'session', checker: 'claude-opus-5.5', implementer: 'session' }, hooks: 'off', oldSystem: 'unknown',
+    models: { analyst: 'session', checker: 'claude-opus-5.5', reviewer: 'session', implementer: 'session' },
+    efforts: { analyst: 'session', checker: 'session', reviewer: 'high', implementer: 'session' }, hooks: 'off', oldSystem: 'unknown',
   });
   for (const rel of ['migration/plan.md', 'migration/design.md', 'migration/survey/inventory.md', 'migration/survey/context-map.md', 'migration/survey/dependencies.md', 'migration/survey/database.md', 'migration/survey/glossary.md', 'migration/survey/hearing.md']) {
     assert.equal(read(dir, rel), fs.readFileSync(path.join(KIT_ROOT, 'templates', rel), 'utf8'), rel);
@@ -89,9 +90,51 @@ test('a repository a newer kit set up is refused', () => {
 
 test('the models: session, one for all, one per role', () => {
   const opts = (argv) => parseArgs(['--target', tempDir(), ...BASE, ...argv]);
-  assert.deepEqual(settings(opts([]), null).models, { analyst: 'session', checker: 'session', implementer: 'session' });
-  assert.deepEqual(settings(opts(['--subagent-model', 'gpt-5.5']), null).models, { analyst: 'gpt-5.5', checker: 'gpt-5.5', implementer: 'gpt-5.5' });
-  assert.deepEqual(settings(opts(['--subagent-model', 'gpt-5.5', '--checker-model', 'Session']), null).models, { analyst: 'gpt-5.5', checker: 'session', implementer: 'gpt-5.5' });
+  assert.deepEqual(settings(opts([]), null).models, { analyst: 'session', checker: 'session', reviewer: 'session', implementer: 'session' });
+  assert.deepEqual(settings(opts(['--subagent-model', 'gpt-5.5']), null).models, { analyst: 'gpt-5.5', checker: 'gpt-5.5', reviewer: 'gpt-5.5', implementer: 'gpt-5.5' });
+  assert.deepEqual(settings(opts(['--subagent-model', 'gpt-5.5', '--checker-model', 'Session', '--reviewer-model', 'claude-opus-5.5']), null).models, { analyst: 'gpt-5.5', checker: 'session', reviewer: 'claude-opus-5.5', implementer: 'gpt-5.5' });
+});
+
+test('the efforts: session, the reviewer high, one for all, one per role', () => {
+  const opts = (argv) => parseArgs(['--target', tempDir(), ...BASE, ...argv]);
+  assert.deepEqual(settings(opts([]), null).efforts, { analyst: 'session', checker: 'session', reviewer: 'high', implementer: 'session' });
+  assert.deepEqual(settings(opts(['--subagent-effort', 'Medium']), null).efforts, { analyst: 'medium', checker: 'medium', reviewer: 'medium', implementer: 'medium' });
+  assert.deepEqual(settings(opts(['--subagent-effort', 'low', '--reviewer-effort', 'max']), null).efforts, { analyst: 'low', checker: 'low', reviewer: 'max', implementer: 'low' });
+  assert.throws(() => settings(opts(['--reviewer-effort', 'extreme']), null), /--reviewer-effort must be one of low, medium, high, xhigh, max or session/);
+});
+
+test('a later run changes only what it names: a model of one role, without installing again', () => {
+  const dir = tempDir();
+  assert.equal(run(dir, [...BASE, '--skip-install', '--apply']), 0);
+  // kit.json made before 0.97.0: no reviewer, no efforts.
+  const file = path.join(dir, 'migration/kit.json');
+  const old = JSON.parse(read(dir, 'migration/kit.json'));
+  delete old.efforts;
+  delete old.models.reviewer;
+  old.models.checker = 'gpt-5.5';
+  fs.writeFileSync(file, JSON.stringify(old));
+  assert.equal(run(dir, ['--target', dir, '--reviewer-model', 'claude-opus-5.5', '--reviewer-effort', 'xhigh', '--skip-install', '--apply']), 0);
+  const config = readConfig(dir);
+  assert.deepEqual(config.models, { analyst: 'session', checker: 'gpt-5.5', reviewer: 'claude-opus-5.5', implementer: 'session' });
+  assert.equal(config.efforts.reviewer, 'xhigh');
+  assert.equal(config.targetLanguage, 'Java');
+});
+
+test('the scenario tools count as installed only when every locked package is there at its version', () => {
+  const dir = tempDir();
+  assert.equal(installed(dir), false);
+  const lock = { packages: { '': {}, 'node_modules/a': { version: '1.0.0' }, 'node_modules/b': { version: '2.0.0', optional: true } } };
+  fs.mkdirSync(path.join(dir, 'tests/bdd/node_modules/a'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'tests/bdd/package-lock.json'), JSON.stringify(lock));
+  fs.writeFileSync(path.join(dir, 'tests/bdd/node_modules/a/package.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'tests/bdd/node_modules/.package-lock.json'), JSON.stringify({ packages: { 'node_modules/a': { version: '1.0.0' } } }));
+  // An optional package for another operating system may be missing.
+  assert.equal(installed(dir), true);
+  fs.writeFileSync(path.join(dir, 'tests/bdd/node_modules/.package-lock.json'), JSON.stringify({ packages: { 'node_modules/a': { version: '0.9.0' } } }));
+  assert.equal(installed(dir), false);
+  fs.writeFileSync(path.join(dir, 'tests/bdd/node_modules/.package-lock.json'), JSON.stringify({ packages: { 'node_modules/a': { version: '1.0.0' } } }));
+  fs.rmSync(path.join(dir, 'tests/bdd/node_modules/a'), { recursive: true });
+  assert.equal(installed(dir), false);
 });
 
 test('paths are normalized, and the folders the kit writes cannot be the roots', () => {

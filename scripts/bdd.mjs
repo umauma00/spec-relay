@@ -860,9 +860,9 @@ export function status(root) {
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
     const next = done ? 'done'
-      : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker), then run on the old system until every scenario passes')
+      : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes')
         : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
-          : 'implement, then run on the new system';
+          : 'implement, run on the new system, then review the new code (reviewer)';
     return {
       id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length,
       old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,

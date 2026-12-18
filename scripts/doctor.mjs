@@ -45,7 +45,10 @@ export const TRIAL_DIR = 'migration/.work/trial';
 // Per machine and client, so it stays out of git (migration/.gitignore lists .local/).
 export const TRIAL_RECORD = 'migration/.local/trial.json';
 const TRIAL_FILE = 'spec-relay-trial.md';
-export const ROLES = ['analyst', 'checker', 'implementer'];
+// The subagent roles, as in config.mjs (repeated here: this file loads no kit module before the Node.js check).
+export const ROLES = ['analyst', 'checker', 'reviewer', 'implementer'];
+// The reasoning effort a role runs on when kit.json does not say (config.mjs DEFAULTS).
+const DEFAULT_EFFORT = { reviewer: 'high' };
 const CLIENTS = ['cli', 'vscode', 'app'];
 // Paths under migration/features/, tests/bdd/.features-gen/ and test-results/
 // repeat the feature's name; past this many characters in the repository path,
@@ -108,7 +111,7 @@ export function checkKit(ctx) {
   const needed = [
     ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail'].map((s) => `scripts/${s}.mjs`),
     'com.github.copilot/hooks/hooks.json',
-    ...['orchestrator', 'analyst', 'checker', 'implementer'].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
+    ...['orchestrator', ...ROLES].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
     'skills/spec-relay/SKILL.md',
     ...['plan.md', 'design.md', 'survey/inventory.md'].map((f) => `templates/migration/${f}`),
     ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs'].map((f) => `templates/bdd/${f}`),
@@ -369,8 +372,8 @@ function checkToolchain(ctx, tool) {
   };
 }
 
-// The trial proves, once per client and machine, that the three subagents start,
-// accept their models and may write files. Models changed since -> run it again.
+// The trial proves, once per client and machine, that the four subagents start,
+// accept their models and efforts and may write files. Changed since -> run it again.
 export function trialRun(ctx) {
   const runs = (readJson(ctx.readFile(path.join(ctx.target, TRIAL_RECORD))) || {}).runs || {};
   const mine = Object.keys(runs).filter((key) => key.split('/')[0] === ctx.machine).map((key) => runs[key]);
@@ -380,17 +383,20 @@ export function trialRun(ctx) {
 
 function checkTrialRecord(ctx) {
   const record = trialRun(ctx);
-  const models = configModels(ctx);
+  const { models, efforts } = configModels(ctx);
   const again = (why) => ({
     id: 'trial', level: 'warn',
     message: why,
-    fix: ctx.t('オーケストレーターがサブエージェントの試運転（3つの小さな作業）を1回行います。各サブエージェントがファイルを1つ書くので、許可の確認が出たら許可してください。', 'The orchestrator runs the subagent trial once (three tiny tasks). Each subagent writes one file: allow it when asked.'),
+    fix: ctx.t(`オーケストレーターがサブエージェントの試運転（${ROLES.length}つの小さな作業）を1回行います。各サブエージェントがファイルを1つ書くので、許可の確認が出たら許可してください。`, `The orchestrator runs the subagent trial once (${ROLES.length} tiny tasks). Each subagent writes one file: allow it when asked.`),
   });
   if (trialLeftovers(ctx).length) return again(ctx.t('終わっていない試運転のファイルが残っています。', 'an unfinished trial left its files.'));
   if (record && record.otherClient) return again(ctx.t(`この PC では別のアプリ（${record.otherClient}）でしか試運転していません。`, `on this machine the trial ran only in another client (${record.otherClient}).`));
   if (!record) return again(ctx.t('この PC ではサブエージェントの試運転をまだしていません。', 'the subagent trial has not run on this machine yet.'));
-  const changed = ROLES.filter((r) => (record.models || {})[r] !== models[r]);
-  if (changed.length) return again(ctx.t(`試運転のあとでモデルの設定が変わりました（${changed.join(', ')}）。`, `the model settings changed since the trial (${changed.join(', ')}).`));
+  const fresh = ROLES.filter((r) => !(r in (record.models || {})));
+  if (fresh.length) return again(ctx.t(`新しいサブエージェント（${fresh.join(', ')}）をまだ試運転していません。`, `the new subagent role (${fresh.join(', ')}) has not run the trial yet.`));
+  // A record made before 0.97.0 has no efforts: they were not chosen then (session).
+  const changed = ROLES.filter((r) => record.models[r] !== models[r] || ((record.efforts || {})[r] || 'session') !== efforts[r]);
+  if (changed.length) return again(ctx.t(`試運転のあとでモデルか effort の設定が変わりました（${changed.join(', ')}）。`, `the model or effort settings changed since the trial (${changed.join(', ')}).`));
   return { id: 'trial', level: 'ok', message: ctx.t(`サブエージェントの試運転は済んでいます（${record.date}、${record.client || 'アプリ不明'}）。`, `the subagent trial passed (${record.date}, ${record.client || 'client unknown'}).`) };
 }
 
@@ -432,14 +438,19 @@ function readJson(text) {
   try { return JSON.parse(text); } catch { return null; }
 }
 
-function configModels(ctx) {
+// The model and the reasoning effort of each role in kit.json ("session" where it names none).
+export function configModels(ctx) {
+  const pick = (saved, role, fallback) => {
+    const value = saved && typeof saved === 'object' && typeof saved[role] === 'string' ? saved[role].trim() : '';
+    return !value ? fallback : value.toLowerCase() === 'session' ? 'session' : value;
+  };
   const models = {};
-  const saved = (ctx.config && ctx.config.models) || {};
+  const efforts = {};
   for (const role of ROLES) {
-    const value = String(saved[role] || 'session').trim();
-    models[role] = !value || value.toLowerCase() === 'session' ? 'session' : value;
+    models[role] = pick(ctx.config && ctx.config.models, role, 'session');
+    efforts[role] = pick(ctx.config && ctx.config.efforts, role, DEFAULT_EFFORT[role] || 'session').toLowerCase();
   }
-  return models;
+  return { models, efforts };
 }
 
 export function runChecks(ctx) {
@@ -453,11 +464,13 @@ export function runChecks(ctx) {
 
 // --- the subagent trial ----------------------------------------------------
 
-// The analyst and the checker write in the work folder, the implementer in the
-// target root, where it writes during a port: the trial meets the same
-// permission prompts (and VS Code auto-approve patterns) as the real work.
+// The analyst, the checker and the reviewer write in the work folder, the
+// implementer in the target root, where it writes during a port: the trial meets
+// the same permission prompts (and VS Code auto-approve patterns) as the real work.
+// Each task goes with the role's model and effort, so that the trial also proves
+// that the host accepts them.
 export function trialTasks(ctx) {
-  const models = configModels(ctx);
+  const { models, efforts } = configModels(ctx);
   const targetRoot = String((ctx.config && ctx.config.targetRoot) || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
   return ROLES.map((role) => {
     const file = role === 'implementer' && targetRoot ? `${targetRoot}/${TRIAL_FILE}` : `${TRIAL_DIR}/${role}.md`;
@@ -466,7 +479,7 @@ export function trialTasks(ctx) {
     const task = role === 'implementer'
       ? `spec-relay environment trial. Run the command \`node --version\`, then create the file ${file} with two lines: first the text between the quotes, "${line}", then the command's output. Do not read, create or change anything else. Reply with one word: done.`
       : `spec-relay environment trial. Create the file ${file} whose only line is the text between the quotes: "${line}". Do not read, create or change anything else. Reply with one word: done.`;
-    return { role, agent: `spec-relay-${role}`, model: models[role], file, line, task };
+    return { role, agent: `spec-relay-${role}`, model: models[role], effort: efforts[role], file, line, task };
   });
 }
 
@@ -490,7 +503,7 @@ export function checkTrial(ctx) {
     const lines = text === null ? [] : ctx.normalizeText(text).split('\n').map(trialLine);
     const ran = task.role !== 'implementer' || lines.some((l) => /^(?:node(?:\.js)?:?\s*)?v\d+\.\d+\.\d+$/i.test(l));
     if (lines.includes(task.line) && ran) {
-      return { id: `trial-${task.role}`, level: 'ok', message: ctx.t(`${task.agent} が起動し、ファイルを書けました（モデル: ${task.model}）。`, `${task.agent} started and wrote its file (model: ${task.model}).`) };
+      return { id: `trial-${task.role}`, level: 'ok', message: ctx.t(`${task.agent} が起動し、ファイルを書けました（モデル: ${task.model}、effort: ${task.effort}）。`, `${task.agent} started and wrote its file (model: ${task.model}, effort: ${task.effort}).`) };
     }
     const why = text === null ? ctx.t('ファイルがありません', 'no file')
       : !lines.includes(task.line) ? ctx.t('中身が違います（UTF-8 で書かれていないか、別の内容）', 'unexpected content (not UTF-8, or other text)')
@@ -499,8 +512,8 @@ export function checkTrial(ctx) {
       id: `trial-${task.role}`, level: 'fail',
       message: ctx.t(`${task.agent} の試運転が通りませんでした（${why}: ${task.file}）。`, `the trial of ${task.agent} failed (${why}: ${task.file}).`),
       fix: ctx.t(
-        `その呼び出しの返事を確かめてください。(1) エージェントが見つからない: キットのプラグインが入っているか、VS Code では Copilot ハーネスで使っているか。Copilot CLI では \`/subagents\` でサブエージェントが無効になっていないか。(2) モデルのエラー: 導入スクリプトを \`--${task.role}-model session\`（または契約で使えるモデル名）を付けてもう一度実行する。(3) 許可を断った: ファイル編集（実装担当はコマンドの実行も）を許可して試運転をやり直す。直したらもう一度試運転します。`,
-        `Read that call's reply. (1) Agent not found: is the kit plugin installed, and in VS Code is chat on the Copilot harness? In Copilot CLI, are subagents turned on in \`/subagents\`? (2) A model error: run setup again with \`--${task.role}-model session\` (or a model your plan offers). (3) A permission was declined: allow file edits (and, for the implementer, running commands) and run the trial again. Then run the trial again.`),
+        `その呼び出しの返事を確かめてください。(1) エージェントが見つからない: キットのプラグインが入っているか、VS Code では Copilot ハーネスで使っているか。Copilot CLI では \`/subagents\` でサブエージェントが無効になっていないか。(2) モデルか effort のエラー: 導入スクリプトを \`--${task.role}-model session\`（または契約で使えるモデル名）や \`--${task.role}-effort session\` を付けてもう一度実行する。(3) 許可を断った: ファイル編集（実装担当はコマンドの実行も）を許可して試運転をやり直す。直したらもう一度試運転します。`,
+        `Read that call's reply. (1) Agent not found: is the kit plugin installed, and in VS Code is chat on the Copilot harness? In Copilot CLI, are subagents turned on in \`/subagents\`? (2) A model or effort error: run setup again with \`--${task.role}-model session\` (or a model your plan offers) or \`--${task.role}-effort session\`. (3) A permission was declined: allow file edits (and, for the implementer, running commands) and run the trial again. Then run the trial again.`),
     };
   });
   return results;
@@ -552,7 +565,7 @@ function saveTrial(ctx) {
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# spec-relay: results that belong to one machine; never committed.\n*\n');
   const saved = readJson(ctx.readFile(file)) || {};
   const runs = saved.runs || {};
-  runs[`${ctx.machine}/${ctx.client || 'unknown'}`] = { date: new Date().toISOString().slice(0, 10), kit: ctx.kitVersion, client: ctx.client || null, models: configModels(ctx) };
+  runs[`${ctx.machine}/${ctx.client || 'unknown'}`] = { date: new Date().toISOString().slice(0, 10), kit: ctx.kitVersion, client: ctx.client || null, ...configModels(ctx) };
   fs.writeFileSync(file, `${JSON.stringify({ runs }, null, 2)}\n`);
 }
 

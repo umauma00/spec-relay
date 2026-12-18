@@ -8,7 +8,11 @@
 //     "sourceLanguage": "PHP 5.6", "targetLanguage": "TypeScript",
 //     "language": "ja",                the language of the documents and of the review pages
 //     "parallel": 4,                   how many subagents run at once
-//     "models": { "analyst": "session", "checker": "session", "implementer": "session" },
+//     "models": { "analyst": "session", "checker": "session", "reviewer": "session", "implementer": "session" },
+//                                      the model each subagent role runs on ("session": not named in the
+//                                      call, so Copilot's own choice: /subagents, else the session's model)
+//     "efforts": { "analyst": "session", "checker": "session", "reviewer": "high", "implementer": "session" },
+//                                      the reasoning effort of each role ("session" likewise)
 //     "hooks": "off",                  "on": the kit's hook denies the edits SAFEGUARDS lists
 //     "oldSystem": "unknown"           whether a test copy of the old system runs: "runs",
 //                                      "partly", "none" or "unknown" (asked first, at setup)
@@ -20,8 +24,12 @@ import { fileURLToPath } from 'node:url';
 export const KIT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const KIT_VERSION = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, 'package.json'), 'utf8')).version;
 export const CONFIG = 'migration/kit.json';
-export const ROLES = ['analyst', 'checker', 'implementer'];
-export const DEFAULTS = { sourceRoot: '.', targetRoot: '', sourceLanguage: '', targetLanguage: '', language: 'ja', parallel: 4, models: { analyst: 'session', checker: 'session', implementer: 'session' }, hooks: 'off', oldSystem: 'unknown' };
+// The subagent roles, each an agent of com.github.copilot/agents/spec-relay-<role>.agent.md.
+export const ROLES = ['analyst', 'checker', 'reviewer', 'implementer'];
+const each = (value) => Object.fromEntries(ROLES.map((role) => [role, value]));
+export const DEFAULTS = { sourceRoot: '.', targetRoot: '', sourceLanguage: '', targetLanguage: '', language: 'ja', parallel: 4, models: each('session'), efforts: { ...each('session'), reviewer: 'high' }, hooks: 'off', oldSystem: 'unknown' };
+// Reasoning efforts a model may offer; a model that lacks the one asked for runs on its own default.
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // What the person said about running the old system (a test copy, never production).
 export const OLD_SYSTEM = ['runs', 'partly', 'none', 'unknown'];
 
@@ -33,7 +41,18 @@ export function readConfig(root) {
   let data;
   try { data = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return null; }
   if (!data || typeof data !== 'object') return null;
-  return { ...DEFAULTS, ...data, models: { ...DEFAULTS.models, ...(data.models ?? {}) } };
+  return withRoles({ ...DEFAULTS, ...data });
+}
+
+// The settings with a model and an effort for every role: what kit.json holds,
+// the defaults for what it lacks (a kit.json made before 0.97.0 has no
+// reviewer and no efforts). A value that is not text counts as missing.
+export function withRoles(config) {
+  const fill = (saved, defaults) => Object.fromEntries(ROLES.map((role) => {
+    const value = saved && typeof saved === 'object' && typeof saved[role] === 'string' ? saved[role].trim() : '';
+    return [role, !value ? defaults[role] : value.toLowerCase() === 'session' ? 'session' : value];
+  }));
+  return { ...config, models: fill(config.models, DEFAULTS.models), efforts: fill(config.efforts, DEFAULTS.efforts) };
 }
 
 // The repository at or above `start` that spec-relay set up, or null.

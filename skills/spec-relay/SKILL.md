@@ -52,7 +52,7 @@ Most people use this kit on Windows, where your shell is PowerShell.
 - **Target root**: where the new system goes.
 - **Settings**: `migration/kit.json`, written only by setup.mjs (source and
   target root and language, the artifact language, subagents at once, the
-  subagents' models, the hook).
+  model and the reasoning effort of each subagent role, the hook).
 - **Survey**: `migration/survey/` (hearing.md, context-map.md, inventory.md,
   dependencies.md, database.md, glossary.md) and `migration/plan.md`.
 - **Context**: a bounded context (Domain-Driven Design) of the system, such as
@@ -109,18 +109,21 @@ Most people use this kit on Windows, where your shell is PowerShell.
 - **Lessons**: `migration/lessons.md`, what the person's corrections taught
   that later scenarios and implementations must follow (see Lessons).
 - **Work folder**: `migration/.work/`, scratch files of subagents (git-ignored).
+- **Reviewer**: the `spec-relay-reviewer` subagent, which reviews work at the
+  checkpoints (Reviews at the checkpoints). The people who answer a review
+  page are the **business reviewers**.
 
 ## The flow
 
 ```
 0 environment check and setup
-1 survey ─ person approves (bdd.mjs approve survey)
-2 target design ─ person approves (bdd.mjs approve design)
+1 survey ─ reviewer ─ person approves (bdd.mjs approve survey)
+2 target design ─ reviewer ─ person approves (bdd.mjs approve design)
 per feature, in plan.md order:
-  3 write the scenarios, steps and old adapter (analyst), check them against the code (checker)
+  3 write the scenarios, steps and old adapter (analyst), check them against the code (checker) and as a reader (reviewer)
   4 run on the old system until every scenario passes (bdd.mjs run old), then close the gaps (bdd.mjs gaps)
   5 business review on one HTML page (review → import → agree)
-  6 build the new system until the same scenarios pass (implementer, bdd.mjs run new, check)
+  6 build the new system until the same scenarios pass (implementer, bdd.mjs run new, reviewer, check)
 7 finish: every feature run on the new system at once, then bdd.mjs finish (migration/finish.md)
 ```
 
@@ -169,9 +172,13 @@ of a feature starts only after its agreement.
      is the one setting to ask on its own first), the target root (a new
      folder named after the target language, such as `java/`), the language
      of the documents and scenarios (the person's; the review page is
-     Japanese), how many subagents may run at once, and which model they run
-     on (`session`, the model of this session; the checker may get another
-     for a second opinion). For the number at once, recommend the limit of
+     Japanese), how many subagents may run at once, and the model and
+     reasoning effort of each subagent role (see Models of the subagents:
+     recommend `session` for the analyst and the implementer, and for the
+     reviewer and the checker a model of another family than this session's
+     at effort `high`, for a second opinion; name the models the person's
+     plan offers when they said which, else say what `session` means). For
+     the number at once, recommend the limit of
      the person's Copilot plan when they said it (2 on Free, 4 on Pro or
      Pro+, 8 on Max, 16 on Business, 32 on Enterprise or usage-based
      billing), else 4 and the list. Say that setup then creates
@@ -192,9 +199,10 @@ of a feature starts only after its agreement.
      outside systems, the date and sign-in, so those do not block it).
 4. Run `node "<kit>/scripts/setup.mjs" --target . --source-language "..."
    --target-language "..." --source-root "..." --target-root "..."
-   --language ja --parallel <n> --subagent-model "<model>" --old-system
-   <runs|partly|none|unknown>` (add
-   `--checker-model "<model>"` for a different checker) without `--apply`
+   --language ja --parallel <n> --old-system <runs|partly|none|unknown>`
+   with the models and efforts the person chose (`--subagent-model`,
+   `--reviewer-model "<model>"`, `--reviewer-effort high`, and the like; leave
+   out what stays `session`) without `--apply`
    and read its plan. The settings question already said what setup does
    (it creates `migration/` and `tests/bdd/` and installs the test tools), so
    when the plan holds no surprise (a `note`, a file it keeps), run it again
@@ -208,13 +216,13 @@ of a feature starts only after its agreement.
    know; leave 「調査のあとの質問」 to the survey), and run the environment
    check again.
 5. **Subagent trial** (once; again when the check reports `trial` as `warn`).
-   Tell the person that three subagents will each write one small file, and
+   Tell the person that four subagents will each write one small file, and
    that allowing file edits for `migration/`, `tests/bdd/` and the target root
    for this session keeps later waves from stopping at a permission prompt.
    Run `node "<kit>/scripts/doctor.mjs" --trial` and start every task in
    `tasks` (at most `parallel` at once): give its `task` text as it is (add,
-   shorten or translate nothing) to its `agent`, with its
-   `model` unless that is `session`. When all have returned, run
+   shorten or translate nothing) to its `agent`, with its `model` and
+   `effort` as Models of the subagents says. When all have returned, run
    `node "<kit>/scripts/doctor.mjs" --trial-check --client <client> --json`.
    On a `fail`, tell the person what that subagent replied and the `fix`. If
    this host cannot start subagents at all, tell the person that the kit needs
@@ -273,12 +281,14 @@ read the code and write the files.
 - **Who does what.** `spec-relay-analyst` writes survey files, scenarios,
   steps and the old adapter. `spec-relay-checker` checks an analyst's work
   against the source code and writes only its verdict file.
+  `spec-relay-reviewer` reviews finished work at the checkpoints (Reviews at
+  the checkpoints) and writes only its review file.
   `spec-relay-implementer` builds the new system. Delegate also a single task
   that reads many files to write a few lines. A change whose text you already
   know, in one file, is yours. What a script can compute is the script's.
 - **At once.** Run up to `parallel` (migration/kit.json) subagents at once,
-  with the model from `models` unless it is `session`. Start the next ready
-  task as soon as one returns.
+  each with its role's model and effort (Models of the subagents). Start the
+  next ready task as soon as one returns.
 - **One writer per file.** Give every task the exact paths it may write, and
   never give two running tasks the same path. Scenario tasks of different
   features write different folders and their own step files
@@ -291,8 +301,8 @@ read the code and write the files.
   feature file or a shared file: a half-written feature file stops every run.
 - **What every task names.** The settings (`migration/kit.json`), the survey
   files it needs, `migration/design.md` once approved, `migration/lessons.md`
-  (analyst and implementer only, never the checker), the files to read, the
-  files to write, and what to return.
+  (analyst, implementer and reviewer, never the checker), the files to read,
+  the files to write, and what to return.
 - **Never assign** a path under the source root, `migration/kit.json`,
   `migration/approvals.json`, `migration/runs/`, `migration/review/` or
   `migration/lessons.md`, and never a file of an agreed feature (its feature
@@ -301,6 +311,70 @@ read the code and write the files.
   feature goes through the old run and the review again.
 - **Subagents never run `bdd.mjs`.** You run every `bdd.mjs` command and give
   the subagents what it printed.
+
+## Models of the subagents
+
+The person picks the model of this session in the host. The model and the
+reasoning effort of each subagent role are in `migration/kit.json`
+(`models` and `efforts`: `analyst`, `checker`, `reviewer`, `implementer`).
+
+- **Pass them on every call.** When you start a subagent, set the subagent
+  tool's model to the role's `models` value and its reasoning effort to the
+  role's `efforts` value, where the tool takes them. `session` means name
+  none: Copilot then uses its own setting for that agent (Copilot CLI
+  `/subagents`), else this session's model and effort. A value named in the
+  call wins over `/subagents`.
+- **Never swap one silently.** When the tool refuses a model or an effort,
+  or the subagent's row shows another model than the one asked for (Copilot
+  CLI shows it in the task list and `/tasks`), tell the person once, run the
+  task on `session` only if they agree, and suggest setting the role to a
+  model their plan offers. When this session's model is Auto (or Copilot
+  Fusion), the subagents may run on what Auto picked instead: say so when
+  the person chose models for the subagents.
+- **Changing them later.** When the person asks to change a role's model or
+  effort (「レビューは別のモデルで」), run `node "<kit>/scripts/setup.mjs"
+  --target . --<role>-model "<model>" --<role>-effort <effort>` (or
+  `--subagent-model` and `--subagent-effort` for every role) without
+  `--apply`, show the line it prints for the subagents, and run it with
+  `--apply`; setup keeps every other setting. Never edit kit.json yourself.
+  The environment check then reports `trial` as `warn`: run the trial
+  again before the next task, so that the new model is known to start.
+- Efforts are `low`, `medium`, `high`, `xhigh` and `max`; a model without
+  the one asked for runs on its own default (Copilot shows which).
+
+## Reviews at the checkpoints
+
+A reviewer (`spec-relay-reviewer`) reads finished work with a clean context
+before it goes to the person, the business reviewers or the next step, so
+that they meet fewer mistakes. It is not the checker: the checker compares
+scenarios with the code; the reviewer judges a whole piece of work as its
+next reader will.
+
+- **The checkpoints**, each named in its step below: the survey with its
+  plan and questions (before asking the questions, survey item 5), the target
+  design draft (before asking its choices, step 2), a feature's scenarios
+  (with the checker, step 3), a feature's new code once its scenarios pass
+  (step 6), and a scenario that still fails after two fix rounds (steps 4
+  and 6). Never skip one on your own; skip one only when the person asks.
+- **Clean context.** Start a new reviewer task for every review and every
+  recheck; never continue an earlier one. Give it the checkpoint's name, the
+  paths of the work, the files it is judged against (the survey, design.md,
+  lessons.md, the old code behind the entry points), the decisions that
+  bind it (hearing.md answers, plan.md 決めたこと), and the path of its
+  review file. Never give it the writer's report, your summary or what you
+  expect it to find.
+- **Review files**: `migration/.work/review/survey.md`,
+  `migration/.work/review/design.md`, `migration/.work/<ID>/review-scenarios.md`,
+  `migration/.work/<ID>/review-new.md` and
+  `migration/.work/<ID>/review-stuck.md`; a recheck adds `-2` (and names the
+  earlier file).
+- **Acting on it.** Give every `必須` and `推奨` finding to one fix task of
+  the role that wrote the work (analyst or implementer), except those marked
+  `人に確認` and those that would change a person's decision: those you put
+  to the person, with the reviewer's evidence and your recommendation (Asking
+  the person). Then start a new reviewer on what changed. After two rounds
+  on the same finding, put it to the person. When you show the work to the
+  person, say in one line what the review found and what was fixed.
 
 ## 1. Survey: map the old system
 
@@ -370,8 +444,10 @@ come at once with the code's evidence.
    - **中身を読めないもの**: what the survey found, and whether there is more.
    - **使っていない機能** and **順番**: features that look unused, and the
      order of plan.md when it is not obvious.
-   Then ask them as in Asking the person item 6 and write the answers into
-   the file yourself. Record the old system's answer with `setup.mjs
+   Before asking, one reviewer task reviews the survey files, plan.md and
+   the questions together (Reviews at the checkpoints, survey review); the
+   analyst fixes what it finds. Then ask them as in Asking the person item 6
+   and write the answers into the file yourself. Record the old system's answer with `setup.mjs
    --old-system <answer> --apply` (`bdd.mjs approve survey` refuses while
    kit.json says `unknown` or a question has no answer). Answers that change
    the survey (a feature not used any more, the order) go to an analyst task
@@ -390,8 +466,10 @@ come at once with the code's evidence.
 One analyst drafts `migration/design.md` (and the old system's scripts under
 `migration/scripts/` when a start or reset command needs one) from the
 approved survey, with a
-recommendation for each open choice; you ask the person the choices one at a
-time and the analyst writes their answers in. The sections:
+recommendation for each open choice. One reviewer task then reviews the
+draft against the survey (design review) and the analyst fixes what it
+finds. Then you ask the person the choices one at a time and the analyst
+writes their answers in. The sections:
 
 - **構成**: one module per context by default (Spring Modulith style), how
   modules call each other.
@@ -486,13 +564,15 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
      `setNow(date)` in `adapters/old.mjs` as design.md 日時の扱い says;
    - in its report: the questions only the business side can answer, and the
      behaviors it saw but could not turn into scenarios.
-2. **Checker task.** Give it the feature folder, the step file and the entry
-   points, never the analyst's report or lessons.md. It writes
-   `migration/.work/<ID>/check.md`: branches and rules of the code with no
-   scenario, scenarios the code does not support, steps that check nothing.
-   Give all its findings to one analyst fix task, then have the checker
-   recheck what changed. After two rounds on the same finding, put it to the
-   person.
+2. **Checker and reviewer tasks**, at the same time. Give the checker the
+   feature folder, the step file and the entry points, never the analyst's
+   report or lessons.md. It writes `migration/.work/<ID>/check.md`: branches
+   and rules of the code with no scenario, scenarios the code does not
+   support, steps that check nothing. Give the reviewer the feature folder,
+   the step file, glossary.md and lessons.md for the scenario review
+   (`migration/.work/<ID>/review-scenarios.md`). Give the findings of both
+   to one analyst fix task, then have each recheck what changed. After two
+   rounds on the same finding, put it to the person.
 
 ## 4. Run on the old system
 
@@ -514,8 +594,11 @@ yourself. It is a test copy, never production.
   printed lines and the record's messages) to one analyst fix task, then run
   again. Never weaken a ならば to make it pass: if the old system really does
   something else, the scenario must say what it does.
-- If a scenario still fails after three rounds, ask the person whether it is
-  `@元で未確認` (cannot run here, the review shows it as unchecked) or
+- If a scenario still fails after two rounds, start one reviewer task for
+  the stuck review (the printed lines, the record, the scenario, its steps,
+  `adapters/old.mjs` and the code behind it) and give its finding to the
+  third round. If it still fails after three rounds, ask the person whether
+  it is `@元で未確認` (cannot run here, the review shows it as unchecked) or
   `@手動`.
 - How far this goes depends on the hearing (kit.json `oldSystem`). With
   `partly`, the scenarios of what design.md lists as not runnable are
@@ -616,9 +699,15 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
 2. Run `node "<kit>/scripts/bdd.mjs" run new --base <address> --start "<start
    command>" --reset "<reset command>" --feature <ID>`. Give failures, and
    the system log the run names when there is one, to one implementer fix
-   task, then run again. If the implementer reports that a
-   scenario cannot pass without changing it, that is a question for the
-   person, not a change it may make.
+   task, then run again. When the same scenario fails after two rounds, a
+   reviewer's stuck review comes before the third. If the implementer
+   reports that a scenario cannot pass without changing it, that is a
+   question for the person, not a change it may make.
+   When every scenario passes, one reviewer task reviews the feature's new
+   code (implementation review: the module, `adapters/new.mjs`,
+   `paths.json`, design.md, lessons.md and the old code behind the entry
+   points; `migration/.work/<ID>/review-new.md`). Give its findings to one
+   implementer fix task and run new again.
 3. Run `node "<kit>/scripts/bdd.mjs" check <ID>`. It names
    `adapters/new.mjs` and `paths.json` every time: show the person their
    current content in a few lines (an adapter only translates where data is;
@@ -675,8 +764,8 @@ write it once in `migration/lessons.md`.
 3. **Shape.** Headings `## Reading the code`, `## Scenarios` and
    `## Implementation`, then one line per lesson: the rule, then where it came
    from in parentheses. Keep it short.
-4. **Who reads it.** Analysts and implementers, and you after every
-   compaction. Never the checker.
+4. **Who reads it.** Analysts, implementers and reviewers, and you after
+   every compaction. Never the checker.
 
 ## Progress in the TODO list
 

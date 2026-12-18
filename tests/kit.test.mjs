@@ -42,7 +42,7 @@ test('the license is stated the same everywhere, and the README counts the pinne
 test('agents have names matching their files and valid relative links', () => {
   const dir = 'com.github.copilot/agents';
   const files = fs.readdirSync(path.join(KIT_ROOT, dir));
-  assert.deepEqual(files.sort(), ['spec-relay-analyst.agent.md', 'spec-relay-checker.agent.md', 'spec-relay-implementer.agent.md', 'spec-relay-orchestrator.agent.md']);
+  assert.deepEqual(files.sort(), ['spec-relay-analyst.agent.md', 'spec-relay-checker.agent.md', 'spec-relay-implementer.agent.md', 'spec-relay-orchestrator.agent.md', 'spec-relay-reviewer.agent.md']);
   for (const file of files) {
     const text = read(path.join(dir, file));
     const meta = frontmatter(text);
@@ -61,6 +61,7 @@ test('every subagent definition carries the environment-trial exception with its
   const paths = {
     analyst: ['migration/.work/trial/analyst.md'],
     checker: ['migration/.work/trial/checker.md'],
+    reviewer: ['migration/.work/trial/reviewer.md'],
     implementer: ['spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
   };
   for (const [role, files] of Object.entries(paths)) {
@@ -86,6 +87,7 @@ test('the subagents allow what the skill gives them: source root ".", the skelet
   assert.match(read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
   assert.match(text('analyst'), /`tests\/bdd\/stubs\/<name>\/<ID>\.json`/);
   assert.match(text('checker'), /under `migration\/\.work\/`/);
+  assert.match(text('reviewer'), /under `migration\/\.work\/`/);
 });
 
 test('the skill is hidden and the kit files it names exist', () => {
@@ -127,4 +129,36 @@ test('doctor names every kit file setup and the agents need, and they exist', as
   const { checkKit } = await import('../scripts/doctor.mjs');
   const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (ja, en) => en });
   assert.equal(result.level, 'ok', result.message);
+});
+
+// Every subagent role of kit.json is an agent the kit ships, and doctor (which
+// loads no kit module before its Node.js check) lists the same roles.
+test('the subagent roles of the settings, the trial and the agents are the same', async () => {
+  const config = await import('../scripts/config.mjs');
+  const doctor = await import('../scripts/doctor.mjs');
+  assert.deepEqual(doctor.ROLES, config.ROLES);
+  for (const role of config.ROLES) assert.ok(fs.existsSync(path.join(KIT_ROOT, `com.github.copilot/agents/spec-relay-${role}.agent.md`)), role);
+  const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
+  for (const role of config.ROLES) assert.ok(skill.includes(`spec-relay-${role}`), `the skill names spec-relay-${role}`);
+});
+
+// The reviewer reviews at the checkpoints the skill names, each in a new task
+// and with its own review file, and the agent has a section for each.
+test('the reviewer: the checkpoints of the skill, a clean context, one review file each', () => {
+  const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
+  const agent = read('com.github.copilot/agents/spec-relay-reviewer.agent.md');
+  for (const section of ['Survey review', 'Design review', 'Scenario review', 'Implementation review', 'Stuck review']) {
+    assert.match(agent, new RegExp(`^## ${section}$`, 'm'), section);
+    assert.ok(skill.toLowerCase().includes(section.toLowerCase()), `the skill names the ${section.toLowerCase()}`);
+  }
+  for (const file of ['migration/.work/review/survey.md', 'migration/.work/review/design.md', 'migration/.work/<ID>/review-scenarios.md', 'migration/.work/<ID>/review-new.md', 'migration/.work/<ID>/review-stuck.md']) {
+    assert.ok(skill.includes(`\`${file}\``), file);
+  }
+  assert.match(skill, /Start a new reviewer task for every review and every recheck/);
+  assert.match(skill, /Never give it the writer's report, your summary or what you expect it to find/);
+  // The model and the effort go with every call, and a refused model is never swapped silently.
+  assert.match(skill, /set the subagent tool's model to the role's `models` value and its reasoning effort to the role's `efforts` value/);
+  assert.match(skill, /Never swap one silently/);
+  // The reviewer judges, it does not write the work.
+  assert.match(agent.replace(/\s+/g, ' '), /Never change the work you review/);
 });
