@@ -96,7 +96,7 @@ function computeState(root) {
   const qs = questions(root);
   const data = {
     hasKit: fs.existsSync(path.join(root, 'migration', 'kit.json')),
-    questions: qs.map(({ index, heading, category, question, evidence, recommendation, reason, answer, open, source }) => ({ index, heading, category, question, evidence, recommendation, reason, answer: open ? null : answer, open, step: source.step })),
+    questions: qs.map(({ index, heading, category, question, evidence, recommendation, reason, searched, answer, open, source }) => ({ index, heading, category, question, evidence, recommendation, reason, searched, answer: open ? null : answer, open, step: source.step })),
     oldSystem: st?.oldSystem ?? 'unknown',
     steps: st ? Object.fromEntries(Object.entries(st.steps).map(([k, v]) => [k, { approved: v.approved, changed: v.changed.length > 0 }])) : {},
     rows: (st?.rows ?? []).map(({ id, name, order, written, old, answered, agreed, new: nw, done, next }) => ({ id, name, order, written, old: old ?? '-', answered: answered ?? '-', agreed: agreed ?? 'no', new: nw ?? '-', done, next })),
@@ -107,7 +107,7 @@ function computeState(root) {
 }
 
 // A short name for a question in the chat: its "Q<n>" when the heading starts with one, else its place.
-const label = (q) => q.heading.match(/^Q\d{1,4}(?![\d])/)?.[0] ?? '番号のない質問';
+const label = (q) => q.heading.match(/^[QD]\d{1,4}(?![\d])/)?.[0] ?? '番号のない質問';
 
 // The chat message for the answers the person sent: [{ index, heading, choice: 'recommended'|'other'|'unknown', text }].
 // Only questions still open are passed on, matched by place and heading. The message carries no text from
@@ -155,7 +155,7 @@ main{padding:16px 20px 96px;max-width:60em}
 .q{background:var(--paper);border:1px solid var(--hair);border-left:4px solid var(--shu);border-radius:6px;padding:12px 16px;margin:0 0 12px}
 .q.done{border-left-color:var(--rule);opacity:.85}
 .q h2{font-size:16px;margin:0 0 6px}.tag{display:inline-block;font-size:12px;padding:0 8px;border-radius:10px;background:var(--ai-bg);color:var(--ai);margin-right:6px}
-dl{margin:0;display:grid;grid-template-columns:4.5em 1fr;gap:2px 10px}dt{color:var(--ink2);font-size:13px}dd{margin:0}
+dl{margin:0;display:grid;grid-template-columns:5.5em 1fr;gap:2px 10px}dt{color:var(--ink2);font-size:13px}dd{margin:0}
 .rec{background:var(--ochre-bg);border-radius:4px;padding:0 6px}
 code{font-family:var(--mono);background:var(--code);padding:0 4px;border-radius:3px;font-size:.92em}
 fieldset{border:0;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 16px}
@@ -215,7 +215,7 @@ function questionsHtml(data) {
   const open = data.questions.filter((q) => q.open).length;
   const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-index="${q.index}" data-heading="${esc(q.heading)}" data-default="${q.recommendation ? 'recommended' : 'other'}"` : ''}>
 <h2><span class="tag">${esc(q.step)}</span>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
-<dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${q.recommendation ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : ''}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
+<dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${q.recommendation ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : ''}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.searched ? `<dt>探したこと</dt><dd>${inline(q.searched)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
 ${q.open ? `<fieldset><legend hidden>答え</legend>${q.recommendation ? `<label><input type="radio" name="a${q.index}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index}" value="other"${q.recommendation ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="違う答え、または分からないときは分かる人や時期（任意）"${q.recommendation ? ' hidden' : ''}></textarea>` : ''}
 </section>`;
   return `<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が hearing.md・design.md に書きます（この画面はファイルを書きません）。</p>

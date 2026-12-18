@@ -743,34 +743,56 @@ export function oldDdlFiles(root) {
   return quoted.length ? quoted : line.split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
 }
 // survey/runtime.md 「動きを決める設定」: the behaviour across the system (sessions, locks, jobs, ...)
-// that the new system keeps. [{ item, behaviour, evidence, searched, none }]; null without the file.
+// that the new system keeps. [{ item, key, behaviour, evidence, searched, none, unknown }]; null without the file.
 export const RUNTIME = 'migration/survey/runtime.md';
-const NONE = /^[（(]?(?:なし|ない|無し|分からない|不明|none|n\/a)(?![\w])/i;
+// Only a cell that says nothing else counts as none / unknown: 「なしではなく Redis」 is a behaviour.
+const NONE_CELL = /^[（(]?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a|unknown)[)）]?[。.]?(?:[（(][^）)]*[)）])?$/i;
+const UNKNOWN_CELL = /^[（(]?(?:分からない|わからない|不明|unknown)/i;
+// The name rows are matched by: NFKC, no spaces or backticks, what comes before the first parenthesis.
+export const itemKey = (item) => String(item ?? '').normalize('NFKC').replace(/[`*_\s]/g, '').replace(/\(.*$/, '');
+// The table under a level-2 heading with exactly this title (a ### heading that mentions it does not count).
+function sectionRows(text, title) {
+  const plain = String(text ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  const m = plain.match(new RegExp(`^##[ \\t]*${title}[ \\t]*\\n([\\s\\S]*?)(?=^##?[ \\t]|(?![\\s\\S]))`, 'm'));
+  return m ? tableRows(m[1], null) : null;
+}
 export function runtimeRows(root) {
   const text = readFile(root, RUNTIME);
   if (text === null) return null;
-  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /動きを決める設定/).map(([item, behaviour, evidence, searched]) => {
-    const b = String(behaviour ?? '').trim();
-    return { item: String(item ?? '').replace(/`/g, '').trim(), behaviour: b, evidence: String(evidence ?? '').trim(), searched: String(searched ?? '').trim(), none: NONE.test(b.replace(/[*_]/g, '')) };
+  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /^#\s*動きを決める設定/).map(([item, behaviour, evidence, searched]) => {
+    const b = String(behaviour ?? '').replace(/[*_]/g, '').trim();
+    const none = NONE_CELL.test(b);
+    return { item: String(item ?? '').replace(/`/g, '').trim(), key: itemKey(item), behaviour: b, evidence: String(evidence ?? '').trim(), searched: String(searched ?? '').trim(), none, unknown: none && UNKNOWN_CELL.test(b) };
   }).filter((r) => r.item);
 }
-// A source location: something with a folder or a file extension in it.
-const LOCATION = /[\\/]|\.[A-Za-z0-9]{1,8}\b/;
-export function runtimeProblems(root) {
+// A source location: a path in backticks, a path with a folder, name.ext:line, or a build file by name.
+const LOCATION = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile)\b/;
+// What was searched: a term or a path in backticks, a path, or that only a person can know.
+const SEARCHED = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*|人にしか分からない/;
+export const searchedEnough = (text) => {
+  const t = String(text ?? '').trim();
+  return Boolean(t) && !/^[（(]検索した言葉と場所[)）]$/.test(t) && SEARCHED.test(t);
+};
+export function runtimeProblems(root, questions = []) {
   const rows = runtimeRows(root);
   if (rows === null) return [`${RUNTIME} is missing: copy it from the kit's template (templates/migration/survey/runtime.md) and fill it in from the code`];
+  if (isKitTemplate(root, RUNTIME)) return []; // 「still the kit's template」 says it once
   const problems = [];
   let fixed = [];
-  try { fixed = tableRows(fs.readFileSync(path.join(KIT, 'templates', 'migration', 'survey', 'runtime.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, ''), /動きを決める設定/).map((r) => String(r[0] ?? '').trim()); } catch { /* no template */ }
-  const have = new Set(rows.map((r) => r.item));
-  const gone = fixed.filter((item) => !have.has(item));
+  try { fixed = tableRows(fs.readFileSync(path.join(KIT, 'templates', 'migration', 'survey', 'runtime.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, ''), /^#\s*動きを決める設定/).map((r) => String(r[0] ?? '').trim()); } catch { /* no template */ }
+  const have = new Set(rows.map((r) => r.key));
+  const gone = fixed.filter((item) => !have.has(itemKey(item)));
   if (gone.length) problems.push(`${RUNTIME} lost rows the kit asks for: ${gone.join(', ')} (keep each row; write なし with what you searched when it does not apply)`);
   const empty = rows.filter((r) => !r.behaviour);
   if (empty.length) problems.push(`${RUNTIME}: 元の動き is empty for ${empty.map((r) => r.item).join(', ')} (read the code and the settings; なし or 分からない only with 探したこと)`);
   const unproven = rows.filter((r) => r.behaviour && !r.none && !LOCATION.test(r.evidence));
-  if (unproven.length) problems.push(`${RUNTIME}: no 根拠 (file:line) for ${unproven.map((r) => r.item).join(', ')}`);
-  const unsearched = rows.filter((r) => r.none && !r.searched);
-  if (unsearched.length) problems.push(`${RUNTIME}: なし or 分からない without 探したこと (the words searched and where) for ${unsearched.map((r) => r.item).join(', ')}; search the code before saying it is not there`);
+  if (unproven.length) problems.push(`${RUNTIME}: no 根拠 for ${unproven.map((r) => r.item).join(', ')} (a file in backticks, a path, or name.ext:line)`);
+  const unsearched = rows.filter((r) => r.none && !searchedEnough(r.searched));
+  if (unsearched.length) problems.push(`${RUNTIME}: なし or 分からない without 探したこと (the words searched in backticks and the folders or files) for ${unsearched.map((r) => r.item).join(', ')}; search the code before saying it is not there`);
+  // What stays unknown after searching is asked: one question that names the row.
+  const asked = (r) => questions.some((q) => itemKey(`${q.heading}${q.question}`).includes(r.key));
+  const unasked = rows.filter((r) => r.unknown && !asked(r));
+  if (unasked.length) problems.push(`${RUNTIME}: 分からない with no question in hearing.md 「調査のあとの質問」 naming it: ${unasked.map((r) => r.item).join(', ')} (ask it, then write the answer back into the row)`);
   return problems;
 }
 // design.md 「横断的な動き」: how the new system keeps each behaviour of runtime.md.
@@ -780,11 +802,11 @@ export function crossCuttingProblems(root) {
   if (rows === null || isKitTemplate(root, RUNTIME)) return [];
   const kept = rows.filter((r) => r.behaviour && !r.none);
   if (!kept.length) return [];
-  const design = (readFile(root, 'migration/design.md') ?? '').replace(/<!--[\s\S]*?-->/g, '');
-  if (!/^##\s*横断的な動き/m.test(design)) return ['migration/design.md has no 「## 横断的な動き」: copy it from the kit\'s template and say, for each behaviour of survey/runtime.md, how the new system keeps it'];
-  const plan = new Map(tableRows(design, /横断的な動き/).map(([item, , how]) => [String(item ?? '').replace(/`/g, '').trim(), String(how ?? '').trim()]));
-  const missing = kept.filter((r) => !plan.get(r.item));
-  return missing.length ? [`migration/design.md 「横断的な動き」 does not say how the new system keeps: ${missing.map((r) => r.item).join(', ')} (one row each, named as in survey/runtime.md; the old behaviour is kept unless the person decided otherwise)`] : [];
+  const table = sectionRows(readFile(root, 'migration/design.md'), '横断的な動き');
+  if (table === null) return ['migration/design.md has no 「## 横断的な動き」: copy it from the kit\'s template and say, for each behaviour of survey/runtime.md, how the new system keeps it'];
+  const plan = new Map(table.map(([item, , how]) => [itemKey(item), String(how ?? '').trim()]));
+  const missing = kept.filter((r) => !plan.get(r.key));
+  return missing.length ? [`migration/design.md 「横断的な動き」 does not say how the new system keeps: ${missing.map((r) => `「${r.item}」`).join(', ')} (one row each, its 項目 as in survey/runtime.md, 新しいシステムでの再現 filled in; the old behaviour is kept unless the person decided otherwise)`] : [];
 }
 const STEP_FILES = {
   survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
@@ -852,9 +874,13 @@ export function approvalProblems(root, step) {
     const questions = parsed ?? [];
     // A 0.92 / 0.93 hearing asked these before the survey in its own tables; any other hearing keeps the section.
     if (parsed === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
-    problems.push(...runtimeProblems(root));
-    const unsearched = questions.filter((q) => !q.example && !String(q.searched ?? '').trim());
-    if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without 「- **探したこと**：」 (the words searched and where, or why only a person can know): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
+    // A survey first approved before 0.97.0 keeps its answered questions as they were.
+    const before = readApprovals(root).survey;
+    const legacy = Boolean(before) && (before.first ?? before.kit ?? LEGACY) === LEGACY;
+    const runtimeMissing = runtimeRows(root) === null || isKitTemplate(root, RUNTIME);
+    if (!(legacy && runtimeMissing)) problems.push(...runtimeProblems(root, questions.filter((q) => !q.example)));
+    const unsearched = questions.filter((q) => !q.example && !searchedEnough(q.searched) && !(legacy && !unanswered(q.answer)));
+    if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without a real 「- **探したこと**：」 (the words searched in backticks and the folders or files, or 人にしか分からない and why): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
     if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its top-level 「- **答え**：」 line is empty or （未回答）; a longer answer goes on in indented lines): ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
@@ -881,8 +907,8 @@ export function approvalProblems(root, step) {
     const asked = (designQuestions(readFile(root, 'migration/design.md')) ?? []).filter((q) => !q.example);
     const openDesign = asked.filter((q) => unanswered(q.answer));
     if (openDesign.length) problems.push(`migration/design.md 「設計の質問」 not answered yet: ${openDesign.map((q) => q.heading).slice(0, 12).join(', ')}${openDesign.length > 12 ? ` and ${openDesign.length - 12} more` : ''}; ask the person (all at once) and write the answers`);
-    const unsearchedDesign = asked.filter((q) => !String(q.searched ?? '').trim());
-    if (unsearchedDesign.length) problems.push(`migration/design.md 「設計の質問」 without 「- **探したこと**：」: ${unsearchedDesign.map((q) => q.heading).slice(0, 12).join(', ')}; search the old code and settings before asking`);
+    const unsearchedDesign = asked.filter((q) => !searchedEnough(q.searched));
+    if (unsearchedDesign.length) problems.push(`migration/design.md 「設計の質問」 without a real 「- **探したこと**：」 (terms in backticks and where, or 人にしか分からない and why): ${unsearchedDesign.map((q) => q.heading).slice(0, 12).join(', ')}; search the old code and settings before asking`);
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
@@ -896,6 +922,7 @@ export function approvalProblems(root, step) {
   return problems;
 }
 
+const LEGACY = 'before 0.97.0';
 const isKitTemplate = (root, rel) => {
   try { return readFile(root, rel) === fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { return false; }
 };
@@ -914,7 +941,9 @@ export function approve(root, step, { out = console.log } = {}) {
   const problems = approvalProblems(root, step);
   if (problems.length) return { code: 1, problems };
   const all = readApprovals(root);
-  all[step] = { at: now(), files: filesHash(root, STEP_FILES[step](root)) };
+  // first: the kit that approved it first (an approval from before 0.97.0 recorded no kit), kept on every approval after.
+  const prior = all[step];
+  all[step] = { at: now(), kit: kitVersion(), first: prior ? prior.first ?? prior.kit ?? LEGACY : kitVersion(), files: filesHash(root, STEP_FILES[step](root)) };
   fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
   fs.writeFileSync(path.join(root, APPROVALS), `${JSON.stringify(all, null, 2)}\n`);
   out(`${step}: approved (${Object.keys(all[step].files).length} file(s)). A later change to them shows in bdd.mjs status; approve again after the person has read it.`);

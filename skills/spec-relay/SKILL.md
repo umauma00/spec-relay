@@ -249,7 +249,7 @@ so that they can answer in one step.
    person (or someone else, such as an operations team) for a way to
    initialize or reset test data: the kit builds its own test database
    (2. Target design, テスト用のデータベース).
-   **Search before you ask, at every step.** Never tell the person that
+   **Search before you ask, at every step after setup.** Never tell the person that
    something is not in the repository, and never ask them, until an analyst
    has searched the code and the settings for it (configuration per
    environment, bootstrap files, docker compose, web.config, .env examples):
@@ -259,7 +259,10 @@ so that they can answer in one step.
    What the old system does is not a choice: the new system keeps it without
    asking (2. Target design, 横断的な動き); ask only what the code cannot
    settle (a business intent, the day of the switch, a change the person
-   may want).
+   may want). Never ask in the chat a question that is not a numbered
+   question in hearing.md or design.md (the two setup questions aside): a
+   question that comes up later goes into design.md 「設計の質問」 and is
+   asked with the others still open, at once.
 6. **Many questions at once** (the questions after the survey, and those of
    design.md 「設計の質問」; never one by one as they come up). Show them
    all in one message, numbered as in the file (Q1, Q2, ...), one or two
@@ -365,7 +368,7 @@ come at once with the code's evidence.
    task that corrects inventory.md, then check what it changed. One more
    checker searches again for every row of runtime.md that says なし or
    分からない (other words, other folders, the settings per environment);
-   what it finds goes to the analyst who wrote runtime.md.
+   what it finds goes to a new analyst task that corrects runtime.md.
 4. **Draft the plan.** One analyst writes the 機能 table of `migration/plan.md`:
    one row per feature (`順番`, `ID`, `機能`, `コンテキスト`, `入口`), shared
    parts first, every inventory entry in exactly one 入口 cell. Delete the
@@ -437,7 +440,12 @@ they may want, a business intent) goes into design.md 「設計の質問」 in t
 same shape as the questions after the survey, each with its recommendation,
 evidence and 探したこと; you ask them all at once (Asking the person item
 6) and write the answers in, and an analyst task writes what follows from
-them. `approve design` refuses unanswered questions. The sections:
+them. Design questions are numbered D1, D2, ... (the survey's are Q1,
+Q2, ...). Before you show any batch of questions (the survey's or the
+design's), one checker task tries to answer each from the code and the
+settings with other words and places; a question it answers becomes a fact
+in the files instead. `approve design` refuses unanswered questions. The
+sections:
 
 - **構成**: one module per context by default (Spring Modulith style), how
   modules call each other.

@@ -528,7 +528,7 @@ test('the survey is approved only when every entry point is in a feature, and a 
   assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', question: 'テスト用の環境はありますか。', evidence: '`old/export.php`', recommendation: '段階3', reason: '仕様書がある。', searched: '`delivery` を old/ と設定で検索、テスト用の接続先はない', answer: '推奨どおり：段階3' }]);
   // A question that says nothing about what was searched is not asked yet.
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3', ''));
-  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /without 「- \*\*探したこと\*\*：」 .*: Q2 外部のシステム/);
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /without a real 「- \*\*探したこと\*\*：」 .*: Q2 外部のシステム/);
   // Written on Windows (BOM, CRLF), an answer going on in an indented line; a nested 答え under 質問 is not the answer.
   fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **答え**：', '- **答え**：\n  推奨どおり：\n  段階3').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
   assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8'))[0].answer, '推奨どおり： 段階3');
@@ -1183,17 +1183,31 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   const filled = RUNTIME_DONE({ セッションの保存先: 'データベース（`cake_sessions`）', 'セッションの有効期限': '管理側 6 時間' });
   write(root, 'migration/survey/runtime.md', filled.replace('「キャッシュ」の設定を old/ で検索', '').replace('`old/config.php:3`', 'コード'));
   assert.match(problems(), /なし or 分からない without 探したこと .* for キャッシュ/);
-  assert.match(problems(), /no 根拠 \(file:line\) for セッションの保存先/);
+  assert.match(problems(), /no 根拠 for セッションの保存先 \(/);
   write(root, 'migration/survey/runtime.md', filled.replace(/^\| ログ・監査の記録 .*\n/m, '').replace('| メールの送り方 | なし |', '| メールの送り方 | |'));
   assert.match(problems(), /lost rows the kit asks for: ログ・監査の記録/);
   assert.match(problems(), /元の動き is empty for メールの送り方/);
+  // Only a bare なし is none; 「なしではなく Redis」 is a behaviour and needs its file. Junk is no source, nor a search.
+  write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | なしではなく Redis に 2 時間 |').replace('| メールの送り方 | なし | | 「メールの送り方」の設定を old/ で検索 |', '| メールの送り方 | なし | | 検索した |'));
+  assert.match(problems(), /no 根拠 for キャッシュ/);
+  assert.match(problems(), /without 探したこと .* for メールの送り方/);
+  for (const [evidence, ok] of [['`web.config`', true], ['application.properties:12', true], ['Dockerfile', true], ['app/Config/core.php', true], ['24/7', false], ['e.g. 確認済み', false], ['Spring Boot 3.2', false]]) {
+    write(root, 'migration/survey/runtime.md', filled.replace('`old/config.php:3`', evidence));
+    assert.equal(/no 根拠/.test(problems()), !ok, evidence);
+  }
+  // What stays 分からない after searching is asked, by name.
+  write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | 分からない |'));
+  assert.match(problems(), /分からない with no question .* naming it: キャッシュ/);
+  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}\n### Q1 そのほか：キャッシュ\n\n- **分類**：そのほか\n- **質問**：キャッシュは使っていますか。\n- **根拠**：\`old/\`\n- **推奨**：使っていない\n- **理由**：設定がない\n- **探したこと**：\`cache\` を old/ で検索\n- **答え**：推奨どおり：使っていない\n`);
+  assert.doesNotMatch(problems(), /分からない with no question/);
   write(root, 'migration/survey/runtime.md', filled);
   assert.equal(approve(root, 'survey', quietly).code, 0);
   // The design keeps every behaviour the survey found, row by row.
   const design = path.join(root, 'migration/design.md');
   assert.match(approve(root, 'design', quietly).problems.join('\n'), /has no 「## 横断的な動き」/);
-  fs.appendFileSync(design, '\n## 横断的な動き\n\n| 項目 | 元の動き | 新しいシステムでの再現 | 変える理由（変えるときだけ） |\n|---|---|---|---|\n| セッションの保存先 | DB | Spring Session JDBC | |\n| セッションの有効期限 | 6 時間 | | |\n');
-  assert.match(approve(root, 'design', quietly).problems.join('\n'), /does not say how the new system keeps: セッションの有効期限 \(/);
+  // A design question about the same subject, under its own ### heading, does not hide the section; names match loosely.
+  fs.appendFileSync(design, '\n## 設計の質問\n\n### D1 横断的な動き：セッション\n\n- **分類**：横断的な動き\n- **探したこと**：`session` を old/ で検索\n- **答え**：推奨どおり：再ログイン\n\n## 横断的な動き\n\n| 項目 | 元の動き | 新しいシステムでの再現 | 変える理由（変えるときだけ） |\n|---|---|---|---|\n| `セッションの保存先` | DB | Spring Session JDBC | |\n| セッションの有効期限 | 6 時間 | | |\n');
+  assert.match(approve(root, 'design', quietly).problems.join('\n'), /does not say how the new system keeps: 「セッションの有効期限」 \(/);
   write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('| セッションの有効期限 | 6 時間 | |', '| セッションの有効期限 | 6 時間 | 管理側 6 時間（server.servlet.session.timeout） |'));
   assert.equal(approve(root, 'design', quietly).code, 0);
   // A survey approved before 0.97.0 has no runtime.md: the design is not asked for the section.
@@ -1209,4 +1223,20 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   assert.deepEqual(crossCuttingProblems(root), [], 'nor is the design asked for it');
   fs.appendFileSync(runtime, '| 追加 | x | `a.php:1` | |\n');
   assert.deepEqual(status(root).steps.survey.changed, ['migration/survey/runtime.md']);
+});
+
+test('a survey first approved before 0.97.0 is approved again without runtime.md, its answered questions as they were', () => {
+  const root = repo();
+  documents(root);
+  write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('（まだ）', '`/export.php`'));
+  fs.rmSync(path.join(root, 'migration/survey/runtime.md'));
+  const old = '\n### Q1 外部のシステム：配送\n\n- **分類**：外部のシステム\n- **推奨**：段階4\n- **答え**：推奨どおり：段階4\n';
+  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}${old}`);
+  write(root, 'migration/approvals.json', JSON.stringify({ survey: { at: '2026-12-01T00:00:00Z', files: {} } }));
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  // A new question still needs what was searched; a survey without that old approval needs runtime.md.
+  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}${old.replace('Q1', 'Q2').replace('推奨どおり：段階4', '（未回答）')}`);
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /without a real 「- \*\*探したこと\*\*：」 .*: Q2/);
+  fs.rmSync(path.join(root, 'migration/approvals.json'));
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /runtime\.md is missing/);
 });

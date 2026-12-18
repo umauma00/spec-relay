@@ -43,6 +43,11 @@ settings per environment, bootstrap and startup files, docker compose,
 framework defaults the code relies on). Report what you find with its
 `path:line`, and for each row still not found, what you searched.
 
+When the task names questions (hearing.md 「調査のあとの質問」 or design.md
+「設計の質問」) before they go to the person: try to answer each from the code
+and the settings, with other words and places than its 探したこと. Report
+each one you can answer, with the answer and its `path:line`.
+
 ## Feature check
 
 For the feature folder, its step file and its entry points:

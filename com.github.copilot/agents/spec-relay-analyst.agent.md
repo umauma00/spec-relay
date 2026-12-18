@@ -94,7 +94,7 @@ a map). Whatever the old system does is the design: write it, not a choice
 named as there, saying how the new system keeps it; a framework table goes
 into データベース's exceptions). Only what the code cannot settle and only
 the person can decide (the day of the switch, a change they may want, a
-business intent) goes into 「設計の質問」, in the shape of the questions after
+business intent) goes into 「設計の質問」 (### D1, D2, ...), in the shape of the questions after
 the survey (分類, 質問, 根拠, 推奨, 理由, 探したこと, 答え （未回答）), never
 answered by you; the orchestrator asks them all at once. Fill every cell of the tables: in ログインの扱い, the
 本番での無効化 column says なし（差し替えない） for a sign-in that uses the
