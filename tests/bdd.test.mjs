@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, adviceProblems, hasRecommendation, designQuestions, runningQuestions } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -517,7 +517,7 @@ test('the survey is approved only when every entry point is in a feature, and a 
   // The questions after the survey: the kit's example is deleted, and every question has its answer.
   const hearing = path.join(root, 'migration/survey/hearing.md');
   const template = fs.readFileSync(path.join(KIT, 'templates/migration/survey/hearing.md'), 'utf8');
-  const asked = (answer, searched = '`delivery` を old/ と設定で検索、テスト用の接続先はない') => `\n### Q2 外部のシステム：配送の API\n\n- **分類**：外部のシステム\n- **質問**：テスト用の環境はありますか。\n- **根拠**：\`old/export.php\`\n- **推奨**：段階3\n- **理由**：仕様書がある。\n- **探したこと**：${searched}\n- **答え**：${answer}\n`;
+  const asked = (answer, searched = '`delivery` を old/ と設定で検索、テスト用の接続先はない') => `\n### Q2 外部のシステム：配送の API\n\n- **分類**：外部のシステム\n- **質問**：テスト用の環境はありますか。\n- **根拠**：\`old/export.php\`\n- **推奨**：段階3\n- **理由**：決まり 外部3：仕様書がある。\n- **探したこと**：${searched}\n- **答え**：${answer}\n`;
   fs.writeFileSync(hearing, template + asked('（未回答）'));
   r = approve(root, 'survey', quietly);
   assert.match(r.problems.join('\n'), /still has the kit's example question/);
@@ -526,7 +526,7 @@ test('the survey is approved only when every entry point is in a feature, and a 
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked(''));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2 外部のシステム：配送の API/);
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
-  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', question: 'テスト用の環境はありますか。', evidence: '`old/export.php`', recommendation: '段階3', reason: '仕様書がある。', searched: '`delivery` を old/ と設定で検索、テスト用の接続先はない', answer: '推奨どおり：段階3' }]);
+  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', question: 'テスト用の環境はありますか。', evidence: '`old/export.php`', recommendation: '段階3', reason: '決まり 外部3：仕様書がある。', searched: '`delivery` を old/ と設定で検索、テスト用の接続先はない', answer: '推奨どおり：段階3' }]);
   // A question that says nothing about what was searched is not asked yet.
   fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3', ''));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /without a real 「- \*\*探したこと\*\*：」 .*: Q2 外部のシステム/);
@@ -1201,7 +1201,7 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   // What stays 分からない after searching is asked, by name.
   write(root, 'migration/survey/runtime.md', filled.replace('| キャッシュ | なし |', '| キャッシュ | 分からない |'));
   assert.match(problems(), /分からない with no question .* naming it: キャッシュ/);
-  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}\n### Q1 動きを決める設定：キャッシュ\n\n- **分類**：動きを決める設定\n- **質問**：キャッシュは使っていますか。\n- **根拠**：\`old/\`\n- **推奨**：使っていない\n- **理由**：設定がない\n- **探したこと**：\`cache\` を old/ で検索\n- **答え**：推奨どおり：使っていない\n`);
+  write(root, 'migration/survey/hearing.md', `${fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8')}\n### Q1 動きを決める設定：キャッシュ\n\n- **分類**：動きを決める設定\n- **質問**：キャッシュは使っていますか。\n- **根拠**：\`old/\`\n- **推奨**：使っていない\n- **理由**：決まり 設定1：設定がない\n- **探したこと**：\`cache\` を old/ で検索\n- **答え**：推奨どおり：使っていない\n`);
   assert.doesNotMatch(problems(), /分からない with no question/);
   assert.match(problems(), /still 分からない though the person answered: キャッシュ/);
   // A question of another kind that mentions the word does not count; a note naming a setting is a behaviour.
@@ -1270,16 +1270,27 @@ test('questions while the features are built: status lists them, finish waits fo
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
   assert.deepEqual(runningQuestions(fs.readFileSync(path.join(KIT, 'templates/migration/questions.md'), 'utf8')), [], 'the template has no question');
   const r1 = (fields) => `# 進行中の質問\n\n## 進行中の質問\n\n### R1 シナリオ：帳票の印刷\n\n- **分類**：シナリオ\n- **質問**：帳票の印刷を確かめられません。\n${fields}- **探したこと**：\`print\` を old/ で検索\n- **答え**：（未回答）\n`;
-  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：専用プリンターが要る\n'));
+  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：決まり 通らない2：専用プリンターが要る\n'));
   let st = status(root);
   assert.deepEqual(st.waiting, { questions: ['R1'], withoutRecommendation: 0 });
   assert.doesNotMatch(st.problems.join('\n'), /進行中の質問/);
   assert.match(finish(root).problems.join('\n'), /進行中の質問」 not answered yet: R1/);
+  // The recommendation follows the kit's table: the 理由 names the rule, a rule left, or that none fits.
+  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：専用プリンターが要る\n'));
+  assert.match(status(root).problems.join('\n'), /理由 does not start with 決まり .*: R1/);
+  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：決まり 外部1：専用プリンターが要る\n'));
+  assert.match(status(root).problems.join('\n'), /does not have for that 分類: R1 .*\(外部1\)/);
+  for (const reason of ['決まりから外す（通らない1）：紙でしか確かめられない', '決まりなし：どれにも当たらない', '決まり通らない2：紙']) {
+    write(root, 'migration/questions.md', r1(`- **根拠**：\`migration/runs/old/ORD.json\`\n- **推奨**：@手動\n- **理由**：${reason}\n`));
+    assert.doesNotMatch(status(root).problems.join('\n'), /進行中の質問/, reason);
+  }
+  const rules = recommendationRules();
+  assert.ok(rules.length >= 20 && new Set(rules.map((r) => r.id)).size === rules.length, 'the rules have unique numbers');
   write(root, 'migration/questions.md', r1(''));
   st = status(root);
   assert.equal(st.waiting.withoutRecommendation, 1);
   assert.match(st.problems.join('\n'), /進行中の質問」 without 「- \*\*推奨\*\*：」: R1/);
-  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：専用プリンターが要る\n').replace('（未回答）', '推奨どおり：@手動'));
+  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：決まり 通らない2：専用プリンターが要る\n').replace('（未回答）', '推奨どおり：@手動'));
   st = status(root);
   assert.deepEqual(st.waiting.questions, []);
   assert.doesNotMatch(finish(root).problems.join('\n'), /進行中の質問/);

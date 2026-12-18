@@ -109,7 +109,7 @@ export function checkKit(ctx) {
     ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail'].map((s) => `scripts/${s}.mjs`),
     'com.github.copilot/hooks/hooks.json',
     ...['orchestrator', 'analyst', 'checker', 'implementer'].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
-    'skills/spec-relay/SKILL.md',
+    'skills/spec-relay/SKILL.md', 'skills/spec-relay/recommendations.md',
     ...['plan.md', 'design.md', 'survey/inventory.md'].map((f) => `templates/migration/${f}`),
     ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs'].map((f) => `templates/bdd/${f}`),
     ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/postgresql/${f}`),

@@ -67,7 +67,10 @@ Japanese Gherkin).
   every question recommends the answer the survey and the code point to
   (推奨), says why in 理由 and names in 根拠 the file it comes from (a survey
   file or a source path); 推奨 なし only when nothing leans either way, said
-  in 理由;
+  in 理由; take the recommendation from the kit's table
+  `skills/spec-relay/recommendations.md` (推奨の決まり) when it covers the
+  分類, and start 理由 with 「決まり <番号>：」, 「決まりから外す（<番号>）：」 and
+  why, or 「決まりなし：」 (the same for design.md 「設計の質問」);
   one question per outside system; a call that cannot be undone is always
   recommended level 4; for sign-in, name the method the code shows in 根拠 in
   plain words (ID とパスワード, SSO with Entra ID, Windows 統合認証), and never

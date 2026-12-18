@@ -797,6 +797,35 @@ export function adviceProblems(questions, where) {
   if (source.length) problems.push(`${where} whose 「- **根拠**：」 names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
   return problems;
 }
+// The kit's table of recommendations (skills/spec-relay/recommendations.md): the same evidence gives the
+// same recommendation. A question of a 分類 the table covers starts its 理由 with 決まり <番号>：,
+// 決まりから外す（<番号>）： or 決まりなし：.
+export function recommendationRules() {
+  let text = '';
+  try { text = fs.readFileSync(path.join(KIT, 'skills', 'spec-relay', 'recommendations.md'), 'utf8'); } catch { return []; }
+  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /^#\s*推奨の決まり/).map(([id, category, when, recommendation]) => ({ id: plainKey(id), category: plainKey(category), when, recommendation })).filter((r) => r.id && r.category);
+}
+const RULE_CITED = /^(?:決まりなし[：:]|決まりから外す[（(](?<off>[^）)]+)[)）][：:]?|決まり[：:]?(?<id>[^：:（()）、。\s]+)[：:])/;
+export function ruleProblems(questions, where, rules = recommendationRules()) {
+  const categories = new Set(rules.map((r) => r.category));
+  const ids = new Map(rules.map((r) => [r.id, r]));
+  const covered = (q) => [...categories].find((c) => plainKey(q.category).includes(c));
+  const uncited = [];
+  const unknown = [];
+  for (const q of questions) {
+    const category = covered(q);
+    if (!category) continue;
+    const m = plainKey(q.reason).match(RULE_CITED);
+    if (!m) { uncited.push(q); continue; }
+    const id = m.groups.id ?? m.groups.off;
+    if (id && ids.get(id)?.category !== category) unknown.push(`${q.heading} (${id})`);
+  }
+  const problems = [];
+  const name = (list) => `${list.map((q) => q.heading ?? q).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
+  if (uncited.length) problems.push(`${where}: 理由 does not start with 決まり <番号>：, 決まりから外す（<番号>）： or 決まりなし： (the kit's skills/spec-relay/recommendations.md covers its 分類): ${name(uncited)}`);
+  if (unknown.length) problems.push(`${where}: 理由 names a rule that the kit's skills/spec-relay/recommendations.md does not have for that 分類: ${name(unknown)}`);
+  return problems;
+}
 // The template as copied, of this kit or another: nothing filled in yet.
 export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return rows !== null && rows.every((r) => !r.behaviour && !r.evidence && !r.searched); };
 export function runtimeProblems(root, questions = []) {
@@ -910,7 +939,8 @@ export function approvalProblems(root, step) {
     if (!(legacy && runtimeMissing)) problems.push(...runtimeProblems(root, questions.filter((q) => !q.example)));
     const unsearched = questions.filter((q) => !q.example && !searchedEnough(q.searched) && !(legacy && !unanswered(q.answer)));
     if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without a real 「- **探したこと**：」 (the words searched in backticks and the folders or files, or 人にしか分からない and why): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
-    problems.push(...adviceProblems(questions.filter((q) => !q.example && !(legacy && !unanswered(q.answer))), 'migration/survey/hearing.md 「調査のあとの質問」'));
+    const advised = questions.filter((q) => !q.example && !(legacy && !unanswered(q.answer)));
+    problems.push(...adviceProblems(advised, 'migration/survey/hearing.md 「調査のあとの質問」'), ...ruleProblems(advised, 'migration/survey/hearing.md 「調査のあとの質問」'));
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
     if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its top-level 「- **答え**：」 line is empty or （未回答）; a longer answer goes on in indented lines): ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
@@ -939,7 +969,7 @@ export function approvalProblems(root, step) {
     if (openDesign.length) problems.push(`migration/design.md 「設計の質問」 not answered yet: ${openDesign.map((q) => q.heading).slice(0, 12).join(', ')}${openDesign.length > 12 ? ` and ${openDesign.length - 12} more` : ''}; ask the person (all at once) and write the answers`);
     const unsearchedDesign = asked.filter((q) => !searchedEnough(q.searched));
     if (unsearchedDesign.length) problems.push(`migration/design.md 「設計の質問」 without a real 「- **探したこと**：」 (terms in backticks and where, or 人にしか分からない and why): ${unsearchedDesign.map((q) => q.heading).slice(0, 12).join(', ')}; search the old code and settings before asking`);
-    problems.push(...adviceProblems(asked, 'migration/design.md 「設計の質問」'));
+    problems.push(...adviceProblems(asked, 'migration/design.md 「設計の質問」'), ...ruleProblems(asked, 'migration/design.md 「設計の質問」'));
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
@@ -1045,7 +1075,7 @@ export function status(root) {
   // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
   const running = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example);
   const openRunning = running.filter((q) => unanswered(q.answer));
-  problems.push(...adviceProblems(openRunning, `${QUESTIONS} 「進行中の質問」`));
+  problems.push(...adviceProblems(openRunning, `${QUESTIONS} 「進行中の質問」`), ...ruleProblems(openRunning, `${QUESTIONS} 「進行中の質問」`));
   const unsearchedRunning = openRunning.filter((q) => !searchedEnough(q.searched));
   if (unsearchedRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 without a real 「- **探したこと**：」: ${unsearchedRunning.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the runs and the survey before asking`);
   const waitingList = [

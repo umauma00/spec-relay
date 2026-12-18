@@ -256,9 +256,16 @@ so that they can answer in one step.
    the survey suggest, and say in 理由 that it is a guess. 推奨 なし only when
    nothing leans either way, and 理由 says so; a checker task tries to find
    a recommendation for those first (2. Target design, 1. Survey step 5).
+   **The same evidence gives the same recommendation**: the recommendation
+   comes from the kit's table [recommendations.md](recommendations.md)
+   (推奨の決まり) when it covers the question's 分類, and 理由 starts with
+   「決まり <番号>：」, 「決まりから外す（<番号>）：」 with why, or 「決まりなし：」
+   when no row fits. Give the table's path to every analyst and checker
+   task that writes or checks questions.
    `approve survey`, `approve design` and `status` (for
    migration/questions.md) name a question without 推奨, 理由 or, with a
-   recommendation, a 根拠 that names a file.
+   recommendation, a 根拠 that names a file, and one of a covered 分類 whose
+   理由 names no rule.
 4. A recommendation is never the answer: wait for theirs. Never present a
    choice the kit forbids (skipping the old run or the review). On the
    canvas, 「推奨どおり」 is preselected; what the person sends is their

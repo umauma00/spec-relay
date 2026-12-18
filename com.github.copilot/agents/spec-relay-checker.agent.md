@@ -51,7 +51,9 @@ answer and its `path:line`. For the rest, check the recommendation: report
 a question whose 推奨 is なし when the code or the survey leans one way (say
 which, with `path:line`), and one whose 推奨 does not follow from its 根拠
 and 理由, or differs from what the same kind of evidence got in another
-question.
+question, or from the row of the kit's `skills/spec-relay/recommendations.md`
+that fits its 根拠 (a wrong rule number, or 「決まりから外す」 whose reason the
+evidence does not support).
 
 ## Feature check
 
