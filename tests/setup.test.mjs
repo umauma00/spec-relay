@@ -35,9 +35,9 @@ test('--apply writes the settings, the documents to fill in and the scenario too
   const config = readConfig(dir);
   assert.deepEqual(config, {
     kit: KIT_VERSION, sourceRoot: '.', targetRoot: 'app', sourceLanguage: 'PHP', targetLanguage: 'Java', language: 'ja', parallel: 16,
-    models: { analyst: 'session', checker: 'claude-opus-5.5', implementer: 'session' }, hooks: 'off',
+    models: { analyst: 'session', checker: 'claude-opus-5.5', implementer: 'session' }, hooks: 'off', oldSystem: 'unknown',
   });
-  for (const rel of ['migration/plan.md', 'migration/design.md', 'migration/survey/inventory.md', 'migration/survey/context-map.md', 'migration/survey/dependencies.md', 'migration/survey/database.md', 'migration/survey/glossary.md']) {
+  for (const rel of ['migration/plan.md', 'migration/design.md', 'migration/survey/inventory.md', 'migration/survey/context-map.md', 'migration/survey/dependencies.md', 'migration/survey/database.md', 'migration/survey/glossary.md', 'migration/survey/hearing.md']) {
     assert.equal(read(dir, rel), fs.readFileSync(path.join(KIT_ROOT, 'templates', rel), 'utf8'), rel);
   }
   for (const rel of ['tests/bdd/package.json', 'tests/bdd/package-lock.json', 'tests/bdd/playwright.config.mjs', 'tests/bdd/support.mjs', 'tests/bdd/adapters/old.mjs', 'tests/bdd/adapters/new.mjs']) {
@@ -101,6 +101,7 @@ test('paths are normalized, and the folders the kit writes cannot be the roots',
   // A hand-edited kit.json may say true, as the hook reads it.
   assert.equal(s(['--target-root', 'ts', '--hooks', 'true']).hooks, 'on');
   assert.equal(s(['--target-root', 'ts', '--hooks', 'NO']).hooks, 'off');
+  assert.equal(s(['--target-root', 'ts', '--old-system', 'Partly']).oldSystem, 'partly');
   for (const [argv, message] of [
     [[], /--target-root is required/],
     [['--target-root', '.'], /must be a new folder/],
@@ -116,6 +117,7 @@ test('paths are normalized, and the folders the kit writes cannot be the roots',
     [['--target-root', 'ts', '--parallel', '33'], /1 to 32/],
     [['--target-root', 'ts', '--language', 'fr'], /ja or en/],
     [['--target-root', 'ts', '--hooks', 'maybe'], /on or off/],
+    [['--target-root', 'ts', '--old-system', 'maybe'], /--old-system must be one of runs, partly, none, unknown/],
     [['--target-root', 'ts', '--subagent-model', 'a"b'], /model name/],
   ]) assert.throws(() => s(argv), message, JSON.stringify(argv));
 });

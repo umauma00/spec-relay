@@ -106,12 +106,12 @@ export function checkNode(ctx) {
 
 export function checkKit(ctx) {
   const needed = [
-    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review'].map((s) => `scripts/${s}.mjs`),
+    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail'].map((s) => `scripts/${s}.mjs`),
     'com.github.copilot/hooks/hooks.json',
     ...['orchestrator', 'analyst', 'checker', 'implementer'].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
     'skills/spec-relay/SKILL.md',
     ...['plan.md', 'design.md', 'survey/inventory.md'].map((f) => `templates/migration/${f}`),
-    ...['package.json', 'package-lock.json', 'playwright.config.mjs'].map((f) => `templates/bdd/${f}`),
+    ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs'].map((f) => `templates/bdd/${f}`),
   ];
   const missing = needed.filter((rel) => !ctx.exists(path.join(ctx.kitRoot, rel)));
   if (!missing.length) return { id: 'kit', level: 'ok', message: `spec-relay ${ctx.kitVersion} (${ctx.kitRoot})` };
@@ -320,6 +320,18 @@ export function checkSetup(ctx) {
       id: 'bdd-support', level: 'warn',
       message: ctx.t('tests/bdd/support.mjs が、このキットの版のものと違います。', 'tests/bdd/support.mjs differs from the one of this kit version.'),
       fix: ctx.t(`差分を見てから、キットの templates/bdd/support.mjs で置き換えてください。テストが変わるので、どの機能も元のシステムで実行し直します（docs/UPGRADING.md）。`, 'Look at the difference, then replace it with the kit\'s templates/bdd/support.mjs. The tests change, so every feature runs on the old system again (docs/UPGRADING.md).'),
+    });
+  }
+  // A mail folder in tests/bdd/stubs.json is filled by sendmail.cjs for PHP;
+  // a repository set up before 0.92.0 has no copy until init runs again.
+  let stubs = null;
+  try { stubs = JSON.parse(ctx.readFile?.(path.join(ctx.target, 'tests', 'bdd', 'stubs.json')) ?? 'null'); } catch { stubs = null; }
+  const mailFolder = stubs && typeof stubs === 'object' && Object.values(stubs).some((d) => d && d.kind === 'mail' && d.folder);
+  if (mailFolder && !ctx.exists(path.join(ctx.target, 'tests', 'bdd', 'sendmail.cjs'))) {
+    results.push({
+      id: 'bdd-sendmail', level: 'warn',
+      message: ctx.t('tests/bdd/stubs.json にメールのフォルダーがありますが、tests/bdd/sendmail.cjs がありません。', 'tests/bdd/stubs.json has a mail folder, but tests/bdd/sendmail.cjs is missing.'),
+      fix: ctx.t('`node <キット>/scripts/bdd.mjs init` で足してください（今のファイルは変えません）。PHP の sendmail_path がこれを使います。', 'Run `node <kit>/scripts/bdd.mjs init` to add it (it leaves the files there as they are); PHP\'s sendmail_path uses it.'),
     });
   }
   const sourceRoot = String(config.sourceRoot || '.');

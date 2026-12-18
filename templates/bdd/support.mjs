@@ -30,10 +30,19 @@
 //     same way on both systems; steps read them with outside.calls(name) and
 //     outside.mails(name), and may set a reply with outside.reply(name, rule).
 //
-// One step comes with the kit, for behavior that depends on the date:
+// Two steps come with the kit. For signing in:
+//   前提 「営業担当」としてログインしている      (or 「営業担当」でログインしている)
+// It calls signIn({ page, context, user: '営業担当' }) of the adapter, which
+// signs in its own way (design.md ログインの扱い): through the login screen with
+// a test account whose values come from secret(), or through a switch only a
+// test copy has (never a real IdP or AD of production). The step is the same
+// on both systems; only the adapters differ.
+//
+// And for behavior that depends on the date:
 //   前提 今日は 2026年12月30日 である        (or 2026-12-30, 2026/12/30)
 //   前提 現在は 2026年12月30日 23:59 である
-// It sets the browser's clock and calls setNow(date) of the adapter, which
+// The time is Japan's (the configuration's Asia/Tokyo). It sets the clock of
+// the scenario's page (not of other pages it opens) and calls setNow(date) of the adapter, which
 // sets the system's clock its own way (design.md 日時の扱い); after the
 // scenario it calls setNow(null). A system without setNow cannot run it.
 // bdd.mjs reads what this file writes; nothing here needs changing.
@@ -288,8 +297,10 @@ export const test = base.extend({
       fs.writeFileSync(path.join(OUT, `${crypto.randomUUID()}.json`), JSON.stringify(record));
     };
     // A failed reset is the scenario's failure, with the reason, not a scenario that did not run.
-    try { reset(); } catch (error) { write('failed', error.message, null); throw error; }
-    if (CONTROL) await ask('/begin', { feature: ids[0] ?? null, scenario: ids[ids.length - 1] ?? null, line: $bddContext.bddTestData?.pickleLine ?? null });
+    try {
+      reset();
+      if (CONTROL) await ask('/begin', { feature: ids[0] ?? null, scenario: ids[ids.length - 1] ?? null, line: $bddContext.bddTestData?.pickleLine ?? null });
+    } catch (error) { write('failed', `${error.message}${CONTROL && !/--reset/.test(error.message) ? ' (the kit\'s outside systems did not answer)' : ''}`, null); throw error; }
     const snapshot = typeof adapter.snapshot === 'function' ? adapter.snapshot.bind(adapter) : null;
     let before = null;
     if (snapshot) {
@@ -297,9 +308,11 @@ export const test = base.extend({
     }
     counting = { counts, step: () => $bddContext.stepIndex };
     try { await use(); } finally { counting = null; }
+    // A system left on another date would run the next scenarios on it: that fails this one.
+    let after = null;
     if (clockSet) {
       clockSet = false;
-      try { await adapter.setNow(null); } catch (error) { data ??= { error: `setNow(null) after the scenario: ${error.message}` }; }
+      try { await adapter.setNow(null); } catch (error) { after = `setNow(null) after the scenario could not put the date back: ${error.message}`; }
     }
     if (CONTROL) {
       try {
@@ -315,11 +328,20 @@ export const test = base.extend({
     }
     if (snapshot && before) { try { data = { changes: dataChanges(before, await snapshot()) }; } catch (error) { data = { error: `snapshot() after the scenario: ${error.message}` }; } }
     const failed = info.status !== 'passed' && info.status !== 'skipped';
+    if (after && !failed) { write('failed', after, null); throw new Error(after); }
     write(info.status, failed ? info.error?.message ?? info.errors?.[0]?.message ?? '' : '', failed ? $bddContext.stepIndex : null);
   }, { auto: true }],
 });
 
 export const { Given, When, Then } = createBdd(test);
+
+// The kit's step for signing in: how is the adapter's (design.md ログインの扱い).
+Given(/^「(.+?)」(?:として|で)ログインしている$/, async ({ page, context }, user) => {
+  if (typeof adapter.signIn !== 'function') {
+    throw new Error(`adapters/${side}.mjs has no signIn({ page, context, user }): write how this system signs in 「${user}」 during the tests (docs/BDD.md ログイン)`);
+  }
+  await adapter.signIn({ page, context, user });
+});
 
 // The kit's step for the date: the browser and the system under test.
 Given(/^(?:今日|現在)は (.+?) (?:である|とする)$/, async ({ page }, when) => {

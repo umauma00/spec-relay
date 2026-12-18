@@ -17,6 +17,7 @@ import {
   CHOICES, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha, testsLock,
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
+import { readConfig } from './config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -223,6 +224,8 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
     open: feature.scenarios.filter((s) => s.tags.includes(TAG.unverified)).length,
     changed: feature.scenarios.filter((s) => state[s.id].earlier && !state[s.id].current.length).length,
   };
+  // The person said at setup that the old system cannot run: the whole page is read from the code.
+  const readOnly = (readConfig(root)?.oldSystem ?? 'unknown') === 'none';
   const screens = flowSvg(featureFlow(feature, run), { label: `「${feature.name}」の画面の流れ` });
   const groups = feature.rules.map((r, i) => `<section class="rule">${r.name ? `<h2><span class="rule-n">決まり ${i + 1 - (feature.rules[0].name === null ? 1 : 0)}</span>${esc(r.name)}</h2>` : '<h2><span class="rule-n">シナリオ</span></h2>'}${r.description ? `<p class="rule-desc">${esc(r.description)}</p>` : ''}${r.scenarios.map((s) => scenarioCard(s, run, state, shots, dev, lock.hash)).join('')}</section>`).join('');
   const toc = feature.rules.map((r) => `<li>${r.name ? `<span class="toc-rule">${esc(r.name)}</span>` : ''}<ol>${r.scenarios.map((s) => `<li><a href="#sc-${esc(s.id)}" data-toc="${esc(s.id)}"><span class="cell"></span><span class="t">${esc(s.name)}</span></a></li>`).join('')}</ol></li>`).join('');
@@ -232,7 +235,8 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   const meta = {
     kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: notReady.length > 0 || Boolean(run && run.lock !== lock.hash),
     // The tests the evidence on this page came from: the answers carry it back.
-    lock: run?.lock ?? null,
+    // Without an old run (nothing of the feature runs there) it is the tests as they are now.
+    lock: run?.lock ?? lock.hash,
     // Pages opened from files share one browser storage: keep this project's answers apart.
     store: `${feature.id}:${sha(path.resolve(root), 8)}`,
     scenarios: feature.scenarios.map((s) => ({ id: s.id, name: s.name, hash: s.hash, text: s.text, ask: toAsk.includes(s) })),
@@ -250,6 +254,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   ${meta.draft ? '<p class="draft">下書きです。まだいまのシステムで確かめていないシナリオがあります。</p>' : ''}
   <div class="kicker">業務レビュー${feature.context ? `｜${esc(feature.context)}` : ''}</div>
   <h1>「${esc(feature.name)}」の動き</h1>
+  ${readOnly ? '<p class="draft">いまのシステムを動かせないため、このページのシナリオはすべて、いまのプログラムを読んで書いたものです。実際の動きと違うことがあります。普段の業務で見ている動きと違う所がないか、特に注意してお読みください。</p>' : ''}
   <p class="lead">いまのシステムの動きを、新しいシステムに移します。「いまのシステムで確認」の印があるシナリオは、<b>いまのシステムを実際に動かして確かめた動き</b>です。新しいシステムでもその動きでよいかを、シナリオごとにお答えください。</p>
   ${feature.description ? `<p class="desc">${esc(feature.description).replace(/\n/g, '<br>')}</p>` : ''}
   <dl class="facts"><div><dt>シナリオ</dt><dd>${counts.all} 件</dd></div><div><dt>いまのシステムで確認</dt><dd>${counts.seen} 件</dd></div><div><dt>今回お答えいただく</dt><dd>${toAsk.length} 件${counts.changed ? `<small>前回から変わったもの ${counts.changed}</small>` : ''}</dd></div>${counts.open ? `<div><dt>いまのシステムでは未確認</dt><dd class="warn">${counts.open} 件</dd></div>` : ''}</dl>

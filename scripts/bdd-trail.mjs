@@ -166,7 +166,9 @@ export function entryPattern(entry) {
 // What the scenarios of a feature leave out: { entries: [{ entry, reached, manual }], unchecked: [{ id, step }], problems }.
 // `entries` are the feature's entry points from plan.md.
 // `deps` are the outside systems of tests/bdd/stubs.json: a scenario that got
-// answers made from a contract (level 3) says so with @推定.
+// answers made from a contract (level 3), or written by hand for a level 1 or 2
+// system, says so with @推定.
+const GUESSED = new Set(['file', 'step', 'recording of another call']);
 export function findGaps(feature, oldRun, entries = [], deps = []) {
   const runs = current(feature, oldRun);
   // The requests the browser sent, with their method; a screen a single-page
@@ -203,10 +205,19 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
   const level = new Map(deps.map((d) => [d.name, d.level]));
   for (const { s, r } of runs) {
     const calls = (r.pickles ?? []).flatMap((p) => Object.entries(p.outside?.calls ?? {}).flatMap(([name, list]) => list.map((c) => ({ name, ...c }))));
-    const guessed = [...new Set(calls.filter((c) => level.get(c.name) === 3 && (c.answeredBy === 'file' || c.answeredBy === 'step')).map((c) => c.name))];
-    if (guessed.length && !s.tags.includes(TAG.estimated)) problems.push(`${s.id}: got answers made from the contract of ${guessed.join(', ')} (level 3) but has no ${TAG.estimated}; tag it, so the review shows the answers are not the real system's`);
+    // An answer written by hand (a reply file or a step), or a recording of
+    // another call, is not what the real system said: the review must say so.
+    // Level 4 calls are never sent anywhere, and their answers are written by
+    // hand by design.
+    const guessed = [...new Set(calls.filter((c) => [1, 2, 3].includes(level.get(c.name)) && GUESSED.has(c.answeredBy)).map((c) => `${c.name} (level ${level.get(c.name)}${c.answeredBy === 'recording of another call' ? ', a recording of another call' : ''})`))];
+    if (guessed.length && !s.tags.includes(TAG.estimated)) problems.push(`${s.id}: got answers that are not the real system's from ${guessed.join(', ')} but has no ${TAG.estimated}; tag it, so the review shows them as guessed, or let the real or recorded system answer`);
     for (const c of calls.filter((x) => x.answeredBy === 'none')) problems.push(`${s.id}: ${c.name} had no reply for ${c.method} ${c.path}${c.query ?? ''} (it got 501); add one in tests/bdd/stubs/${c.name}/`);
     for (const p of r.pickles ?? []) if (p.outside?.error) notes.push(`${s.id}: the outside systems were not read (${p.outside.error})`);
+  }
+  // A guess or a scenario read from the code only says why, for the reviewers.
+  for (const s of feature.scenarios) {
+    const why = [TAG.estimated, TAG.unverified].filter((t) => s.tags.includes(t));
+    if (why.length && !String(s.description ?? '').trim()) problems.push(`${s.id}: ${why.join(' and ')} without a description; say under the scenario's name what could not be run or read (the old system cannot reach it, an outside API's answer from its contract, a library without source) so the reviewers know what is a guess`);
   }
   if (!runs.length) problems.push(`${feature.id}: no run on the old system for the scenarios as they are now`);
   return { entries: entryRows, unchecked, problems, notes: [...new Set(notes)] };

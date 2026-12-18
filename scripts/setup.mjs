@@ -10,14 +10,14 @@
 // version. Settings given again on the command line replace those in kit.json.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG, DEFAULTS, KIT_ROOT, KIT_VERSION, ROLES, folder, readConfig } from './config.mjs';
+import { CONFIG, DEFAULTS, KIT_ROOT, KIT_VERSION, OLD_SYSTEM, ROLES, folder, readConfig } from './config.mjs';
 import { findNpm, runCommand } from './command.mjs';
 import { init as initBdd } from './bdd.mjs';
 
 const USAGE = `Usage: node scripts/setup.mjs [--target DIR] --source-language LANG --target-language LANG
          --target-root DIR [--source-root DIR] [--language ja|en] [--parallel N]
          [--subagent-model ID] [--analyst-model ID] [--checker-model ID] [--implementer-model ID]
-         [--hooks on|off] [--skip-install] [--apply]
+         [--old-system runs|partly|none|unknown] [--hooks on|off] [--skip-install] [--apply]
 
   --target           repository being migrated (default: current directory)
   --source-language  language of the existing code, e.g. "C#"
@@ -28,6 +28,8 @@ const USAGE = `Usage: node scripts/setup.mjs [--target DIR] --source-language LA
   --parallel         subagents at once, 1-32 (default: 4; Copilot Business allows 16)
   --subagent-model   model of every subagent (default: session, the orchestrator's model)
   --analyst-model, --checker-model, --implementer-model   model of one role
+  --old-system       whether a test copy of the old system can run: runs, partly (some screens
+                     or jobs only), none, unknown (default; the survey must settle it)
   --hooks            on: the plugin hook denies the edits docs/SAFEGUARDS.md lists (default: off)
   --skip-install     do not run npm ci in tests/bdd/ (for tests)
   --apply            make the changes; without it only the plan is printed`;
@@ -41,7 +43,7 @@ export function parseArgs(argv) {
   const keys = {
     '--target': 'target', '--source-language': 'sourceLanguage', '--target-language': 'targetLanguage',
     '--source-root': 'sourceRoot', '--target-root': 'targetRoot', '--language': 'language', '--parallel': 'parallel',
-    '--subagent-model': 'subagentModel', '--analyst-model': 'analystModel', '--checker-model': 'checkerModel', '--implementer-model': 'implementerModel', '--hooks': 'hooks',
+    '--subagent-model': 'subagentModel', '--analyst-model': 'analystModel', '--checker-model': 'checkerModel', '--implementer-model': 'implementerModel', '--hooks': 'hooks', '--old-system': 'oldSystem',
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -76,7 +78,7 @@ export function settings(opts, existing = readConfig(opts.target)) {
     throw new UsageError(`spec-relay ${existing.kit} set this repository up, a newer kit than this one (${KIT_VERSION}): update the kit (the plugin) instead of running this setup`);
   }
   const out = { ...DEFAULTS, ...(existing ?? {}), models: { ...DEFAULTS.models, ...(existing?.models ?? {}) } };
-  for (const key of ['sourceLanguage', 'targetLanguage', 'sourceRoot', 'targetRoot', 'language', 'hooks']) if (g[key] !== undefined) out[key] = g[key];
+  for (const key of ['sourceLanguage', 'targetLanguage', 'sourceRoot', 'targetRoot', 'language', 'hooks', 'oldSystem']) if (g[key] !== undefined) out[key] = g[key];
   if (g.parallel !== undefined) out.parallel = g.parallel;
   for (const role of ROLES) {
     const value = g[`${role}Model`] ?? g.subagentModel;
@@ -98,6 +100,8 @@ export function settings(opts, existing = readConfig(opts.target)) {
   if (['true', 'yes', 'enforce'].includes(out.hooks)) out.hooks = 'on';
   if (['false', 'no'].includes(out.hooks)) out.hooks = 'off';
   if (!['on', 'off'].includes(out.hooks)) throw new UsageError('--hooks must be on or off');
+  out.oldSystem = String(out.oldSystem).trim().toLowerCase();
+  if (!OLD_SYSTEM.includes(out.oldSystem)) throw new UsageError(`--old-system must be one of ${OLD_SYSTEM.join(', ')}`);
   for (const role of ROLES) if (!/^[^\r\n#{}"'`]{1,80}$/.test(out.models[role])) throw new UsageError(`--${role}-model must be a model name on one line, or "session"`);
   for (const key of ['sourceRoot', 'targetRoot']) {
     const flag = key === 'sourceRoot' ? '--source-root' : '--target-root';
@@ -181,7 +185,7 @@ export function main(argv) {
     return 2;
   }
   console.log(`spec-relay ${KIT_VERSION} in ${opts.target}`);
-  console.log(`  ${p.config.sourceLanguage} (${p.config.sourceRoot}/) -> ${p.config.targetLanguage} (${p.config.targetRoot}/), documents in ${p.config.language}, ${p.config.parallel} subagent(s) at once, hooks ${p.config.hooks}`);
+  console.log(`  ${p.config.sourceLanguage} (${p.config.sourceRoot}/) -> ${p.config.targetLanguage} (${p.config.targetRoot}/), documents in ${p.config.language}, ${p.config.parallel} subagent(s) at once, hooks ${p.config.hooks}, old system: ${p.config.oldSystem}`);
   for (const rel of p.create) console.log(`  create ${rel}`);
   if (p.keep.length) console.log(`  keep ${p.keep.length} file(s) already there${p.keep.includes(CONFIG) ? ` (${CONFIG} is updated with the settings above)` : ''}`);
   for (const n of p.notes) console.log(`  note: ${n}`);

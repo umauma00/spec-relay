@@ -21,7 +21,10 @@ test('mails as the business reads them: ISO-2022-JP, Shift_JIS, quoted-printable
     Buffer.from('To: member@example.com\r\nSubject: =?ISO-2022-JP?B?GyRCJDRDbUo4JCIkaiQsJEgbKEI=?=\r\n =?ISO-2022-JP?B?GyRCJCYkNCQ2JCQkXiQ5GyhC?=\r\nFrom: shop@example.com\r\nContent-Type: text/plain; charset=ISO-2022-JP\r\nContent-Transfer-Encoding: 7bit\r\n\r\n', 'latin1'),
     Buffer.from('\x1b$BCmJ8HV9f!\'\x1b(BA\r\n', 'latin1'),
   ]);
-  assert.deepEqual(parseMail(jis), { from: 'shop@example.com', to: ['member@example.com'], cc: [], subject: 'ご注文ありがとうございます', body: '注文番号：A', attachments: [] });
+  assert.deepEqual(parseMail(jis), { from: 'shop@example.com', to: ['member@example.com'], cc: [], subject: 'ご注文ありがとうございます', body: '注文番号：A', attachments: [], charset: 'iso-2022-jp' });
+  // Old PHP's mail() with a raw JIS subject, a display name with a comma, RFC 2231 file names, no closing boundary.
+  const odd = parseMail(Buffer.concat([Buffer.from('To: "Yamada, Taro" <a@b.jp>, c@d.jp\r\nSubject: \x1b$B4A;z\x1b(B\r\nContent-Type: multipart/mixed; boundary=X\r\n\r\n--X\r\nContent-Type: text/plain; charset=x-unknown\r\n\r\nhi\r\n--X\r\nContent-Disposition: attachment; filename*=UTF-8\'\'%E8%AB%8B%E6%B1%82.pdf\r\n\r\nAA\r\n', 'latin1')]));
+  assert.deepEqual([odd.to, odd.subject, odd.body, odd.attachments, odd.warnings], [['a@b.jp', 'c@d.jp'], '漢字', 'hi', ['請求.pdf'], ['charset x-unknown is not known; read as UTF-8']]);
   // Shift_JIS in quoted-printable, a Q-encoded subject, and a Bcc only the envelope knows.
   const qp = 'From: "Shop" <shop@example.com>\r\nTo: a@example.com\r\nSubject: =?UTF-8?Q?=E6=B3=A8=E6=96=87_OK?=\r\nContent-Type: text/plain; charset=Shift_JIS\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n=92=8D=95=B6=\r\n=82=C5=82=B7\r\n';
   const m = parseMail(qp, { envelopeTo: ['a@example.com', 'audit@example.com'] });
@@ -67,7 +70,8 @@ test('replies: a step first, then the feature\'s own file, then the shared ones;
   assert.equal(ruleFits(r.own[0], call, 'ORD-001'), false);
   assert.equal(ruleFits(r.own[1], { method: 'GET', path: '/charges/7', query: '?full=1' }, 'ORD-001'), true);
   assert.equal(ruleFits(r.own[1], { method: 'GET', path: '/charges/7', query: '' }, 'ORD-001'), false);
-  assert.equal(recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'y' }, 'ORD-009').status, 200);
+  assert.deepEqual([recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'x' }, 'ORD-001').own, recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'y' }, 'ORD-009').reply.status], [true, 200]);
+  assert.equal(recordingFor(r.recorded, { method: 'GET', path: '/rate', query: '', bodyHash: 'y' }, 'ORD-009').own, false);
   // Each feature owns its replies and recordings: another feature's do not unsettle it.
   assert.equal(stepOwner('stubs/pay/ORD.json', ['ORD', 'EXP']), 'ORD');
   assert.equal(stepOwner('stubs/pay/exp.recorded.json', ['ORD', 'EXP']), 'EXP');
@@ -93,9 +97,9 @@ test('a run\'s outside systems: replies, calls, 501 for what nothing answers, SM
     assert.deepEqual(await post(o.control, '/reply', { name: 'pay', rule: { method: 'POST', path: '/charges', status: 402 } }), { ok: true });
     assert.equal((await fetch(`http://127.0.0.1:${payPort}/charges`, { method: 'POST', body: '{}' })).status, 402);
     assert.match((await post(o.control, '/reply', { name: 'nope', rule: {} })).error, /no http dependency named nope/);
-    // SMTP, with a line that starts with a dot.
+    // SMTP with AUTH LOGIN (the kit takes any name and password), with a line that starts with a dot.
     await new Promise((resolve, reject) => {
-      const steps = ['EHLO t', 'MAIL FROM:<shop@example.com>', 'RCPT TO:<member@example.com>', 'DATA', 'To: member@example.com\r\nSubject: =?UTF-8?B?44GC?=\r\n\r\n..dot\r\nok\r\n.', 'QUIT'];
+      const steps = ['EHLO t', 'AUTH LOGIN', 'dXNlcg==', 'cGFzcw==', 'MAIL FROM:<shop@example.com>', 'RCPT TO:<member@example.com>', 'DATA', 'To: member@example.com\r\nSubject: =?UTF-8?B?44GC?=\r\n\r\n..dot\r\nok\r\n.', 'QUIT'];
       const s = net.connect(smtpPort, '127.0.0.1');
       let buf = '';
       s.on('data', (d) => { buf += d; let m; while ((m = buf.match(/^\d{3} .*\r\n/m))) { buf = buf.slice(m.index + m[0].length); const next = steps.shift(); if (next === undefined) { s.end(); return; } s.write(`${next}\r\n`); } });
@@ -110,6 +114,10 @@ test('a run\'s outside systems: replies, calls, 501 for what nothing answers, SM
     // The next scenario starts empty, and an old mail in the folder does not come back.
     await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-002' });
     assert.deepEqual(await post(o.control, '/end'), { calls: {}, mails: {} });
+    // The path as the system sent it: a double slash is not read as a host.
+    await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-003' });
+    assert.equal((await fetch(`http://127.0.0.1:${payPort}//charges?b=2&a=1`, { method: 'POST' })).status, 501);
+    assert.deepEqual((await post(o.control, '/end')).calls.pay.map((c) => [c.path, c.query]), [['//charges', '?b=2&a=1']]);
   } finally { await o.stop(); }
   // A port in use is named before anything runs.
   const busy = http.createServer().listen(payPort, '127.0.0.1');
@@ -150,7 +158,7 @@ test('level 1 sends every call on; level 2 records once with --record and plays 
   } finally { target.close(); }
 });
 
-test('old and new: the same calls and mails, JSON keys in any order; a level 3 answer needs @推定', () => {
+test('old and new: the same calls and mails, JSON keys in any order; an answer not from the real system needs @推定', () => {
   const call = (body) => ({ method: 'POST', path: '/shipments', body });
   assert.equal(outsideKey(call('{"a":1,"b":2}')), outsideKey(call('{"b":2,"a":1}')));
   const pickle = (calls, mails = {}) => ({ outside: { calls, mails } });
@@ -165,7 +173,12 @@ test('old and new: the same calls and mails, JSON keys in any order; a level 3 a
   const feature = { id: 'ORD', scenarios: [{ id: 'ORD-001', hash: 'h', tags: [], pickles: [{ line: 3 }], steps: [], background: [] }] };
   const oldRun = { scenarios: { 'ORD-001': { hash: 'h', status: 'passed', pickles: [{ line: 3, status: 'passed', outside: { calls: { zip: [{ method: 'GET', path: '/z', answeredBy: 'file' }, { method: 'GET', path: '/y', answeredBy: 'none' }] }, mails: {} } }] } } };
   const g = findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 3 }]);
-  assert.match(g.problems.join('\n'), /ORD-001: got answers made from the contract of zip \(level 3\) but has no @推定/);
+  assert.match(g.problems.join('\n'), /ORD-001: got answers that are not the real system's from zip \(level 3\) but has no @推定/);
+  // A hand-written answer for a level 1 or 2 system is a guess too; level 4 is answered by hand by design.
+  assert.match(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 1 }]).problems.join('\n'), /from zip \(level 1\) but has no @推定/);
+  assert.doesNotMatch(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 4 }]).problems.join('\n'), /no @推定/);
+  const other = { scenarios: { 'ORD-001': { ...oldRun.scenarios['ORD-001'], pickles: [{ line: 3, status: 'passed', outside: { calls: { zip: [{ method: 'GET', path: '/z', answeredBy: 'recording of another call' }] }, mails: {} } }] } } };
+  assert.match(findGaps(feature, other, [], [{ name: 'zip', kind: 'http', level: 2 }]).problems.join('\n'), /zip \(level 2, a recording of another call\)/);
   assert.match(g.problems.join('\n'), /ORD-001: zip had no reply for GET \/y \(it got 501\)/);
   feature.scenarios[0].tags = ['@推定'];
   assert.doesNotMatch(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 3 }]).problems.join('\n'), /no @推定/);

@@ -263,6 +263,14 @@ function asksSide(code) {
   return Boolean(ns && new RegExp(`\\b${ns[1]}\\.side\\b`).test(code));
 }
 
+// An adapter that sets the outside systems' replies could answer differently
+// for one system only.
+function usesOutside(code) {
+  if (/\bSPEC_RELAY_OUTSIDE\b/.test(code) || /import\s*\{[^}]*\boutside\b[^}]*\}\s*from/.test(code)) return true;
+  const ns = code.match(/import\s*\*\s*as\s+(\w+)\s+from\s*['"][^'"]*support\.mjs['"]/);
+  return Boolean(ns && new RegExp(`\\b${ns[1]}\\.outside\\b`).test(code));
+}
+
 // The id of a feature file: the @id: among the tags above its 機能 line
 // (comments and blank lines may come first). Read without the parser, so the
 // hook and the lock can use it on a file that is half written.
@@ -336,7 +344,10 @@ export function testsLock(root, feature = null) {
       }
       if (e.isSymbolicLink()) { problems.push(`${BDD_DIR}/${rel} is a link (or a junction): the kit cannot lock what it points to; put the file itself there`); continue; }
       if (e.isDirectory()) walk(full);
-      else if (!LOCK_OPEN.has(rel) && e.isFile()) {
+      else if (/^adapters\/.+\.(m|c)?[jt]s$/.test(rel) && e.isFile() && usesOutside(fs.readFileSync(full, 'utf8'))) {
+        problems.push(`${BDD_DIR}/${rel} uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step`);
+      }
+      if (!e.isDirectory() && !LOCK_OPEN.has(rel) && e.isFile()) {
         const bytes = fs.readFileSync(full);
         // Line endings do not change what a test checks (git on Windows may turn LF into CRLF).
         files[rel] = sha(bytes.toString('latin1').replace(/\r\n/g, '\n'));

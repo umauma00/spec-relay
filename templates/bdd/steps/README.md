@@ -27,3 +27,6 @@ When('注文確認へ進む', async ({ page }) => {
 - For a date, use the kit's own step 「前提 今日は 2026年12月29日 である」
   (defined in support.mjs; it calls `setNow(date)` of the adapter) instead of
   writing one.
+- For signing in, use the kit's own step 「前提 「営業担当」としてログインしている」
+  (it calls `signIn({ page, context, user })` of the adapter, which signs in
+  the way design.md ログインの扱い says) instead of writing one.

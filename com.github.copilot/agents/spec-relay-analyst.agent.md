@@ -65,6 +65,16 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
 - Tags: `@元で未確認` only when the old system cannot run that scenario (say
   why in its description), `@手動` only when nothing can check it
   automatically. Never `@変更` unless the task says the person decided it.
+  When migration/kit.json says `"oldSystem": "none"`, every scenario gets
+  `@元で未確認` (or `@手動`); with `"partly"`, the scenarios of what
+  design.md lists as not runnable get it from the start.
+- What you cannot read is a guess, and says so: when an expected result
+  depends on code you cannot see (an outside API's own calculation, a DLL or
+  jar without source, a stored procedure not in the repository; survey/
+  hearing.md 中身を読めないもの), tag the scenario `@推定` and write under
+  its name what was guessed and from what (a contract, a manual, the
+  screen). `@推定` and `@元で未確認` always have that description; `gaps`
+  lists one without it.
 - Steps: import from `../support.mjs`. Find elements as a user does
   (`getByRole`, `getByLabel`, `getByText`), never by id or class. Navigate
   with `at('/old/path')`. Every ならば step checks with the `expect` of
@@ -74,6 +84,13 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
   where a row is read) is a named function in `adapters/old.mjs`, and the
   step calls `adapter.<name>(...)`. Read login values with `secret('NAME')`,
   never from a file.
+- Signing in: use the kit's step 「前提 「営業担当」としてログインしている」
+  with the role names of design.md ログインの扱い, never your own login
+  step, and write `signIn({ page, context, user })` in `adapters/old.mjs`
+  the way that section says (the login screen with a test account from
+  `secret()`, or a switch only the test copy has). Never point a test at a
+  real IdP, SSO or AD of production. A scenario about the IdP's own screens
+  is `@手動`.
 - When the task says the test database can be read, `adapters/old.mjs` also
   gets `snapshot()`: an async function returning `{ table: [rows] }` with the
   columns both systems must keep the same (no times, no generated numbers).

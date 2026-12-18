@@ -67,7 +67,9 @@ Most people use this kit on Windows, where your shell is PowerShell.
   (`# language: ja`, 機能・ルール・シナリオ・シナリオテンプレート・例・
   前提・もし・ならば), each with its own `@id:`. Tags: `@変更` (the new system
   changes it on purpose; does not run on the old one), `@元で未確認` (cannot
-  run on the old system), `@手動` (a person checks it; runs nowhere). See the
+  run on the old system), `@手動` (a person checks it; runs nowhere),
+  `@推定` (an expected result or an outside answer is a guess, not something
+  read or seen; its description says what was guessed). See the
   kit's docs/BDD.md for the shape.
 - **Steps**: `tests/bdd/steps/*.mjs`, how each sentence runs (playwright-bdd).
   **Adapters**: `tests/bdd/adapters/old.mjs` and `new.mjs`, what differs
@@ -153,7 +155,25 @@ of a feature starts only after its agreement.
    check reported `trial` as `warn`, and go to the step `bdd.mjs status` names.
    When the check says `bdd-tools` is not installed (common right after a
    clone), run setup again as in item 4; it keeps the saved settings.
-3. Otherwise ask, one question at a time (see Asking the person): the source
+3. Otherwise ask, one question at a time (see Asking the person), first
+   **the hearing**, because the answers change how the whole migration runs:
+   - whether a test copy of the old system can run (never production):
+     `runs` (yes, or one can be made), `partly` (some screens or jobs only),
+     `none` (it cannot run at all), `unknown`. Say what follows: with `none`
+     every scenario is written from the code only (`@元で未確認`) and agreed
+     on reading only, much weaker; recommend getting a copy running when
+     there is any way (a VM or container, a copy of the database with
+     personal data masked; the kit stands in for outside systems, the date
+     and sign-in, so those do not block it);
+   - which outside systems it calls (APIs, mail, file transfers), whether
+     each has a test environment and a contract, and which calls cannot be
+     undone;
+   - how users sign in (a login screen, Windows sign-in / AD, SSO or an
+     outside IdP such as Entra ID or Okta, none) and whether test accounts
+     exist per role;
+   - code whose behavior cannot be read (DLLs or jars without source, an
+     outside API's own logic, stored procedures not in the repository).
+   Then the source
    language (propose what you detect), the target language, the source root,
    the target root, the language of the documents and scenarios (default:
    the person's language; the review page is Japanese), how many subagents may
@@ -164,13 +184,16 @@ of a feature starts only after its agreement.
    Enterprise or usage-based billing; 4 when they do not know).
 4. Run `node "<kit>/scripts/setup.mjs" --target . --source-language "..."
    --target-language "..." --source-root "..." --target-root "..."
-   --language ja --parallel <n> --subagent-model "<model>"` (add
+   --language ja --parallel <n> --subagent-model "<model>" --old-system
+   <runs|partly|none|unknown>` (add
    `--checker-model "<model>"` for a different checker) without `--apply`,
    show the plan, and run it again with `--apply` after the person agrees. It
    writes `migration/kit.json`, the templates under `migration/`, and
    `tests/bdd/` with the pinned playwright-bdd and Playwright (`npm ci`). It
    never overwrites a file that is already there. If it stops with a newer
-   kit, tell the person to update the kit. Then run the environment check again.
+   kit, tell the person to update the kit. Then write the hearing's answers
+   into `migration/survey/hearing.md` yourself (one small file; "分からない"
+   where they do not know), and run the environment check again.
 5. **Subagent trial** (once; again when the check reports `trial` as `warn`).
    Tell the person that three subagents will each write one small file, and
    that allowing file edits for `migration/`, `tests/bdd/` and the target root
@@ -275,9 +298,13 @@ and the person agrees with the map.
    parts first, every inventory entry in exactly one 入口 cell. Delete the
    （例） rows.
 5. **Ask what only the person knows**, one question at a time, with your
-   recommendation: whether a test copy of the old system can run and how
-   (address, start, how to reset its data; never production), which
-   features are no longer used, and the order.
+   recommendation: settle whether the old system can run (`bdd.mjs approve
+   survey` refuses while kit.json says `unknown`; record the answer with
+   `setup.mjs --old-system <answer> --apply`) and how (address, start, how
+   to reset its data; never production), which features are no longer used,
+   and the order. When the answer is `none` and the survey shows a way to
+   run it (a Docker file, an install guide, a database dump), recommend that
+   way once more before going on without it.
 6. **Review.** Give the person the paths of the survey files and plan.md and
    ask them to read them (the map, the entry points, the plan). Correct what
    they say through analyst tasks. When they approve in the chat, run
@@ -319,6 +346,15 @@ time and the analyst writes their answers in. The sections:
   Behavior the stand-ins cannot reach (IE mode, ActiveX, FTP, LDAP, file
   shares) is listed for the person to decide. After approval, write
   `tests/bdd/stubs.json` from this section (yourself: one small file).
+- **ログインの扱い**: for each sign-in of survey/hearing.md, how each system
+  signs in during the tests, per role, through the kit's step 「前提
+  「営業担当」としてログインしている」 and `signIn` of each adapter: the
+  login screen with test accounts (values in environment variables), or,
+  for SSO, an outside IdP or Windows sign-in, the IdP's test tenant or a
+  switch only the test copy and the new system's test settings have (never
+  production's IdP or AD), with how it stays off in production. The IdP's
+  own screens are not migrated: one `@手動` scenario checks the real sign-in
+  on the new system's test environment.
 - **日時の扱い**: whether behavior depends on today (closing days, the year
   end, expiry dates), and how each system can be set to another date for a
   scenario: the new one through a clock it reads in tests (the implementer
@@ -353,6 +389,12 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
      dependencies in `tests/bdd/stubs/<name>/<ID>.json`, `@推定` on scenarios
      that get level 3 replies, and 結果 steps that check what was sent with
      `outside.calls(name)` and `outside.mails(name)` of `../support.mjs`;
+   - for signing in: the kit's step 「前提 「営業担当」としてログインしている」
+     and `signIn` in `adapters/old.mjs` as design.md ログインの扱い says;
+   - `@推定` where an expected result rests on what cannot be read (an
+     outside API's logic, a library without source), and a description under
+     every `@推定` and `@元で未確認` scenario saying what was guessed or why
+     it cannot run;
    - for behavior that depends on the date: the kit's step
      「前提 今日は 2026年12月29日 である」 (or 現在は … 23:59 である) and
      `setNow(date)` in `adapters/old.mjs` as design.md 日時の扱い says;
@@ -383,9 +425,14 @@ yourself. It is a test copy, never production.
 - If a scenario still fails after three rounds, ask the person whether it is
   `@元で未確認` (cannot run here, the review shows it as unchecked) or
   `@手動`.
-- If the old system cannot run at all, say so plainly: every scenario then
-  stays `@元で未確認` and is agreed on reading only, which is much weaker.
-  Recommend getting a test copy running first.
+- How far this goes depends on the hearing (kit.json `oldSystem`). With
+  `partly`, the scenarios of what design.md lists as not runnable are
+  `@元で未確認` from the start, without three rounds. With `none`, `run old`
+  refuses, every scenario is `@元で未確認` with its reason, `gaps` checks
+  only that, and the review page and finish.md say that everything was read
+  from the code; the checker task matters most then, so give its findings
+  full rounds. If a copy runs later, the person says so, record it with
+  `setup.mjs --old-system runs --apply`, and run the features on it.
 
 When the feature calls a level 2 dependency, run old once with `--record`
 first: the kit sends those calls to the test environment and keeps the
@@ -399,7 +446,9 @@ each scenario went through and the checks (`expect`) each step made. `gaps`
 lists the feature's entry points from plan.md that no scenario reached on the
 old system (by address and method), 結果 steps that checked nothing (they
 pass on any system), calls to an outside system nothing answered, and
-scenarios that got level 3 replies without `@推定`. Give them to one analyst fix task, run old again, and run
+scenarios without `@推定` that got answers not from the real system (level 3
+replies, or a reply file, a step or another call's recording for a level 1
+or 2 one). Give them to one analyst fix task, run old again, and run
 `gaps` until it is clean. An entry that is not an address (a batch, a mail
 received) is listed with `?`: you or the checker confirm a scenario covers it.
 An entry that truly belongs to another feature moves there in plan.md, which
@@ -463,7 +512,8 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    names; `paths.json` lists every path the new system changed, form targets
    and redirects too, so that the runs compare screen by screen. `setNow`
    gets its twin too, and the new system reads its clock through something a
-   test can set; in its test settings it calls the outside systems at the
+   test can set; `signIn` gets its twin, with a test-only way in when
+   design.md ログインの扱い says so; in its test settings it calls the outside systems at the
    addresses of tests/bdd/stubs.json. It never changes the feature files, the steps,
    `adapters/old.mjs` or anything else in `tests/bdd/`: they are what the
    business agreed to. A change the skeleton needs (a shared table, a build
@@ -503,9 +553,13 @@ When `bdd.mjs status` shows every feature done: run every feature on the new
 system at once (`run new` without `--feature`), so that a feature built later
 did not break an earlier one. Then run `node "<kit>/scripts/bdd.mjs" finish`
 (with `--new <the new schema>` when the old system has DDL). It checks the
-approvals, every agreement, that one run passed them all and the database
+approvals, every agreement, that one run passed them all, what `gaps` finds,
+the differences beyond what the steps check (`compare`) and the database
 names, and writes `migration/finish.md`. Give a failure to the task that
-holds it and run again. One checker task then reads the `@変更` and
+holds it and run again. Differences are the person's to decide: open
+`bdd.mjs compare <ID>` with them, fix the ones not meant, and only when they
+say the rest are meant run `finish --accept-differences` (never on your own;
+the accepted ones stay in finish.md and runs/finish.json). One checker task then reads the `@変更` and
 `@元で未確認` scenarios of all features together for contradictions (two
 features deciding the same rule differently) and reports; ask the person
 about each one it finds. Show the person finish.md: the `@手動` scenarios are
