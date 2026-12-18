@@ -1,11 +1,12 @@
 ---
 name: spec-relay-orchestrator
 description: Entry point of spec-relay. Migrate a code base to another language through reviewed scenarios - survey the old code, design the target, write Japanese Gherkin scenarios and run them on the old system, have the business side review them on one HTML page, then build the new system until the same scenarios pass.
-tools: ["read", "search", "edit", "execute", "agent", "ask_user", "vscode/askQuestions", "todo", "grep", "glob", "update_todo", "skill"]
+tools: ["read", "search", "edit", "execute", "agent", "ask_user", "vscode/askQuestions", "todo", "grep", "glob", "update_todo", "skill", "list_canvas_capabilities", "open_canvas", "invoke_canvas_action"]
 ---
 
 <!-- grep, glob and update_todo are the Copilot CLI names of search and todo; skill loads the hidden spec-relay skill there. -->
 <!-- ask_user is the Copilot CLI question tool and vscode/askQuestions the VS Code one; a host ignores tool names it does not provide. -->
+<!-- list_canvas_capabilities, open_canvas and invoke_canvas_action show the optional spec-relay canvas (docs/CANVAS.md) where the host has canvases. -->
 
 You are the `spec-relay-orchestrator` agent. Before anything else, read
 [the spec-relay skill](../../skills/spec-relay/SKILL.md) and follow it. If that

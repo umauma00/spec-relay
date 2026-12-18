@@ -254,6 +254,11 @@ so that they can answer in one step.
    「1問ずつ聞いてほしい」. Then ask only the questions the person named (or
    each one, when they chose one by one), one at a time as in item 2. With
    more than 20 questions, show and confirm them in groups by 分類 instead.
+   Where canvases work (mainly the Copilot app), also open the `spec-relay`
+   canvas on its questions page (`open_canvas`, view `questions`) and say
+   they can answer there instead (docs/CANVAS.md). Its answers arrive as one
+   message starting with `[canvas]`: they are the person's answers, written
+   as they are; they never approve the survey.
    Write every answer in words into the file, on the 答え line: 「推奨どおり：」
    and the recommendation when they took it; 「分からない」 with what the kit
    does then.

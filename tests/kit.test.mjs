@@ -105,7 +105,7 @@ test('the skill is hidden and the kit files it names exist', () => {
   for (const [, command] of text.matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
   // Nothing of the OpenSpec flow is left in what the agents read.
   for (const file of ['skills/spec-relay/SKILL.md', ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
-    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|review\.md|capabilit/i, file);
+    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|review\.md|(?<!canvas_)capabilit/i, file);
   }
 });
 

@@ -691,7 +691,7 @@ export function tableRows(text, heading, { all = false } = {}) {
 }
 const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
 
-// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, evidence, answer }].
+// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, question, evidence, recommendation, reason, answer }].
 // Each is a ### heading with top-level lines 「- **分類**：…」, 「- **根拠**：…」 and 「- **答え**：…」
 // (a field may go on in indented lines); answer is null without that line, and the list is null
 // when hearing.md has no such section (a 0.92 / 0.93 hearing).
@@ -715,10 +715,10 @@ export function hearingQuestions(text) {
   };
   return sections.flatMap((text) => [...text.matchAll(/^###[ \t]*(?!#)(.+)\n?([\s\S]*?)(?=^###(?!#)|(?![\s\S]))/gm)]).map(([, heading, block]) => {
     const f = fields(block);
-    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', evidence: f['根拠'] ?? '', answer: f['答え'] ?? null };
+    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', question: f['質問'] ?? '', evidence: f['根拠'] ?? '', recommendation: f['推奨'] ?? '', reason: f['理由'] ?? '', answer: f['答え'] ?? null };
   });
 }
-const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
+export const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
 
 // The features plan.md lists: [{ order, id, name, context, entries }].
 export function readPlan(root) {
