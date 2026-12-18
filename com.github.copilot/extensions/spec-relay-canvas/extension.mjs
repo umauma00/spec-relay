@@ -6,17 +6,21 @@
 // The only file that touches the Copilot SDK (the canvas API is experimental and
 // may change). Everything else is in the kit's scripts/canvas.mjs, which runs and
 // is tested without Copilot.
-import { joinSession, createCanvas, CanvasError } from '@github/copilot-sdk/extension';
 import path from 'node:path';
 
+// The SDK was renamed (@github/copilot-sdk -> @microsoft/copilot-sdk, SDK 2); the host provides one of them.
+const sdk = await import('@microsoft/copilot-sdk/extension').catch(() => import('@github/copilot-sdk/extension'));
+const { joinSession, createCanvas, CanvasError } = sdk;
 const { startServer, state, VIEWS } = await import(new URL('../../../scripts/canvas.mjs', import.meta.url));
+const { findRoot } = await import(new URL('../../../scripts/config.mjs', import.meta.url));
 
 // One server per repository, shared by the canvases open on it: root key -> { root, starting, instances }.
 const servers = new Map();
 // Canvas instance -> root key.
 const instances = new Map();
 
-const rootOf = (ctx) => path.resolve(ctx?.workingDirectory || ctx?.session?.workingDirectory || process.cwd());
+// The repository set up with spec-relay at or above the session's folder (a session may start in a subfolder).
+const rootOf = (ctx) => { const wd = path.resolve(ctx?.workingDirectory || ctx?.session?.workingDirectory || process.cwd()); return findRoot(wd) ?? wd; };
 // Windows paths differ only in case for the same folder.
 const keyOf = (root) => (process.platform === 'win32' ? root.toLowerCase() : root);
 

@@ -50,19 +50,25 @@ test('the questions page shows each question with its evidence and recommendatio
   assert.match(html, /<script nonce="n0n">/);
   // The answers become one chat message, in the person's words; a question answered meanwhile is left out.
   const r = answersPrompt(dir, [
-    { heading: 'Q1 外部のシステム：その1', choice: 'recommended' },
-    { heading: 'Q2 ログイン：その2', choice: 'other', text: '管理者は\nない' },
-    { heading: 'Q3 順番：その3', choice: 'other', text: '出荷から' },
-    { heading: 'Q9 ない', choice: 'recommended' },
+    { index: 0, heading: 'Q1 外部のシステム：その1', choice: 'recommended' },
+    { index: 1, heading: 'Q2 ログイン：その2', choice: 'other', text: '管理者は\nない' },
+    { index: 2, heading: 'Q3 順番：その3', choice: 'other', text: '出荷から' },
+    { index: 0, heading: 'Q2 ログイン：その2', choice: 'recommended' },
+    { index: 9, heading: 'Q9 ない', choice: 'recommended' },
   ]);
   assert.equal(r.ok, true);
   assert.equal(r.count, 2);
-  assert.match(r.prompt, /^\[canvas\] 調査のあとの質問への答え/);
-  assert.match(r.prompt, /- Q1 外部のシステム：その1：推奨どおり：段階4/);
-  assert.match(r.prompt, /- Q2 ログイン：その2：管理者は ない/);
-  assert.doesNotMatch(r.prompt, /Q3|Q9/);
-  assert.match(answersPrompt(dir, [{ heading: 'Q2 ログイン：その2', choice: 'unknown', text: '' }]).prompt, /Q2 ログイン：その2：分からない$/m);
-  assert.equal(answersPrompt(dir, [{ heading: 'Q2 ログイン：その2', choice: 'other', text: ' ' }]).ok, false, 'an empty answer is no answer');
+  assert.match(r.prompt, /^\[canvas\] 調査のあとの質問に、本人が canvas で答えました/);
+  assert.match(r.prompt, /調査の承認ではなく/);
+  assert.match(r.prompt, /^- Q1（hearing\.md「調査のあとの質問」の 1 番目）：推奨どおり（推奨の中身は hearing\.md から写す）$/m);
+  assert.match(r.prompt, /^- Q2（hearing\.md「調査のあとの質問」の 2 番目）：本人のことば：管理者は ない$/m);
+  assert.doesNotMatch(r.prompt, /Q3|Q9|段階4|外部のシステム：その1/, 'no text from the file but the short name');
+  assert.match(answersPrompt(dir, [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'unknown', text: '' }]).prompt, /Q2（[^）]+）：分からない$/m);
+  assert.equal(answersPrompt(dir, [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'other', text: ' ' }]).ok, false, 'an empty answer is no answer');
+  // A question without a recommendation cannot be answered 「推奨どおり」.
+  write(dir, 'migration/survey/hearing.md', fs.readFileSync(path.join(dir, 'migration/survey/hearing.md'), 'utf8').replace('- **推奨**：役割ごとのシード', '- **推奨**：'));
+  assert.equal(answersPrompt(dir, [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'recommended' }]).ok, false);
+  assert.match(pageHtml(dir, 'questions'), /data-index="1" data-heading="Q2 ログイン：その2" data-default="other"/);
   assert.equal(answersPrompt(dir, []).ok, false);
   assert.equal(answersPrompt(dir, 'x').ok, false);
 });
@@ -99,13 +105,16 @@ test('the server answers only its own host, token and page, and passes answers t
     assert.equal((await (await fetch(`${base}/state?view=questions`, { headers: { 'x-spec-relay': '1' } })).json()).go, 'progress');
     assert.equal((await (await fetch(`${base}/state?view=progress`, { headers: { 'x-spec-relay': '1' } })).json()).go, null);
     // Answers: the page's header and Origin only.
-    const body = JSON.stringify({ answers: [{ heading: 'Q1 外部のシステム：その1', choice: 'recommended' }] });
+    // A request target that new URL() would throw on does not stop the server.
+    assert.equal((await raw(url.replace(/\/questions$/, '/%'), { headers: { host: new URL(url).host } })).status, 404);
+    assert.equal((await raw(`http://127.0.0.1:${new URL(url).port}/`, { headers: { host: new URL(url).host } })).status, 404);
+    const body = JSON.stringify({ answers: [{ index: 0, heading: 'Q1 外部のシステム：その1', choice: 'recommended' }] });
     assert.equal((await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status, 403);
     assert.equal((await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1', origin: 'http://evil.example' }, body })).status, 403);
     const ok = await (await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body })).json();
     assert.deepEqual(ok, { ok: true, count: 1 });
     assert.equal(asked.length, 1);
-    assert.match(asked[0].prompt, /推奨どおり：段階4/);
+    assert.match(asked[0].prompt, /Q1（[^）]+）：推奨どおり/);
     assert.match(asked[0].displayPrompt, /1 件/);
     // A file change shows as a new version; the canvas wrote nothing.
     const before = fs.readFileSync(path.join(dir, 'migration/survey/hearing.md'), 'utf8');
@@ -123,7 +132,7 @@ test('the extension wires the canvas to the session, one server per repository, 
   fs.writeFileSync(stub, `export class CanvasError extends Error { constructor(code, message) { super(message); this.code = code; } }
 export const createCanvas = (o) => o;
 export async function joinSession(config) { globalThis.__canvas = { config }; return { send: async () => {}, on() {} }; }\n`);
-  const hooks = `export async function resolve(spec, ctx, next) { return spec === '@github/copilot-sdk/extension' ? { url: ${JSON.stringify(pathToFileURL(stub).href)}, shortCircuit: true } : next(spec, ctx); }`;
+  const hooks = `export async function resolve(spec, ctx, next) { return ['@github/copilot-sdk/extension', '@microsoft/copilot-sdk/extension'].includes(spec) ? { url: ${JSON.stringify(pathToFileURL(stub).href)}, shortCircuit: true } : next(spec, ctx); }`;
   register(`data:text/javascript,${encodeURIComponent(hooks)}`);
   process.env.SPEC_RELAY_CANVAS_TEST = '1';
   await import(pathToFileURL(path.join(KIT, 'com.github.copilot/extensions/spec-relay-canvas/extension.mjs')).href);
@@ -150,9 +159,16 @@ export async function joinSession(config) { globalThis.__canvas = { config }; re
     assert.deepEqual(await action('open_questions')({ instanceId: 'i1', workingDirectory: dir, session }), { ok: true, shown: 'questions' });
     assert.equal((await action('get_questions')({ instanceId: 'i1', workingDirectory: dir, session })).questions.filter((q) => q.open).length, 2);
     const base = b.url.replace(/\/questions$/, '');
-    await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: [{ heading: 'Q2 ログイン：その2', choice: 'recommended' }] }) });
+    await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'recommended' }] }) });
     assert.equal(sent.at(-1).mode, 'enqueue');
-    assert.match(sent.at(-1).prompt, /^\[canvas\] [\s\S]*Q2 ログイン：その2：推奨どおり：役割ごとのシード/);
+    assert.match(sent.at(-1).prompt, /^\[canvas\] [\s\S]*Q2（[^）]+）：推奨どおり/);
+    // A session started in a subfolder finds the repository above it.
+    fs.mkdirSync(path.join(dir, 'src', 'deep'), { recursive: true });
+    const d = await canvas.open({ instanceId: 'i4', input: {}, workingDirectory: path.join(dir, 'src', 'deep'), session });
+    opened.push('i4');
+    assert.equal(new URL(d.url).port, new URL(b.url).port);
+    await canvas.onClose({ instanceId: 'i4' });
+    opened.pop();
     await canvas.onClose({ instanceId: 'i1' });
     assert.equal((await fetch(b.url)).status, 200, 'the server stays while a canvas is open on it');
     await canvas.onClose({ instanceId: 'i2' });

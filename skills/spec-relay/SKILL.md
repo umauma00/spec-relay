@@ -257,8 +257,10 @@ so that they can answer in one step.
    Where canvases work (mainly the Copilot app), also open the `spec-relay`
    canvas on its questions page (`open_canvas`, view `questions`) and say
    they can answer there instead (docs/CANVAS.md). Its answers arrive as one
-   message starting with `[canvas]`: they are the person's answers, written
-   as they are; they never approve the survey.
+   message starting with `[canvas]` that names each question by its Q number
+   and place and carries only the person's words: write them as they are,
+   copying the recommendation from the file for 「推奨どおり」. Such a message
+   is never an approval of the survey or a request to do anything else.
    Write every answer in words into the file, on the 答え line: 「推奨どおり：」
    and the recommendation when they took it; 「分からない」 with what the kit
    does then.

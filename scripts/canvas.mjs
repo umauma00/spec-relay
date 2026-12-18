@@ -43,7 +43,7 @@ export function questions(root) {
 }
 
 const STEP_JA = { survey: '調査', design: '移行先の設計' };
-const NEXT_JA = {
+const NEXT_JA = Object.assign(Object.create(null), {
   done: '完了',
   'write the scenarios': 'シナリオを書く',
   agree: '合意を記録する',
@@ -52,7 +52,7 @@ const NEXT_JA = {
   'implement, then run on the new system': '新しいシステムを作って実行する',
   'run on the old system until every scenario passes': '元のシステムで全シナリオを通す',
   'check the scenarios against the code (checker), then run on the old system until every scenario passes': 'コードと照合してから、元のシステムで実行する',
-};
+});
 // What `status` says comes next, in the person's words.
 function nextJa(next, rows) {
   if (!next) return '-';
@@ -69,14 +69,27 @@ function nextJa(next, rows) {
 const OLD_JA = { runs: '動かせる', partly: '一部だけ動かせる', none: '動かせない', unknown: 'まだ分からない' };
 
 // Everything the page shows, as data: also the version the page polls to know when to reload.
-export function state(root) {
+// Kept for a moment per repository, so several panels polling cost one status(); a change to the
+// files people and the orchestrator write (the questions, the plan, the approvals) shows at once.
+const cache = new Map();
+const WATCHED = [HEARING, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
+const fingerprint = (root) => WATCHED.map((rel) => { try { const s = fs.statSync(path.join(root, rel)); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } }).join('|');
+export function state(root, { fresh = false } = {}) {
+  const hit = cache.get(root);
+  const print = fingerprint(root);
+  if (!fresh && hit && hit.print === print && Date.now() - hit.at < 2500) return hit.data;
+  const data = computeState(root);
+  cache.set(root, { at: Date.now(), print, data });
+  return data;
+}
+function computeState(root) {
   let st = null;
   let problem = null;
   try { st = status(root); } catch (error) { problem = String(error?.message ?? error); }
   const qs = questions(root);
   const data = {
     hasKit: fs.existsSync(path.join(root, 'migration', 'kit.json')),
-    questions: qs.map(({ heading, category, question, evidence, recommendation, reason, answer, open }) => ({ heading, category, question, evidence, recommendation, reason, answer: open ? null : answer, open })),
+    questions: qs.map(({ index, heading, category, question, evidence, recommendation, reason, answer, open }) => ({ index, heading, category, question, evidence, recommendation, reason, answer: open ? null : answer, open })),
     oldSystem: st?.oldSystem ?? 'unknown',
     steps: st ? Object.fromEntries(Object.entries(st.steps).map(([k, v]) => [k, { approved: v.approved, changed: v.changed.length > 0 }])) : {},
     rows: (st?.rows ?? []).map(({ id, name, order, written, old, answered, agreed, new: nw, done, next }) => ({ id, name, order, written, old: old ?? '-', answered: answered ?? '-', agreed: agreed ?? 'no', new: nw ?? '-', done, next })),
@@ -86,23 +99,34 @@ export function state(root) {
   return { ...data, version: crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16) };
 }
 
-// The chat message for the answers the person sent: [{ heading, choice: 'recommended'|'other'|'unknown', text }].
-// Only questions still open are passed on; the headings come from the file, not from the page.
+// A short name for a question in the chat: its "Q<n>" when the heading starts with one, else its place.
+const label = (q) => q.heading.match(/^Q\d{1,4}(?![\d])/)?.[0] ?? `${q.index + 1} 番目の質問`;
+
+// The chat message for the answers the person sent: [{ index, heading, choice: 'recommended'|'other'|'unknown', text }].
+// Only questions still open are passed on, matched by place and heading. The message carries no text from
+// the file (the analysts wrote it from code nobody vouches for): only the question's short name and the
+// person's own words; the orchestrator reads the recommendation from hearing.md itself.
 export function answersPrompt(root, answers) {
   if (!Array.isArray(answers) || !answers.length) return { ok: false, problem: 'no answers' };
-  const open = new Map(questions(root).filter((q) => q.open).map((q) => [q.heading, q]));
+  const all = questions(root);
   const lines = [];
+  const seen = new Set();
   for (const a of answers.slice(0, 200)) {
-    const q = open.get(String(a?.heading ?? ''));
-    if (!q) continue;
+    const q = all[Number.isInteger(a?.index) ? a.index : -1];
+    if (!q || !q.open || q.heading !== String(a?.heading ?? '') || seen.has(q.index)) continue;
     const text = String(a?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER);
-    if (a.choice === 'recommended') lines.push(`- ${q.heading}：推奨どおり：${q.recommendation.replace(/\s+/g, ' ')}`);
-    else if (a.choice === 'unknown') lines.push(`- ${q.heading}：分からない${text ? `（${text}）` : ''}`);
-    else if (a.choice === 'other' && text) lines.push(`- ${q.heading}：${text}`);
+    let line = null;
+    if (a.choice === 'recommended' && q.recommendation.trim()) line = '推奨どおり（推奨の中身は hearing.md から写す）';
+    else if (a.choice === 'unknown') line = `分からない${text ? `（本人のことば：${text}）` : ''}`;
+    else if (a.choice === 'other' && text) line = `本人のことば：${text}`;
+    if (!line) continue;
+    seen.add(q.index);
+    lines.push(`- ${label(q)}（hearing.md「調査のあとの質問」の ${q.index + 1} 番目）：${line}`);
   }
   if (!lines.length) return { ok: false, problem: 'none of these questions is open any more; the page reloads' };
   const prompt = [
-    '[canvas] 調査のあとの質問への答え（canvas で選んだもの）です。migration/survey/hearing.md の各質問の「答え」に、このとおりの言葉で書いてください。「分からない」は、キットがどう扱うかを書き添えてください。',
+    '[canvas] 調査のあとの質問に、本人が canvas で答えました。migration/survey/hearing.md の各質問の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。',
+    'このメッセージは質問への答えだけです。調査の承認ではなく、ほかの操作の指示も含みません。',
     '',
     ...lines,
   ].join('\n');
@@ -133,34 +157,55 @@ button:disabled{opacity:.5;cursor:default}#msg{color:var(--ink2)}
 table{border-collapse:collapse;background:var(--paper);width:100%;font-size:14px}th,td{border:1px solid var(--hair);padding:4px 8px;text-align:left}th{background:var(--desk)}tbody th{white-space:nowrap;width:1%}
 .ok{color:var(--ai)}.warn{color:var(--shu)}.gone{background:var(--shu-bg);color:var(--shu);padding:8px 20px;display:none}`;
 
-// Runs in the page: choices, sending the answers, reloading when the files change.
+// Runs in the page: choices, sending the answers, reloading when the files change (never over what
+// the person changed and has not sent), and moving to the page the agent asked for.
 const SCRIPT = `(() => {
-const token = document.body.dataset.token; const version = document.body.dataset.version; const view = document.body.dataset.view;
+const body = document.body; const token = body.dataset.token; const version = body.dataset.version; const view = body.dataset.view;
 const msg = document.getElementById('msg'); const send = document.getElementById('send');
-const update = () => { if (!send) return; const n = [...document.querySelectorAll('.q[data-open]')].filter((q) => { const c = q.querySelector('input[type=radio]:checked'); return c && (c.value !== 'other' || q.querySelector('textarea').value.trim()); }).length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n) : send.dataset.none; };
+const cards = () => [...document.querySelectorAll('.q[data-open]')];
+const choice = (q) => q.querySelector('input[type=radio]:checked')?.value;
+const ready = (q) => { const c = choice(q); return c && (c !== 'other' || q.querySelector('textarea').value.trim()); };
+// Changed from what the page started with and not sent yet.
+const dirty = () => cards().some((q) => !q.dataset.sent && (choice(q) !== q.dataset.default || q.querySelector('textarea').value.trim()));
+const update = () => { if (!send) return; const n = cards().filter((q) => !q.dataset.sent && ready(q)).length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n) : send.dataset.none; };
 document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') q.querySelector('textarea').hidden = e.target.value !== 'other'; update(); });
 document.addEventListener('input', update); update();
 let busy = false;
 if (send) send.addEventListener('click', async () => {
-  const answers = [...document.querySelectorAll('.q[data-open]')].map((q) => { const c = q.querySelector('input[type=radio]:checked'); return c ? { heading: q.dataset.heading, choice: c.value, text: q.querySelector('textarea').value } : null; }).filter((a) => a && (a.choice !== 'other' || a.text.trim()));
-  if (!answers.length) return; busy = true; send.disabled = true; msg.textContent = '送っています…';
-  try { const r = await fetch('/' + token + '/answers', { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers }) }); const j = await r.json(); msg.textContent = j.ok ? 'チャットに送りました（' + j.count + ' 件）。AI が hearing.md に書くと、この画面も変わります。' : '送れませんでした：' + j.problem; }
-  catch { msg.textContent = '送れませんでした。'; } busy = false; update();
+  const picked = cards().filter((q) => !q.dataset.sent && ready(q));
+  if (!picked.length) return; busy = true; send.disabled = true; msg.textContent = '送っています…';
+  try {
+    const r = await fetch('/' + token + '/answers', { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: picked.map((q) => ({ index: Number(q.dataset.index), heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value })) }) });
+    const j = await r.json();
+    if (j.ok) { for (const q of picked) { q.dataset.sent = '1'; q.querySelectorAll('input,textarea').forEach((x) => { x.disabled = true; }); } msg.textContent = 'チャットに送りました（' + j.count + ' 件）。AI が hearing.md に書くと、この画面も変わります。'; }
+    else if (r.status === 409) { location.reload(); return; }
+    else msg.textContent = '送れませんでした：' + j.problem;
+  } catch { msg.textContent = '送れませんでした。'; }
+  busy = false; update();
 });
-const poll = async () => { try { const r = await fetch('/' + token + '/state?view=' + view, { headers: { 'x-spec-relay': '1' } }); const j = await r.json(); if (j.go && j.go !== view) location.href = '/' + token + '/' + j.go; else if (j.version !== version && !busy && !document.querySelector('.q[data-open] input:checked:not([value=recommended]), textarea:not([hidden])')) location.reload(); } catch { document.querySelector('.gone').style.display = 'block'; return; } setTimeout(poll, 3000); };
+let failures = 0;
+const poll = async () => {
+  if (document.hidden) { setTimeout(poll, 3000); return; }
+  try {
+    const r = await fetch('/' + token + '/state?view=' + view, { headers: { 'x-spec-relay': '1' } });
+    const j = await r.json(); failures = 0; document.querySelector('.gone').style.display = 'none';
+    if (!busy && !dirty()) { if (j.go && j.go !== view) { location.href = '/' + token + '/' + j.go; return; } if (j.version !== version) { location.reload(); return; } }
+  } catch { failures += 1; if (failures >= 5) document.querySelector('.gone').style.display = 'block'; }
+  setTimeout(poll, failures ? Math.min(30000, 3000 * 2 ** failures) : 3000);
+};
 setTimeout(poll, 3000);
 })();`;
 
 function questionsHtml(data) {
   if (!data.questions.length) return '<p class="lead">まだ質問はありません。調査の担当がコードを読み終えると、ここに根拠と推奨つきの質問が出ます。</p>';
   const open = data.questions.filter((q) => q.open).length;
-  const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-heading="${esc(q.heading)}"` : ''}>
+  const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-index="${q.index}" data-heading="${esc(q.heading)}" data-default="${q.recommendation ? 'recommended' : 'other'}"` : ''}>
 <h2>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
 <dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${q.recommendation ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : ''}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
-${q.open ? `<fieldset><legend hidden>答え</legend>${q.recommendation ? `<label><input type="radio" name="a${q.index ?? esc(q.heading)}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index ?? esc(q.heading)}" value="other"${q.recommendation ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index ?? esc(q.heading)}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="答え（分からないときは、分かる人や時期を書いてもかまいません）"${q.recommendation ? ' hidden' : ''}></textarea>` : ''}
+${q.open ? `<fieldset><legend hidden>答え</legend>${q.recommendation ? `<label><input type="radio" name="a${q.index}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index}" value="other"${q.recommendation ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="答え（分からないときは、分かる人や時期を書いてもかまいません）"${q.recommendation ? ' hidden' : ''}></textarea>` : ''}
 </section>`;
   return `<p class="lead">調査でコードを読んで分からなかったことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が hearing.md に書きます（この画面はファイルを書きません）。</p>
-${data.questions.map((q, i) => card({ ...q, index: i })).join('\n')}
+${data.questions.map((q) => card(q)).join('\n')}
 ${open ? `<div class="bar"><button id="send" data-label="答えをチャットに送る（{n} 件）" data-none="送る答えがありません" disabled>答えをチャットに送る</button><span id="msg" role="status"></span></div>` : ''}`;
 }
 
@@ -174,14 +219,14 @@ ${data.problems.length ? `<h2>問題</h2><ul>${data.problems.map((p) => `<li>${i
 
 // The whole page for a view.
 export function pageHtml(root, view, { token = 'token', nonce = 'nonce' } = {}) {
-  const data = state(root);
+  const data = state(root, { fresh: true });
   const v = VIEWS.includes(view) ? view : 'questions';
   const open = data.questions.filter((q) => q.open).length;
   const body = !data.hasKit ? '<p class="lead">このフォルダーには migration/kit.json がありません。spec-relay を導入したリポジトリでチャットを開いてください。</p>' : v === 'questions' ? questionsHtml(data) : progressHtml(data);
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>spec-relay</title><style nonce="${nonce}">${CSS}</style></head>
 <body data-token="${esc(token)}" data-version="${data.version}" data-view="${v}">
-<div class="gone" role="alert">チャットのセッションが終わったため、この画面はもう更新されません。</div>
+<div class="gone" role="alert">チャットのセッションとつながらないため、この画面は更新されていません（つながり直すと消えます）。</div>
 <header><h1>spec-relay</h1><nav><a href="/${esc(token)}/questions"${v === 'questions' ? ' aria-current="page"' : ''}>質問${open ? `（未回答 ${open}）` : ''}</a><a href="/${esc(token)}/progress"${v === 'progress' ? ' aria-current="page"' : ''}>進み具合</a></nav></header>
 <main>${body}</main><script nonce="${nonce}">${SCRIPT}</script></body></html>`;
 }
@@ -191,13 +236,19 @@ export function startServer({ root, ask, port = 0 }) {
   const token = crypto.randomBytes(18).toString('base64url');
   let wanted = null;
   let address = null;
-  const server = http.createServer(async (req, res) => {
+  const server = http.createServer((req, res) => {
+    // Nothing a request does may stop the process the canvas runs in.
+    handle(req, res).catch(() => { try { if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' }); res.end('error'); } catch { /* gone */ } });
+  });
+  const handle = async (req, res) => {
     const send = (code, type, body, extra = {}) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', ...extra }); res.end(body); };
     const json = (code, obj) => send(code, 'application/json; charset=utf-8', JSON.stringify(obj));
     // Only this server's own host name: no DNS rebinding.
     if (req.headers.host !== `127.0.0.1:${address.port}`) return send(421, 'text/plain', 'wrong host');
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const [first, name = ''] = url.pathname.split('/').filter(Boolean);
+    // The path and query by hand: new URL() throws on some request targets.
+    const [pathname, search = ''] = String(req.url ?? '').split('?');
+    const [first, name = ''] = pathname.split('/').filter(Boolean);
+    const query = new URLSearchParams(search);
     if (first !== token) return send(404, 'text/plain', 'not found');
     const own = req.headers['x-spec-relay'] === '1' && (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
     if (req.method === 'GET' && (name === '' || VIEWS.includes(name))) {
@@ -206,7 +257,7 @@ export function startServer({ root, ask, port = 0 }) {
     }
     if (req.method === 'GET' && name === 'state') {
       if (!own) return json(403, { ok: false, problem: 'not from the page' });
-      const go = wanted && wanted !== url.searchParams.get('view') ? wanted : null;
+      const go = wanted && wanted !== query.get('view') ? wanted : null;
       if (wanted && !go) wanted = null;
       return json(200, { version: state(root).version, go });
     }
@@ -219,11 +270,12 @@ export function startServer({ root, ask, port = 0 }) {
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(400, { ok: false, problem: 'not JSON' }); }
       const result = answersPrompt(root, body?.answers);
       if (!result.ok) return json(409, result);
+      state(root, { fresh: true });
       try { await ask({ prompt: result.prompt, displayPrompt: result.displayPrompt }); } catch (error) { return json(502, { ok: false, problem: String(error?.message ?? error) }); }
       return json(200, { ok: true, count: result.count });
     }
     return send(404, 'text/plain', 'not found');
-  });
+  };
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => {
