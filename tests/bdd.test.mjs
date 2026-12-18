@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -477,7 +477,7 @@ function documents(root) {
   write(root, 'migration/survey/inventory.md', '# 入口の一覧\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カートを見る | `old/cart.php` |\n| `/confirm.php` | 画面 | 受注 | 注文を確定する | `old/confirm.php` |\n| `/export.php` | バッチ | 受注 | 注文を書き出す | `old/export.php` |\n');
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
   write(root, 'migration/design.md', '# 移行先の設計\n\n## 構成\n\n受注モジュール\n');
-  write(root, 'migration/survey/hearing.md', '# 最初のヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバーに写しがある。\n');
+  write(root, 'migration/survey/hearing.md', '# ヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバーに写しがある。\n\n## 調査のあとの質問\n');
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
 }
 
@@ -500,6 +500,37 @@ test('the survey is approved only when every entry point is in a feature, and a 
   assert.match(approve(root, 'survey', quietly).problems.join(), /the id ord is there twice/);
   write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('| 2 | ord |', '| 2 | EXP |'));
   assert.deepEqual(readPlan(root).map((f) => [f.id, f.entries]), [['ORD', ['/cart.php', '/confirm.php']], ['EXP', ['/export.php']]]);
+  // The questions after the survey: the kit's example is deleted, and every question has its answer.
+  const hearing = path.join(root, 'migration/survey/hearing.md');
+  const template = fs.readFileSync(path.join(KIT, 'templates/migration/survey/hearing.md'), 'utf8');
+  const asked = (answer) => `\n### Q2 外部のシステム：配送の API\n\n- **分類**：外部のシステム\n- **質問**：テスト用の環境はありますか。\n- **根拠**：\`old/export.php\`\n- **推奨**：段階3\n- **理由**：仕様書がある。\n- **答え**：${answer}\n`;
+  fs.writeFileSync(hearing, template + asked('（未回答）'));
+  r = approve(root, 'survey', quietly);
+  assert.match(r.problems.join('\n'), /still has the kit's example question/);
+  assert.match(r.problems.join('\n'), /not answered yet .*: Q2 外部のシステム：配送の API;/, 'the example is named once, as an example');
+  assert.doesNotMatch(r.problems.join('\n'), /not answered yet .*Q1/);
+  fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked(''));
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2 外部のシステム：配送の API/);
+  fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
+  assert.deepEqual(hearingQuestions(fs.readFileSync(hearing, 'utf8')), [{ heading: 'Q2 外部のシステム：配送の API', example: false, category: '外部のシステム', evidence: '`old/export.php`', answer: '推奨どおり：段階3' }]);
+  // Written on Windows (BOM, CRLF), an answer going on in an indented line; a nested 答え under 質問 is not the answer.
+  fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **答え**：', '- **答え**：\n  推奨どおり：\n  段階3').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
+  assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8'))[0].answer, '推奨どおり： 段階3');
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2/);
+  // A section written twice, and an answer written again below its （未回答）: every question counts, the later answer wins.
+  const twice = template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('（未回答）\n- **答え**：推奨どおり：段階3');
+  assert.equal(hearingQuestions(twice)[0].answer, '推奨どおり：段階3');
+  fs.writeFileSync(hearing, `${twice}\n## 調査のあとの質問\n${asked('').replace('Q2', 'Q3')}`);
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*: Q3 外部のシステム/);
+  // A hearing without the section: a 0.92 / 0.93 one (its own tables) passes, any other is told to add it.
+  fs.writeFileSync(hearing, '# 最初のヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバー\n');
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /has no 「## 調査のあとの質問」/);
+  fs.writeFileSync(hearing, '# 最初のヒアリング\n\n## 外部のシステム\n\n| 相手 | 何に使うか | 検証環境 | 仕様書・型定義 | 呼ぶと取り消せないか |\n|---|---|---|---|---|\n');
+  assert.equal(hearingQuestions(fs.readFileSync(hearing, 'utf8')), null);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  fs.writeFileSync(hearing, template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('推奨どおり：段階3'));
   assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(approve(root, 'design', quietly).code, 0);
   const approvals = JSON.parse(fs.readFileSync(path.join(root, 'migration/approvals.json'), 'utf8'));
@@ -1062,7 +1093,21 @@ test('the old system cannot run: asked at setup, every scenario read from the co
   const report = fs.readFileSync(fin.file, 'utf8');
   assert.match(report, /元のシステム：動かせない。\*\*すべてのシナリオは、元のプログラムを読んで書き/);
   assert.doesNotMatch(fin.problems.join('\n'), /ログインの扱い|no run on the old system/);
-  // SSO named in the hearing: the design says how the tests sign in, and how that stays off in production.
+  // SSO in the answer to a sign-in question after the survey (a recommendation alone does not count).
+  const signIn = (answer) => `# ヒアリング\n\n## 調査のあとの質問\n\n### Q1 ログイン：社員の画面\n\n- **分類**：ログイン\n- **質問**：テスト用のアカウントはありますか。\n- **根拠**：\`old/login.php\`\n- **推奨**：SSO のテスト用テナント\n- **理由**：\n- **答え**：${answer}\n`;
+  write(root, 'migration/survey/hearing.md', signIn('（未回答）'));
+  assert.doesNotMatch(finish(root).problems.join('\n'), /lists no way/);
+  write(root, 'migration/survey/hearing.md', signIn('Entra ID の SSO。テスト用テナントはない'));
+  assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in, but design\.md 「ログインの扱い」 lists no way/);
+  // The method the code showed (根拠) counts even when the answer only takes the recommendation.
+  write(root, 'migration/survey/hearing.md', signIn('推奨どおり：役割ごとのテスト用アカウント').replace('`old/login.php`', '`old/login.php`（Entra ID の SAML）').replace('SSO のテスト用テナント', '役割ごとのテスト用アカウント'));
+  assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in/);
+  // A 分類 left out still counts by its heading; names inside other words do not.
+  write(root, 'migration/survey/hearing.md', signIn('推奨どおり').replace('- **分類**：ログイン\n', '').replace('`old/login.php`', '`old/login.php`（Okta）'));
+  assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in/);
+  write(root, 'migration/survey/hearing.md', signIn('推奨どおり').replace('`old/login.php`', '`app/Models/UserAssociation.php`、`idp_map.php`（ID とパスワードのみ）'));
+  assert.doesNotMatch(finish(root).problems.join('\n'), /lists no way/);
+  // SSO named in a 0.92 / 0.93 hearing: the design says how the tests sign in, and how that stays off in production.
   write(root, 'migration/survey/hearing.md', '# 最初のヒアリング\n\n## ログイン\n\n| 方式 | どの画面・誰が使うか | テスト用のアカウント | 備考 |\n|---|---|---|---|\n| SSO（Entra ID） | 全画面・社員 | ない | |\n');
   assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in, but design\.md 「ログインの扱い」 lists no way/);
   const design = fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8');

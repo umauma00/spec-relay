@@ -39,9 +39,26 @@ Japanese Gherkin).
 ## Survey
 
 - Read `migration/survey/hearing.md` and `oldSystem` in `migration/kit.json`
-  first: what the person said about running the old system, its outside
-  systems, how users sign in and what cannot be read. Write in your files
-  where the code agrees with it and where it does not.
+  first: what the person said about running the old system (and, once
+  answered, the questions after the survey). Write in your files where the
+  code agrees with it and where it does not.
+- The person is asked once, after the survey, so collect the questions:
+  in a part file, list under 「## 人に聞くこと」 what the code could not
+  settle, each with its evidence path and the answer the code suggests
+  (outside systems: test environment, whether a call can be undone; sign-in
+  method and where test accounts could come from; code you cannot read;
+  screens or jobs that look unused; how the old system starts). Never turn
+  into a question what the code shows: write it as a fact with its path.
+- When a task gives you 「調査のあとの質問」 of hearing.md: one `###`
+  heading per question (`### Q<n> <分類>：<what it is about>`), then the
+  lines 分類, 質問, 根拠, 推奨, 理由 and 答え （未回答） in the template's shape;
+  one question per outside system; a call that cannot be undone is always
+  recommended level 4; for sign-in, name the method the code shows in 根拠 in
+  plain words (ID とパスワード, SSO with Entra ID, Windows 統合認証), and never
+  name a method the system does not use (write 「ID とパスワードのみ」, not
+  「SSO は使っていない」): the kit's finish reads those words. When
+  hearing.md has no such section, append it from the kit's template first. Merge the same question from several part files into
+  one, delete the （例） question, and never write an answer.
 - Entry points are every place a user or another system touches the old
   system: pages and routes, forms posted to, API handlers, scheduled jobs
   (cron, Task Scheduler, framework schedulers), mail and file readers, reports
@@ -108,8 +125,8 @@ or `tests/bdd/steps/common.mjs` only when the task gives them to you.
   the kit's `gaps` then leaves it to a person instead of asking for a run.
 - What you cannot read is a guess, and says so: when an expected result
   depends on code you cannot see (an outside API's own calculation, a DLL or
-  jar without source, a stored procedure not in the repository; survey/
-  hearing.md 中身を読めないもの), tag the scenario `@推定` and write under
+  jar without source, a stored procedure not in the repository; the
+  中身を読めないもの answers of survey/hearing.md), tag the scenario `@推定` and write under
   its name what was guessed and from what (a contract, a manual, the
   screen). `@推定` and `@元で未確認` always have that description; `gaps`
   lists one without it.
