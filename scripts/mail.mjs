@@ -15,6 +15,7 @@ const decoderFor = (charset) => {
 // else UTF-8 when it is valid, else Shift_JIS.
 function rawHeader(value) {
   const text = String(value);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: detects ESC (ISO-2022-JP) and raw 8-bit header bytes.
   if (!/[\x1b\x80-\xff]/.test(text)) return text;
   const bytes = Buffer.from(text, 'latin1');
   if (text.includes('\x1b')) return new TextDecoder('iso-2022-jp').decode(bytes);

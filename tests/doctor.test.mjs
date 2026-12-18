@@ -382,6 +382,7 @@ test('the text report: one line per check and the fix under each problem', async
 test('--json is ASCII only and bad options are usage errors', async () => {
   const dir = tempDir();
   const { text } = await doctor(['--target', dir, '--json', '--lang', 'ja'], machine(dir));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: verifies JSON output stays strictly ASCII.
   assert.match(text, /^[\x00-\x7f]*$/);
   assert.match(JSON.parse(text).checks[0].message, /Node\.js/);
   assert.equal((await doctor(['--client', 'jetbrains'])).code, 2);

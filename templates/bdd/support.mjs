@@ -281,6 +281,7 @@ export const test = base.extend({
         title: info.title,
         tags: $bddContext.tags,
         status,
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI escape sequences from error messages.
         error: clip(String(error ?? '').replace(/\u001b\[[0-9;]*m/g, ''), 2000),
         failedStep,
         durationMs: info.duration,

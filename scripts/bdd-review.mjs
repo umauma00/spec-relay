@@ -25,8 +25,8 @@ const MANY_SCENARIOS = 40;
 const BIG_BYTES = 15 * 1024 * 1024;
 const KIND = { Context: ['前提', 'はじめの状態'], Action: ['操作', '利用者がすること'], Outcome: ['結果', 'こうなる'] };
 
-// A step's words, with 「quoted」 values and <slots> marked.
-const words = (text) => esc(text).replace(/「([^」]+)」/g, '「<q>$1</q>」').replace(/&lt;([^&]+?)&gt;/g, '<span class="slot">$1</span>');
+// A step's words, with 「quoted」 values and <slots> marked (including escaped apostrophes).
+const words = (text) => esc(text).replace(/「([^」]+)」/g, '「<q>$1</q>」').replace(/&lt;((?:[^&]|&#39;)+?)&gt;/g, '<span class="slot">$1</span>');
 const stamp = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 // What the page says about where a scenario stands on the old system.

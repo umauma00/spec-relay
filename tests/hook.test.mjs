@@ -125,6 +125,7 @@ test('writesRecord reads the usual ways to write a file', () => {
 test('main prints an ASCII deny, nothing otherwise, and survives bad input', () => {
   const dir = on();
   const out = main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'migration/kit.json' } }));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: verifies hook output stays strictly ASCII.
   assert.match(out, /^[\x00-\x7f]+$/);
   assert.equal(JSON.parse(out).permissionDecision, 'deny');
   assert.equal(main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'migration/plan.md' } })), '');

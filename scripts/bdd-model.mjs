@@ -386,6 +386,7 @@ export const readAgreed = (root, id) => readJson(agreedFile(root, id));
 // The tests/bdd/ files a review page's evidence came from (written with the page).
 export const pageLockFile = (root, id, lock) => path.join(reviewDir(root, id), 'pages', `${safeName(String(lock))}.json`);
 // A name that is safe as one file or folder name on Windows too.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Windows forbids ASCII control characters in file names.
 export const safeName = (text) => String(text).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^\.+/, '_').slice(0, 120) || '_';
 
 // Every answer file of a feature, oldest first.

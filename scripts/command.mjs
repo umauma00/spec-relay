@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { envValue } from './util.mjs';
 
 /**
@@ -57,7 +58,9 @@ export function runCommand(launch, args, options = {}, hint = '') {
   const base = /** @type {import('node:child_process').SpawnSyncOptionsWithStringEncoding} */ ({ encoding: 'utf8', windowsHide: true, ...options, shell: false });
   const instead = hint ? ` Install it with "${hint}".` : '';
   if (launch.batch) {
-    if (/^\\\\/.test(path.resolve(String(options.cwd ?? process.cwd())))) {
+    const rawCwd = options.cwd ?? process.cwd();
+    const cwd = typeof rawCwd === 'string' ? rawCwd : fileURLToPath(rawCwd);
+    if (/^\\\\/.test(path.resolve(cwd))) {
       return /** @type {any} */ ({ status: null, stdout: '', stderr: '', error: new Error(`cmd.exe cannot run ${launch.batch} in a network (UNC) folder.${instead} Or work from a drive letter.`) });
     }
     const unsafe = /[%^&!"<>|]/.test(launch.batch) ? launch.batch : args.find((arg) => !SAFE_BATCH_ARG.test(arg));

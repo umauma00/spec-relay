@@ -214,6 +214,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
   const keep = (scn, kind, name, item, what) => {
     if (!scn) { note(`${name}: ${what} came while no scenario was running (before the first, or between two); it is not in any scenario's record`); return; }
     if (scn !== current) note(`${name}: ${what} came after ${scn.scenario ?? 'its scenario'} ended; it is not in its record (the system sends it late: wait for it in a step)`);
+    // biome-ignore lint/suspicious/noAssignInExpressions: initializes the record bucket list on first use.
     const list = (scn[kind][name] ??= []);
     if (list.length < 200) list.push(item); else scn.cut = true;
   };
@@ -249,6 +250,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
           const item = { method: call.method, path: call.path, ...(call.query ? { query: call.query } : {}), ...(bytes.length ? { body: clip(bytes.toString('utf8')), contentType, bodyHash: call.bodyHash } : {}), status: 0, answeredBy: '' };
           keep(scn, 'calls', dep.name, item, `${call.method} ${call.path}${call.query}`);
           const seqKey = `${dep.name} ${call.method} ${call.path} ${sortedQuery(call.query)} ${call.bodyHash}`;
+          // biome-ignore lint/suspicious/noAssignInExpressions: increments and returns the per-request sequence counter.
           const seq = scn ? (scn.seq[seqKey] = (scn.seq[seqKey] ?? -1) + 1) : 0;
           const set = scn?.replies.find((r) => r.name === dep.name && ruleFits(r.rule, call, scenario));
           const rules = feature ? rulesOf(dep.name, feature) : { own: [], shared: [], recorded: [] };

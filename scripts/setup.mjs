@@ -154,6 +154,12 @@ export function plan(opts) {
   for (const rel of listFiles(path.join(KIT_ROOT, 'templates', 'migration'))) add(`migration/${rel}`);
   for (const rel of listFiles(path.join(KIT_ROOT, 'templates', 'bdd')).filter((r) => !r.startsWith('node_modules/'))) add(`tests/bdd/${rel}`);
   const notes = [];
+  const ignore = path.join(opts.target, 'migration', '.gitignore');
+  if (fs.existsSync(ignore)) {
+    try {
+      if (!fs.readFileSync(ignore, 'utf8').includes('.local/')) notes.push('migration/.gitignore will have .local/ and .work/ appended');
+    } catch { /* reported when applied */ }
+  }
   if (fs.existsSync(path.join(opts.target, 'openspec', 'config.yaml'))) notes.push('openspec/ from spec-relay 0.x is here. This kit does not read it and changes nothing in it; see docs/UPGRADING.md of the kit.');
   if (config.sourceRoot !== '.' && !fs.existsSync(path.join(opts.target, config.sourceRoot))) notes.push(`the source root ${config.sourceRoot}/ does not exist`);
   return { config, create, keep, notes };

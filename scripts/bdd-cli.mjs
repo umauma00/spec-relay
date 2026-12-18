@@ -2,7 +2,6 @@
 // bdd.mjs (questions, approvals, status, finish) and bdd-run.mjs (running
 // the scenarios); bdd.mjs loads this file only when it is run directly.
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { stopAllOnSignal } from './run.mjs';
 import { differenceLines } from './bdd-trail.mjs';
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
@@ -35,7 +34,7 @@ export async function main(argv) {
   }
   if (command === 'review') {
     if (!rest[0]) { say(['review needs the id of a feature']); return 2; }
-    const { renderReview } = await import(pathToFileURL(path.join(KIT, 'scripts', 'bdd-review.mjs')).href);
+    const { renderReview } = await import('./bdd-review.mjs');
     const r = renderReview(root, rest[0], opts);
     if (r.problems?.length) say(r.problems);
     if (r.file) console.log(`Wrote ${posix(path.relative(root, r.file))} (${Math.round(r.bytes / 1024)} KB). Send it to the reviewers (a shared folder or Teams; mail often drops .html files), then take their answers in with \`bdd.mjs import\`.`);
@@ -87,7 +86,7 @@ export async function main(argv) {
       console.log(`${f.id}: every entry point that is an address was reached on the old system, and every 結果 step checks something.`);
       return 0;
     }
-    const { renderCompare } = await import(pathToFileURL(path.join(KIT, 'scripts', 'bdd-compare.mjs')).href);
+    const { renderCompare } = await import('./bdd-compare.mjs');
     const r = renderCompare(root, f.id, opts);
     if (r.problems?.length) { say(r.problems); return r.code; }
     const lines = differenceLines(r.compared);

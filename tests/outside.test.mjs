@@ -102,6 +102,7 @@ test('a run\'s outside systems: replies, calls, 501 for what nothing answers, SM
       const steps = ['EHLO t', 'AUTH LOGIN', 'dXNlcg==', 'cGFzcw==', 'MAIL FROM:<shop@example.com>', 'RCPT TO:<member@example.com>', 'DATA', 'To: member@example.com\r\nSubject: =?UTF-8?B?44GC?=\r\n\r\n..dot\r\nok\r\n.', 'QUIT'];
       const s = net.connect(smtpPort, '127.0.0.1');
       let buf = '';
+      // biome-ignore lint/suspicious/noAssignInExpressions: loops while complete SMTP reply lines remain in the buffer.
       s.on('data', (d) => { buf += d; let m; while ((m = buf.match(/^\d{3} .*\r\n/m))) { buf = buf.slice(m.index + m[0].length); const next = steps.shift(); if (next === undefined) { s.end(); return; } s.write(`${next}\r\n`); } });
       s.on('close', resolve); s.on('error', reject);
     });

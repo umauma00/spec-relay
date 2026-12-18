@@ -630,7 +630,7 @@ export function ruleProblems(questions, where, rules = recommendationRules()) {
   return problems;
 }
 // The template as copied, of this kit or another: nothing filled in yet.
-export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return rows?.every((r) => !r.behaviour && !r.evidence && !r.searched); };
+export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return Boolean(rows?.every((r) => !r.behaviour && !r.evidence && !r.searched)); };
 export function runtimeProblems(root, questions = []) {
   const rows = runtimeRows(root);
   if (rows === null) return [`${RUNTIME} is missing: copy it from the kit's template (templates/migration/survey/runtime.md) and fill it in from the code`];
@@ -897,8 +897,14 @@ export function status(root) {
   return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting };
 }
 
+// Re-exported through a dynamic import to avoid a static cycle with bdd-cli.mjs.
+export async function main(argv) {
+  const { main: runCli } = await import('./bdd-cli.mjs');
+  return runCli(argv);
+}
+
 // The command line (scripts/bdd-cli.mjs) is loaded only when run directly,
 // so importing this file never pulls it in.
 if (invokedDirectly(import.meta.url)) {
-  import('./bdd-cli.mjs').then(({ main }) => main(process.argv.slice(2))).then((code) => { process.exitCode = code; }, (error) => { console.error(error?.stack ?? String(error)); process.exitCode = 2; });
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => { console.error(error?.stack ?? String(error)); process.exitCode = 2; });
 }

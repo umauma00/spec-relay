@@ -179,9 +179,14 @@ test('bad usage exits 2 and names the problem', () => {
 test('notes: files of spec-relay 0.x, and a source root that is not there', () => {
   const dir = tempDir();
   write(dir, 'openspec/config.yaml', 'schema: spec-driven\n');
+  write(dir, 'migration/.gitignore', 'runs/.work/\n');
   const p = plan(parseArgs(['--target', dir, ...BASE, '--source-root', 'legacy']));
   assert.ok(p.notes.some((n) => /spec-relay 0\.x/.test(n)));
   assert.ok(p.notes.some((n) => /legacy\/ does not exist/.test(n)));
+  assert.ok(p.notes.some((n) => /migration\/\.gitignore will have \.local\/ and \.work\/ appended/.test(n)));
+  write(dir, 'migration/.gitignore', 'runs/.work/\n.local/\n');
+  const p2 = plan(parseArgs(['--target', dir, ...BASE, '--source-root', 'legacy']));
+  assert.ok(!p2.notes.some((n) => /migration\/\.gitignore/.test(n)));
 });
 
 test('a hand-edited kit.json: odd model and effort values read as session or the default', () => {

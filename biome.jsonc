@@ -13,19 +13,16 @@
       "tests/helpers.mjs",
       "com.github.copilot/**/*.mjs",
       "templates/bdd/*.mjs",
-      "templates/bdd/*.cjs"
+      "templates/bdd/*.cjs",
+      "templates/bdd/adapters/*.mjs"
     ]
   },
   "linter": {
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "suspicious": {
-        // Matching control characters is the point (ASCII-only hook output,
-        // mail headers, trail text).
-        "noControlCharactersInRegex": "off",
-        // The while ((m = re.exec(...))) idiom, used on purpose.
-        "noAssignInExpressions": "off"
+      "correctness": {
+        "noUndeclaredVariables": "error"
       }
     }
   }
