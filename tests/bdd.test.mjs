@@ -568,7 +568,7 @@ test('status follows plan.md: features not written yet, each step, and what come
   approve(root, 'design', quietly);
   st = status(root);
   assert.deepEqual(st.rows.map((r) => [r.id, r.written, r.next]), [
-    ['ORD', true, 'check the scenarios against the code (checker), then run on the old system until every scenario passes'],
+    ['ORD', true, 'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes'],
     ['EXP', false, 'write the scenarios'],
   ]);
   assert.equal(st.next, 'ORD');
@@ -579,7 +579,7 @@ test('status follows plan.md: features not written yet, each step, and what come
   take(root, answers(root, '佐藤', allKeep));
   assert.equal(status(root).rows[0].next, 'agree');
   agree(root, 'ORD', quietly);
-  assert.equal(status(root).rows[0].next, 'implement, then run on the new system');
+  assert.equal(status(root).rows[0].next, 'implement, run on the new system, then review the new code (reviewer)');
   fakeRun(root, 'new');
   st = status(root);
   assert.equal(st.rows[0].next, 'done');

@@ -133,7 +133,7 @@ function shellDirs(cwd, command) {
 }
 
 // The orchestrator may itself run as a subagent of the default agent; it keeps
-// its rights. Every other subagent (the kit's analyst, checker and implementer,
+// its rights. Every other subagent (the kit's analyst, checker, reviewer and implementer,
 // or any other) does not.
 const isSubagent = (payload) => {
   const type = String(payload.agentType ?? payload.agent_type ?? payload.agentName ?? payload.agent_name ?? '');
