@@ -9,7 +9,11 @@
 import path from 'node:path';
 
 // The SDK was renamed (@github/copilot-sdk -> @microsoft/copilot-sdk, SDK 2); the host provides one of them.
-const sdk = await import('@microsoft/copilot-sdk/extension').catch(() => import('@github/copilot-sdk/extension'));
+// Only a missing new name falls back; any other error of the new SDK is shown as it is.
+const sdk = await import('@microsoft/copilot-sdk/extension').catch((error) => {
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND' || !String(error.message).includes('@microsoft/copilot-sdk')) throw error;
+  return import('@github/copilot-sdk/extension').catch((old) => { throw new AggregateError([error, old], 'spec-relay canvas: neither @microsoft/copilot-sdk nor @github/copilot-sdk is available from this Copilot'); });
+});
 const { joinSession, createCanvas, CanvasError } = sdk;
 const { startServer, state, VIEWS } = await import(new URL('../../../scripts/canvas.mjs', import.meta.url));
 const { findRoot } = await import(new URL('../../../scripts/config.mjs', import.meta.url));

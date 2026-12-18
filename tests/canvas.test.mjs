@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { register } from 'node:module';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -35,6 +36,17 @@ function raw(url, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
+// A request line as it is, for targets fetch and http.request would not send.
+function rawLine(port, target) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(Number(port), '127.0.0.1', () => socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+    let text = '';
+    socket.on('data', (c) => { text += c; });
+    socket.on('end', () => resolve(text));
+    socket.on('error', reject);
+  });
+}
+
 test('the questions page shows each question with its evidence and recommendation, escaped, and answers only the open ones', () => {
   const dir = repo();
   const qs = questions(dir);
@@ -60,10 +72,10 @@ test('the questions page shows each question with its evidence and recommendatio
   assert.equal(r.count, 2);
   assert.match(r.prompt, /^\[canvas\] 調査のあとの質問に、本人が canvas で答えました/);
   assert.match(r.prompt, /調査の承認ではなく/);
-  assert.match(r.prompt, /^- Q1（hearing\.md「調査のあとの質問」の 1 番目）：推奨どおり（推奨の中身は hearing\.md から写す）$/m);
-  assert.match(r.prompt, /^- Q2（hearing\.md「調査のあとの質問」の 2 番目）：本人のことば：管理者は ない$/m);
+  assert.match(r.prompt, /^- Q1（hearing\.md「調査のあとの質問」の、（例）を除いて 1 番目）：推奨どおり（推奨の中身は hearing\.md から写す）$/m);
+  assert.match(r.prompt, /^- Q2（hearing\.md「調査のあとの質問」の、（例）を除いて 2 番目）：本人のことば：管理者は ない$/m);
   assert.doesNotMatch(r.prompt, /Q3|Q9|段階4|外部のシステム：その1/, 'no text from the file but the short name');
-  assert.match(answersPrompt(dir, [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'unknown', text: '' }]).prompt, /Q2（[^）]+）：分からない$/m);
+  assert.match(answersPrompt(dir, [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'unknown', text: '' }]).prompt, /Q2（[^：]+）：分からない$/m);
   assert.equal(answersPrompt(dir, [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'other', text: ' ' }]).ok, false, 'an empty answer is no answer');
   // A question without a recommendation cannot be answered 「推奨どおり」.
   write(dir, 'migration/survey/hearing.md', fs.readFileSync(path.join(dir, 'migration/survey/hearing.md'), 'utf8').replace('- **推奨**：役割ごとのシード', '- **推奨**：'));
@@ -106,15 +118,15 @@ test('the server answers only its own host, token and page, and passes answers t
     assert.equal((await (await fetch(`${base}/state?view=progress`, { headers: { 'x-spec-relay': '1' } })).json()).go, null);
     // Answers: the page's header and Origin only.
     // A request target that new URL() would throw on does not stop the server.
-    assert.equal((await raw(url.replace(/\/questions$/, '/%'), { headers: { host: new URL(url).host } })).status, 404);
-    assert.equal((await raw(`http://127.0.0.1:${new URL(url).port}/`, { headers: { host: new URL(url).host } })).status, 404);
+    for (const target of ['//', '*', 'http://[/']) assert.match(await rawLine(new URL(url).port, target), /^HTTP\/1\.1 (404|400)/, target);
+    assert.equal((await fetch(url)).status, 200, 'still serving');
     const body = JSON.stringify({ answers: [{ index: 0, heading: 'Q1 外部のシステム：その1', choice: 'recommended' }] });
     assert.equal((await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status, 403);
     assert.equal((await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1', origin: 'http://evil.example' }, body })).status, 403);
     const ok = await (await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body })).json();
-    assert.deepEqual(ok, { ok: true, count: 1 });
+    assert.deepEqual(ok, { ok: true, count: 1, accepted: [0] });
     assert.equal(asked.length, 1);
-    assert.match(asked[0].prompt, /Q1（[^）]+）：推奨どおり/);
+    assert.match(asked[0].prompt, /Q1（[^：]+）：推奨どおり/);
     assert.match(asked[0].displayPrompt, /1 件/);
     // A file change shows as a new version; the canvas wrote nothing.
     const before = fs.readFileSync(path.join(dir, 'migration/survey/hearing.md'), 'utf8');
@@ -161,7 +173,7 @@ export async function joinSession(config) { globalThis.__canvas = { config }; re
     const base = b.url.replace(/\/questions$/, '');
     await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'recommended' }] }) });
     assert.equal(sent.at(-1).mode, 'enqueue');
-    assert.match(sent.at(-1).prompt, /^\[canvas\] [\s\S]*Q2（[^）]+）：推奨どおり/);
+    assert.match(sent.at(-1).prompt, /^\[canvas\] [\s\S]*Q2（[^：]+）：推奨どおり/);
     // A session started in a subfolder finds the repository above it.
     fs.mkdirSync(path.join(dir, 'src', 'deep'), { recursive: true });
     const d = await canvas.open({ instanceId: 'i4', input: {}, workingDirectory: path.join(dir, 'src', 'deep'), session });
