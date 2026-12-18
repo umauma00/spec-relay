@@ -136,7 +136,7 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 
 ## 元のシステムを動かせるか
 
-導入のときに最初に聞き、`migration/kit.json` の `oldSystem` に残します（`setup.mjs --old-system`）。詳しい答えは `migration/survey/hearing.md` に書きます。`unknown` のままでは調査を承認できません。
+導入のときに聞き、`migration/kit.json` の `oldSystem` に残します（`setup.mjs --old-system`）。テスト用の写しの用意には日数がかかることが多いので、導入で聞くのはこれと設定の確認の2つだけです。詳しい答えは `migration/survey/hearing.md` に書きます。導入のときは「分からない」（`unknown`）でもかまいませんが、調査を承認するまでに決めます（調査のあとの質問で聞き直します）。
 
 | 答え | 進め方 |
 |---|---|

@@ -155,46 +155,57 @@ of a feature starts only after its agreement.
    check reported `trial` as `warn`, and go to the step `bdd.mjs status` names.
    When the check says `bdd-tools` is not installed (common right after a
    clone), run setup again as in item 4; it keeps the saved settings.
-3. Otherwise ask, one question at a time (see Asking the person), first
-   **the hearing**, because the answers change how the whole migration runs:
-   - whether a test copy of the old system can run (never production):
+3. Otherwise ask **two questions only**, one at a time (see Asking the person).
+   Everything else (outside systems, sign-in and test accounts, code that
+   cannot be read, unused features, the order) is asked after the survey,
+   when the code gives the evidence and a recommendation (survey step 5):
+   never ask it now, even when the code you glanced at suggests it.
+   - **The settings, in one question.** First read the repository's top
+     folders and build files to detect the source language and framework.
+     Then show every setting with the value you recommend: the source
+     language and framework (detected), the source root (detected), the
+     target language (the person's words; when they have not named it, this
+     is the one setting to ask on its own first), the target root (a new
+     folder named after the target language, such as `java/`), the language
+     of the documents and scenarios (the person's; the review page is
+     Japanese), how many subagents may run at once, and which model they run
+     on (`session`, the model of this session; the checker may get another
+     for a second opinion). For the number at once, recommend the limit of
+     the person's Copilot plan when they said it (2 on Free, 4 on Pro or
+     Pro+, 8 on Max, 16 on Business, 32 on Enterprise or usage-based
+     billing), else 4 and the list. Say that setup then creates
+     `migration/` and `tests/bdd/` and installs the test tools there
+     (playwright-bdd and Playwright, with `npm ci`). Ask once:
+     「この設定で進める（推奨）」 or 「変えたい所がある」 (they write what to
+     change).
+   - **Whether a test copy of the old system can run** (never production):
      `runs` (yes, or one can be made), `partly` (some screens or jobs only),
-     `none` (it cannot run at all), `unknown`. Say what follows: with `none`
-     every scenario is written from the code only (`@元で未確認`) and agreed
-     on reading only, much weaker; recommend getting a copy running when
-     there is any way (a VM or container, a copy of the database with
-     personal data masked; the kit stands in for outside systems, the date
-     and sign-in, so those do not block it);
-   - which outside systems it calls (APIs, mail, file transfers), whether
-     each has a test environment and a contract, and which calls cannot be
-     undone;
-   - how users sign in (a login screen, Windows sign-in / AD, SSO or an
-     outside IdP such as Entra ID or Okta, none) and whether test accounts
-     exist per role;
-   - code whose behavior cannot be read (DLLs or jars without source, an
-     outside API's own logic, stored procedures not in the repository).
-   Then the source
-   language (propose what you detect), the target language, the source root,
-   the target root, the language of the documents and scenarios (default:
-   the person's language; the review page is Japanese), how many subagents may
-   run at once, and which model the subagents run on (default `session`, the
-   model of this session; the checker may get another model for a second
-   opinion). For the number at once, ask which Copilot plan they have and
-   recommend its limit (2 on Free, 4 on Pro or Pro+, 8 on Max, 16 on
-   Business, 32 on Enterprise or usage-based billing; 4 when they do not
-   know).
+     `none` (it cannot run at all), `unknown`. Say why it comes first:
+     getting a test copy ready often takes days, so they can start on it
+     while the survey runs, and `unknown` is fine for now (the survey goes
+     on; it must be settled before the survey is approved). Say what follows
+     from `none`: every scenario is written from the code only
+     (`@元で未確認`) and agreed on reading only, much weaker; recommend
+     getting a copy running when there is any way (a VM or container, a
+     copy of the database with personal data masked; the kit stands in for
+     outside systems, the date and sign-in, so those do not block it).
 4. Run `node "<kit>/scripts/setup.mjs" --target . --source-language "..."
    --target-language "..." --source-root "..." --target-root "..."
    --language ja --parallel <n> --subagent-model "<model>" --old-system
    <runs|partly|none|unknown>` (add
-   `--checker-model "<model>"` for a different checker) without `--apply`,
-   show the plan, and run it again with `--apply` after the person agrees. It
+   `--checker-model "<model>"` for a different checker) without `--apply`
+   and read its plan. The settings question already said what setup does
+   (it creates `migration/` and `tests/bdd/` and installs the test tools), so
+   when the plan holds no surprise (a `note`, a file it keeps), run it again
+   with `--apply` without asking; otherwise show the surprise and ask. It
    writes `migration/kit.json`, the templates under `migration/`, and
    `tests/bdd/` with the pinned playwright-bdd and Playwright (`npm ci`). It
    never overwrites a file that is already there. If it stops with a newer
-   kit, tell the person to update the kit. Then write the hearing's answers
-   into `migration/survey/hearing.md` yourself (one small file; "分からない"
-   where they do not know), and run the environment check again.
+   kit, tell the person to update the kit. Then write what they said about
+   running the old system into 「元のシステムを動かせるか」 of
+   `migration/survey/hearing.md` yourself ("分からない" where they do not
+   know; leave 「調査のあとの質問」 to the survey), and run the environment
+   check again.
 5. **Subagent trial** (once; again when the check reports `trial` as `warn`).
    Tell the person that three subagents will each write one small file, and
    that allowing file edits for `migration/`, `tests/bdd/` and the target root
@@ -232,6 +243,18 @@ so that they can answer in one step.
    and say that it is a guess; when nothing suggests anything, say so.
 4. A recommendation is never the answer: wait for theirs. Never present a
    choice the kit forbids (skipping the old run or the review).
+5. Never ask what the code answers. Ask only what the code could not settle
+   or only the person can know, and say what the code showed.
+6. **Many questions at once** (the questions after the survey). Show them
+   all in one message, numbered as in the file (Q1, Q2, ...), one or two
+   lines each: the question, your recommendation, and its reason with the
+   evidence path. Then ask once with the question tool:
+   「全部推奨どおりでよい（推奨）」, 「違うものがある（番号と答えを書く）」 or
+   「1問ずつ聞いてほしい」. Then ask only the questions the person named (or
+   each one, when they chose one by one), one at a time as in item 2. With
+   more than 20 questions, show and confirm them in groups by 分類 instead.
+   Write every answer in words into the file: 「推奨どおり：」 and the
+   recommendation when they took it; 「分からない」 with what the kit does then.
 
 ## Working in parallel
 
@@ -276,15 +299,23 @@ Goal: every entry point of the old system is known and belongs to one feature,
 and the person agrees with the map.
 
 Every survey task names `migration/survey/hearing.md` and kit.json's
-`oldSystem`: the analysts read them before the code.
+`oldSystem`: the analysts read them before the code. The person is not asked
+anything during steps 1 to 4: the questions wait for step 5, where they all
+come at once with the code's evidence.
 
 1. **Read the whole code first.** Split the source root into folder groups of
    similar size and start one analyst per group (at most `parallel`). Each
    writes `migration/.work/survey/<n>.md`: the entry points it found (table
    rows in the shape of `migration/survey/inventory.md`), the business areas
    and data it saw, outside systems it calls (dependencies.md shape), database
-   access and definitions (database.md shape), and business words
-   (glossary.md shape). Entry points include routes and pages, forms posted
+   access and definitions (database.md shape), business words
+   (glossary.md shape), and under 「## 人に聞くこと」 what the code could not
+   settle (each with its evidence path and the answer the code suggests): an
+   outside system's test environment and whether a call can be undone, the
+   sign-in method seen and where test accounts could come from (seed data,
+   fixtures), code it cannot read (classes, DLLs, jars or stored procedures
+   called but not in the repository), screens or jobs that look unused, and
+   how the old system starts (a Docker file, an install guide, a dump). Entry points include routes and pages, forms posted
    to, API handlers, scheduled jobs (cron, Task Scheduler, framework
    schedulers), mail or file readers, reports and printouts, and screens that
    need IE mode, ActiveX or a desktop client (listed too, marked as not
@@ -302,15 +333,34 @@ Every survey task names `migration/survey/hearing.md` and kit.json's
    one row per feature (`順番`, `ID`, `機能`, `コンテキスト`, `入口`), shared
    parts first, every inventory entry in exactly one 入口 cell. Delete the
    （例） rows.
-5. **Ask what only the person knows**, one question at a time, with your
-   recommendation: settle whether the old system can run (`bdd.mjs approve
-   survey` refuses while kit.json says `unknown`; record the answer with
-   `setup.mjs --old-system <answer> --apply`) and how (address, start, how
-   to reset its data; never production), which features are no longer used,
-   and the order. When the answer is `none` and the survey shows a way to
-   run it (a Docker file, an install guide, a database dump), recommend that
-   way once more before going on without it.
-6. **Review.** Give the person the paths of the survey files and plan.md and
+5. **Ask what only the person knows, at once.** One analyst writes the
+   「調査のあとの質問」 of `migration/survey/hearing.md` from the part files
+   (their 「人に聞くこと」), the survey files and plan.md: one question per
+   heading, in the template's shape (分類, 質問, 根拠, 推奨, 理由, 答え
+   （未回答））, the （例） question deleted. It covers, when they apply:
+   - **元のシステムの動かし方**: when kit.json says `unknown`, whether a test
+     copy can run (with the way the survey found: a Docker file, an install
+     guide, a database dump); when it runs, its address, how it starts and
+     how its data is reset (never production). When the answer was `none`
+     and the survey shows a way to run it, recommend that way once more.
+   - **外部のシステム**: one question per outside system of
+     dependencies.md: a test environment, a contract, whether a call can be
+     undone, and the level recommended (1 to 4; a call that cannot be undone
+     is always 4).
+   - **ログイン**: the method the code shows (as evidence, not a question),
+     and test accounts per role (recommend the seed data or fixtures the
+     survey found).
+   - **中身を読めないもの**: what the survey found, and whether there is more.
+   - **使っていない機能** and **順番**: features that look unused, and the
+     order of plan.md when it is not obvious.
+   Then ask them as in Asking the person item 6 and write the answers into
+   the file yourself. Record the old system's answer with `setup.mjs
+   --old-system <answer> --apply` (`bdd.mjs approve survey` refuses while
+   kit.json says `unknown` or a question has no answer). Answers that change
+   the survey (a feature not used any more, the order) go to an analyst task
+   that corrects the files.
+6. **Review**, right after the questions, so that one sitting settles both.
+   Give the person the paths of the survey files and plan.md and
    ask them to read them (the map, the entry points, the plan). Correct what
    they say through analyst tasks. When they approve in the chat, run
    `node "<kit>/scripts/bdd.mjs" approve survey`; if it lists problems (an
