@@ -26,11 +26,38 @@ test('plugin, marketplace and package versions match', () => {
 });
 
 test('the README states the current version and links every document', () => {
-  const readme = read('README.md');
+  // Strip HTML comments so commented-out lines or links cannot satisfy the checks.
+  const readme = read('README.md').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   const version = JSON.parse(read('package.json')).version;
-  assert.ok(readme.includes(`**状態：${version}**`), `README should state 状態：${version}`);
-  for (const file of fs.readdirSync(path.join(KIT_ROOT, 'docs')).filter((f) => f.endsWith('.md'))) {
-    assert.ok(readme.includes(`](docs/${file})`), `README should link docs/${file}`);
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(readme, new RegExp(`^> \\*\\*状態：${escapedVersion}\\*\\*`, 'm'), `README should state > **状態：${version}**`);
+
+  // Collect repo-relative docs/ targets, handling optional <...>, ./, #anchors and titles.
+  const docsLinks = (text) => {
+    const out = [];
+    for (const m of text.matchAll(/\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g)) {
+      const target = (m[1] ?? m[2]).trim().split('#')[0];
+      if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
+      const normalized = path.posix.normalize(target);
+      if (normalized.startsWith('docs/')) out.push(normalized);
+    }
+    return out;
+  };
+  // Walk docs/ recursively and keep regular .md files only.
+  const listDocsMarkdown = (dir, base = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listDocsMarkdown(full, base);
+    return entry.isFile() && entry.name.endsWith('.md') ? [`docs/${path.relative(base, full).split(path.sep).join('/')}`] : [];
+  });
+
+  const section = readme.match(/^##[ \t]+ドキュメント[ \t]*\n([\s\S]*?)(?=^##[ \t]+|(?![\s\S]))/m);
+  assert.ok(section, 'README should have a ## ドキュメント section');
+  const listed = new Set(docsLinks(section[1]));
+  for (const file of listDocsMarkdown(path.join(KIT_ROOT, 'docs'))) {
+    assert.ok(listed.has(file), `README ## ドキュメント should link ${file}`);
+  }
+  for (const link of new Set(docsLinks(readme))) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, link)), `README has broken link ${link}`);
   }
 });
 
