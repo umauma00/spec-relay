@@ -435,11 +435,15 @@ export function recordSeal(record) {
   const { sealed, ...rest } = record;
   return typeof sealed === 'string' && sealed === sha(JSON.stringify(rest), 64) ? 'sealed' : 'broken';
 }
-// The problem for one broken record, or null. `label` names it as the person
-// would find it (a path, or whose answers they are).
-export const recordProblem = (label, record) => (recordSeal(record) === 'broken'
-  ? `${label} was changed after the kit wrote it (its seal does not match): records are written only by bdd.mjs, so put it back as it was (git) or make it again with the command that wrote it; do not edit it by hand`
-  : null);
+// The problem for one broken or non-object record, or null. `label` names it as
+// the person would find it (a path, or whose answers they are).
+export const recordProblem = (label, record) => {
+  if (record === null || record === undefined) return null;
+  const seal = recordSeal(record);
+  if (seal === 'broken') return `${label} was changed after the kit wrote it (its seal does not match): records are written only by bdd.mjs, so put it back as it was (git) or make it again with the command that wrote it; do not edit it by hand`;
+  if (seal === null) return `${label} is not a record the kit wrote: put it back as it was (git) or make it again with the command that wrote it`;
+  return null;
+};
 
 const jsonFiles = (dir) => {
   try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.json')).map((e) => e.name).sort(); } catch { return []; }

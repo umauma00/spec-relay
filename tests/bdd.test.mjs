@@ -364,6 +364,77 @@ test('records are sealed: one changed after the kit wrote it is named and decide
   assert.match(status(root).problems.join('\n'), /migration\/review\/ORD\/agreed\.json is not the JSON the kit wrote/);
 });
 
+test('record seals refuse non-JSON or altered answers, tampered old screenshots, and non-object approvals or agreements', async () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  const oldPath = runFile(root, 'old', 'ORD');
+  const shot = path.join(runImages(root, 'old', 'ORD'), 'aaaa.jpg');
+  const sealedRun = sealRecord({ ...JSON.parse(fs.readFileSync(oldPath, 'utf8')), images: { 'aaaa.jpg': shaBytes(fs.readFileSync(shot)) } });
+  fs.writeFileSync(oldPath, JSON.stringify(sealedRun, null, 2));
+  take(root, answers(root, '佐藤', allKeep));
+
+  // Non-JSON answer file and sealed answer files with kind or feature altered are refused by agree().
+  const answersDir = path.join(root, 'migration/review/ORD/answers');
+  const answerPath = path.join(answersDir, fs.readdirSync(answersDir)[0]);
+  const answerText = fs.readFileSync(answerPath, 'utf8');
+  const answer = JSON.parse(answerText);
+  const badAnswerPath = path.join(answersDir, 'bad.json');
+  fs.writeFileSync(badAnswerPath, 'not json');
+  assert.match(agree(root, 'ORD', quietly).problems.join('\n'), /answers\/bad\.json is not the JSON the kit wrote/);
+  fs.rmSync(badAnswerPath);
+  for (const field of [{ kind: 'other' }, { feature: 'OTHER' }]) {
+    fs.writeFileSync(answerPath, JSON.stringify({ ...answer, ...field }, null, 2));
+    const refused = agree(root, 'ORD', quietly);
+    assert.equal(refused.code, 1);
+    assert.match(refused.problems.join('\n'), /answers\/.* was changed after the kit wrote it/);
+  }
+  fs.writeFileSync(answerPath, answerText);
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+
+  // Tampered or missing screenshots under runs/old/ stop both run new and agree().
+  fs.writeFileSync(shot, Buffer.from('tampered'));
+  assert.match(newRunProblems(root, ord(root), testsLock(root)).join('\n'), /migration\/runs\/old\/ORD\/aaaa\.jpg was changed after the run kept it/);
+  const blocked = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), quietly);
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.problems.join('\n'), /aaaa\.jpg was changed after the run kept it/);
+  assert.match(agree(root, 'ORD', quietly).problems.join('\n'), /aaaa\.jpg was changed after the run kept it/);
+  fs.rmSync(shot);
+  assert.match(newRunProblems(root, ord(root), testsLock(root)).join('\n'), /migration\/runs\/old\/ORD\/aaaa\.jpg is missing/);
+  fs.writeFileSync(shot, Buffer.from('fake jpeg'));
+
+  // Non-JSON or non-object runs/old/ and agreed.json are reported without crashing.
+  for (const [body, pattern] of [['not json', /is not the JSON the kit wrote/], ['null', /is not a record the kit wrote/], ['[]', /is not a record the kit wrote/]]) {
+    fs.writeFileSync(oldPath, body);
+    assert.match(newRunProblems(root, ord(root), testsLock(root)).join('\n'), pattern);
+    assert.match(agree(root, 'ORD', quietly).problems.join('\n'), pattern);
+  }
+  fs.writeFileSync(oldPath, JSON.stringify(sealedRun, null, 2));
+  const agreedPath = path.join(root, 'migration/review/ORD/agreed.json');
+  for (const [body, pattern] of [['not json', /is not the JSON the kit wrote/], ['null', /is not a record the kit wrote/], ['[]', /is not a record the kit wrote/]]) {
+    fs.writeFileSync(agreedPath, body);
+    assert.match(newRunProblems(root, ord(root), testsLock(root)).join('\n'), pattern);
+    const st = status(root);
+    assert.match(st.problems.join('\n'), pattern);
+    assert.equal(st.rows[0].agreed, 'seal broken');
+  }
+
+  // Non-object approvals.json (null / []) never crashes status() or approve(), and status clearly marks broken seals.
+  for (const body of ['null', '[]']) {
+    write(root, 'migration/approvals.json', body);
+    const st = status(root);
+    assert.equal(st.steps.survey.approved, false);
+    assert.equal(st.steps.survey.broken, true);
+    assert.match(st.problems.join('\n'), /migration\/approvals\.json is not a record the kit wrote/);
+    const app = approve(root, 'survey', quietly);
+    assert.equal(app.code, 1);
+    assert.match(app.problems.join('\n'), /migration\/approvals\.json is not a record the kit wrote/);
+  }
+  const cli = spawnSync(process.execPath, [path.join(KIT, 'scripts', 'bdd.mjs'), 'status', '--root', root], { encoding: 'utf8' });
+  assert.equal(cli.status, 1);
+  assert.match(cli.stdout, /survey: seal broken \(not trusted\)/);
+  assert.match(cli.stdout, /agreed seal broken/);
+});
+
 test('a run refuses what it cannot do before starting anything', async () => {
   const root = repo();
   assert.match((await run(root, 'old', parseArgs([]), quietly)).problems.join(), /--base is required/);

@@ -139,13 +139,15 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 キットの `templates/test-db/` に、製品ごとの例があります（Windows PowerShell 5.1 と PowerShell 7）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の値（データベース名、テーブルの作り方、初期データ、空にしない表）を書き換えます。パスはリポジトリの根からで、根は `git` で探します（新しいシステムのフォルダーに置いても同じ）。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。パスワードはファイルに書かず、環境変数に入れます。
 
-どの例も同じ安全設計です。名前が `_spec_relay` で終わること、印（`spec_relay_owner`）があることを、消す前に確かめます。印のない同名のデータベースに中身があれば、ほかの人のものとして何もせずに止まります。`-Recreate` は印のあるデータベースだけを消します。初期データと DDL のファイルに、ほかのデータベースへ移る文（`\c`・`USE`）やデータベース・スキーマごと消す文、クライアントの命令（sqlcmd の `:connect`、mysql の `source` など）、ファイルの中のトランザクションがあれば、実行前に止まります。残す表が空にする表を外部キーで指していれば、その表の名前を出して止まります。
+どの例も同じ安全設計です。名前が `_spec_relay` で終わること、印（`spec_relay_owner`）があることを、消す前に確かめます。印のない同名のデータベースに中身があれば、ほかの人のものとして何もせずに止まります。`-Recreate` は印のあるデータベースだけを消します。初期データと DDL のファイルに、ほかのデータベースへ移る文（`\c`・`USE`）やデータベース・スキーマごと消す文、権限やサーバー設定を変える文、クライアントの命令（sqlcmd の `:connect`、mysql の `source`・`connect`・`\r`・`\u` など）、ファイルの中のトランザクションがあれば、実行前に止まります。残す表が空にする表を外部キーで指していれば、その表の名前を出して止まります。
+
+ただし、SQL ファイルの静的検査は誤りや混入を早く見つけるための補助であり、敵対的な SQL に対する境界ではありません。DDL・初期データを実行するときは、対象の `_spec_relay` データベースだけに権限を絞った**最小権限の専用ユーザー**を使ってください（管理者や共有サーバー全体へ届くユーザーは使わない）。
 
 | 製品 | 例の場所と前提 | 接続（環境変数） | 戻し方と製品ごとの注意 |
 |---|---|---|---|
 | PostgreSQL 10 以上 | `templates/test-db/postgresql/`、`psql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 5432）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | UTF8 で作り、サーバーの既定が違えば止まります。印は `spec_relay` スキーマの表。空にする・初期データ・連番を1つのトランザクションで戻します |
-| SQL Server 2017 以上 | `templates/test-db/sqlserver/`、`sqlcmd`（Microsoft Command Line Utilities）が PATH にあること | `TEST_DB_SERVER`（例：`localhost\SQLEXPRESS`、`(localdb)\MSSQLLocalDB`、`localhost,1433`）。`TEST_DB_USER` があれば SQL 認証（`TEST_DB_PASSWORD` も要る）、なければ Windows 認証 | 照合順序 `Japanese_CI_AS`（`db-common.ps1` の `$Collation`）で作ります。SQL ファイルは UTF-8（SSMS の UTF-16 は上の手順で変換し、先頭の `USE [データベース]` は取り除きます）。印は `spec_relay` スキーマの表。外部キーがあると `TRUNCATE` できないので、制約とトリガーを止めて `DELETE` し、初期データのあと制約を確かめ直して戻します（もともと止まっていた制約・トリガーは止まったままに戻します）。ID 列は `DBCC CHECKIDENT` で採番を戻します。空にする・初期データ・採番・制約を1つのトランザクションで戻します。テンポラル表（システムバージョン管理）は名前を出して止まります（`$Keep` に入れるか別に扱います）。メモリ最適化表の採番と、シーケンス（`CREATE SEQUENCE`）は戻しません。`sqlcmd -C` で自己署名証明書を信頼するので、テスト用のサーバーにだけ向けてください |
-| MySQL 8.0 以上 | `templates/test-db/mysql/`、`mysql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 3306）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | `utf8mb4` で作ります。印は同じデータベースの表 `spec_relay_owner`。`set foreign_key_checks = 0;` のあと各テーブルを `TRUNCATE` します（`AUTO_INCREMENT` は最初に戻り、初期データが id を直に入れれば採番はその先へ進みます）。`TRUNCATE` と DDL は暗黙にコミットするので1つのトランザクションにはできません。途中で失敗したら、もう一度戻してください。テーブル作成の途中で失敗すると印のないまま残るので、直したらデータベースを人が消してやり直します。SQL ファイルは PowerShell のパイプを通さず、ファイルから直接クライアントに読ませます（パイプは日本語を `?` に変えることがあります） |
+| SQL Server 2017 以上 | `templates/test-db/sqlserver/`、`sqlcmd`（Microsoft Command Line Utilities）が PATH にあること | `TEST_DB_SERVER`（例：`localhost\SQLEXPRESS`、`(localdb)\MSSQLLocalDB`、`localhost,1433`）。`TEST_DB_USER` があれば SQL 認証（`TEST_DB_PASSWORD` も要る）、なければ Windows 認証 | 照合順序 `Japanese_CI_AS`（`db-common.ps1` の `$Collation`）で作ります。SQL ファイルは UTF-8（SSMS の UTF-16 は上の手順で変換し、先頭の `USE [データベース]` は取り除きます）。印は `spec_relay` スキーマの表。外部キーがあると `TRUNCATE` できないので、全テーブルの制約とトリガーを先に止めてから全テーブルを `DELETE` し、初期データのあと有効だった制約だけ制約単位で戻します（もともと止まっていた制約・トリガーは止まったまま、検証せずに戻します）。ID 列は `DBCC CHECKIDENT` で採番を戻します（`sys.identity_columns.last_value` が `NULL` の未挿入テーブルは `RESEED` しません）。空にする・初期データ・採番・制約を1つのトランザクションで戻します。`sqlcmd -i` は複数ファイルをカンマ区切りで渡すため、**パスにカンマ（`,`）を含められません**（例のスクリプトは事前に止まります）。複数ファイルの間には `GO` だけの一時ファイルを挟み、同じ接続・同じトランザクションのままバッチを分けます。テンポラル表（システムバージョン管理）は名前を出して止まります（`$Keep` に入れるか別に扱います）。メモリ最適化表の採番と、シーケンス（`CREATE SEQUENCE`）は戻しません。`sqlcmd -C` で自己署名証明書を信頼するので、テスト用のサーバーにだけ向けてください |
+| MySQL 8.0 以上 | `templates/test-db/mysql/`、`mysql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 3306）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | `utf8mb4` で作ります。印は同じデータベースの表 `spec_relay_owner`（`BASE TABLE` のみ）。`set foreign_key_checks = 0;` のあと各テーブルを `TRUNCATE` します（`AUTO_INCREMENT` は最初に戻り、初期データが id を直に入れれば採番はその先へ進みます）。`TRUNCATE` と DDL は暗黙にコミットするので1つのトランザクションにはできません。途中で失敗したら、もう一度戻してください。テーブル作成の途中で失敗すると印のないまま残るので、直したらデータベースを人が消してやり直します。SQL ファイルは PowerShell のパイプを通さず、ファイルから直接クライアントに読ませます（パイプは日本語を `?` に変えることがあります）。**`MYSQL_PWD` は同じ PC 上の他ユーザーやプロセスから参照されるリスクがあり、MySQL 公式でも非推奨です**（例のスクリプトは呼び出し中だけ一時設定し `finally` で復元・削除します）。共有環境やより安全な運用では、`mysql_config_editor` の `--login-path` やアクセス権を絞ったオプションファイルを使ってください |
 
 design.md の書き方の例：
 
@@ -174,7 +176,7 @@ $env:TEST_DB_HOST = 'localhost'; $env:TEST_DB_USER = 'root'; $env:TEST_DB_PASSWO
 node --test tests/kit.test.mjs
 ```
 
-このテストで確かめること：作る・戻す、日本語の初期データ、マイグレーション履歴の表が残ること、採番が初期データの続きになること（SQL Server は空の表の最初の値も）、残す表が空にする表を指すと止まること、`USE` を含む初期データが拒否されること、印のない同名データベースを消さずに止まること、`-Recreate`。実プロジェクトで使う前に、写したスクリプトを design.md の値に合わせ、まず捨ててよい名前のデータベースで同じことを確かめてください。うまくいかない所があれば、この文書の「まだ実機で確かめていないこと」を直す材料になります。
+このテストで確かめること：作る・戻す、日本語の初期データ、マイグレーション履歴の表が残ること、採番が初期データの続きになること（SQL Server は空の表の最初の値も）、親子外部キーのある表の戻し・無効制約と未信頼制約の保持・`GO` のない複数 DDL ファイルの分割（SQL Server）、残す表や別データベースの表が空にする表を指すと止まること（MySQL は別データベースからの参照も含む）、`USE` や条件付きコメント内 `USE` などの危ない SQL が拒否され文字列リテラル内の `\u` 等は誤検知しないこと、印のない同名データベースを消さずに止まること、`-Recreate`。実プロジェクトで使う前に、写したスクリプトを design.md の値に合わせ、まず捨ててよい名前のデータベースで同じことを確かめてください。うまくいかない所があれば、この文書の「まだ実機で確かめていないこと」を直す材料になります。
 
 ### ほかの製品
 

@@ -197,27 +197,32 @@ const OLD_SYSTEM_JA = { runs: '動かせる', partly: '一部だけ動かせる'
 // What keeps a feature from running on the new system: [] when it may run.
 export function newRunProblems(root, feature, lock) {
   const problems = [];
+  const agreedRel = `migration/review/${safeName(feature.id)}/agreed.json`;
+  const oldRel = `${RUNS_DIR}/old/${safeName(feature.id)}.json`;
+  const oldPrefix = `${RUNS_DIR}/old/`;
+  // Records changed after the kit wrote them (seals, screenshot hashes, or
+  // unreadable/non-object JSON) judge nothing: pull agreed.json and runs/old/
+  // problems directly from recordState.
+  const relevant = recordState(root, feature.id).problems.filter((p) => p.startsWith(`${agreedRel} `) || p.startsWith(oldPrefix));
   const agreed = readAgreed(root, feature.id);
-  if (!agreed) return [`${feature.id}: not agreed yet (bdd.mjs agree ${feature.id})`];
-  // Records changed after the kit wrote them (their seals no longer match)
-  // judge nothing: the agreement and the old run are checked before they count.
-  const agreedProblem = recordProblem(`migration/review/${safeName(feature.id)}/agreed.json`, agreed);
-  if (agreedProblem) problems.push(agreedProblem);
+  const agreedObj = agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
+  if (!agreedObj) return relevant.length ? relevant : [`${feature.id}: not agreed yet (bdd.mjs agree ${feature.id})`];
+  problems.push(...relevant);
+  const agreedScenarios = agreedObj.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : {};
   for (const s of feature.scenarios) {
-    if (agreed.scenarios?.[s.id] === undefined) problems.push(`${s.id}: added after the agreement; ask the reviewers about it first`);
-    else if (agreed.scenarios[s.id] !== s.hash) problems.push(`${s.id}: changed after the agreement; ask the reviewers about it again`);
+    if (agreedScenarios[s.id] === undefined) problems.push(`${s.id}: added after the agreement; ask the reviewers about it first`);
+    else if (agreedScenarios[s.id] !== s.hash) problems.push(`${s.id}: changed after the agreement; ask the reviewers about it again`);
   }
-  for (const id of Object.keys(agreed.scenarios ?? {})) if (!feature.scenarios.some((s) => s.id === id)) problems.push(`${id}: agreed, but no longer in ${feature.file}`);
+  for (const id of Object.keys(agreedScenarios)) if (!feature.scenarios.some((s) => s.id === id)) problems.push(`${id}: agreed, but no longer in ${feature.file}`);
   const old = readRun(root, 'old', feature.id);
-  const oldProblem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, old);
-  if (oldProblem) problems.push(oldProblem);
+  const oldObj = old && typeof old === 'object' && !Array.isArray(old) ? old : null;
   // A feature whose scenarios all stay off the old system has nothing to run there.
-  if (!old) { if (feature.scenarios.some((s) => !excludedOn(s, 'old'))) problems.push(`${feature.id}: no run on the old system`); }
+  if (!oldObj) { if (!problems.some((p) => p.startsWith(`${oldRel} `)) && feature.scenarios.some((s) => !excludedOn(s, 'old'))) problems.push(`${feature.id}: no run on the old system`); }
   else {
-    if (old.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the last run on the old system (${lockChanges(old.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`);
+    if (oldObj.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the last run on the old system (${lockChanges(oldObj.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`);
     for (const s of feature.scenarios) {
       if (excludedOn(s, 'old')) continue;
-      const r = old.scenarios?.[s.id];
+      const r = oldObj.scenarios?.[s.id];
       if (!r || r.hash !== s.hash || r.status !== 'passed') problems.push(`${s.id}: did not pass on the old system as it is now`);
     }
   }
@@ -474,8 +479,11 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
   const answers = readAnswers(root, id);
   const lock = testsLock(root, feature);
   const blocked = agreementProblems(root, feature, { answers, lock, acceptTestChanges: testsChangedAfterReview });
-  // The page records say which tests the reviewers saw; a changed one is not read.
-  blocked.push(...recordState(root, id).problems.filter((p) => p.includes('/pages/')));
+  // The page records, the answers and the old run (with its screenshots) all
+  // decide the agreement: a changed or unreadable one stops it.
+  for (const p of recordState(root, id).problems) {
+    if ((p.includes('/pages/') || p.includes('/answers/') || p.includes(`${RUNS_DIR}/old/`)) && !blocked.includes(p)) blocked.push(p);
+  }
   if (blocked.length) return { code: 1, problems: blocked };
   const state = answerState(feature, answers);
   const reviewers = [...new Set(Object.values(state).flatMap((s) => s.current.map((a) => a.reviewer)))].sort();
@@ -944,7 +952,12 @@ const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
   if (t === null) return [rel, null];
   return [rel, sha(rel === PLAN ? JSON.stringify(tableRows(t, /機能|features/i)) : t)];
 }));
-export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8')); } catch { return {}; } };
+export const readApprovals = (root) => {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch { return {}; }
+};
 
 // The tests run on databases the kit made for them, never on a shared one: design.md 「テスト用のデータベース」
 // names, for each system, a database whose name ends with _spec_relay (or says it uses none).
@@ -1055,13 +1068,18 @@ const LEGACY = 'before 0.99.0';
 const isKitTemplate = (root, rel) => {
   try { return readFile(root, rel) === fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { return false; }
 };
-// Whether an approval still holds: { approved, changed: [files changed since] }.
-// An approvals.json changed after the kit wrote it (its seal does not match)
-// approves nothing; status names the file.
+// Whether an approval still holds: { approved, changed: [files changed since], broken? }.
+// An approvals.json changed after the kit wrote it (its seal does not match,
+// or it is unreadable / not an object) approves nothing; status names the file.
 export function approvalState(root, step) {
-  const all = readApprovals(root);
+  const file = path.join(root, APPROVALS);
+  if (!fs.existsSync(file)) return { approved: false, changed: [] };
+  let all;
+  try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { approved: false, changed: [], broken: true }; }
+  const seal = recordSeal(all);
+  if (seal === null || seal === 'broken') return { approved: false, changed: [], broken: true };
   const a = all[step];
-  if (!a || recordSeal(all) === 'broken') return { approved: false, changed: [] };
+  if (!a || typeof a !== 'object' || Array.isArray(a) || !a.files || typeof a.files !== 'object' || Array.isArray(a.files)) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
   // A file a later kit's setup added, still its template (runtime.md after 0.99.0), changes nothing that was approved.
   const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
@@ -1121,7 +1139,12 @@ export function status(root) {
     const onOld = f.scenarios.filter((s) => !excludedOn(s, 'old'));
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
     const passed = (run, list) => list.filter((s) => run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed' && (!lock || run.lock === lock.hash)).length;
-    const agreedNow = Boolean(agreed) && recordSeal(agreed) !== 'broken' && f.scenarios.every((s) => agreed.scenarios?.[s.id] === s.hash) && Object.keys(agreed.scenarios ?? {}).length === f.scenarios.length;
+    const agreedExists = fs.existsSync(agreedFile(root, f.id));
+    const agreedSeal = agreedExists ? recordSeal(agreed) : null;
+    const agreedBroken = agreedExists && agreedSeal !== 'sealed' && agreedSeal !== 'legacy';
+    const agreedObj = !agreedBroken && agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
+    const agreedScenarios = agreedObj?.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : null;
+    const agreedNow = Boolean(agreedScenarios) && f.scenarios.every((s) => agreedScenarios[s.id] === s.hash) && Object.keys(agreedScenarios).length === f.scenarios.length;
     const done = Boolean(lock && check(root, f, lock).done);
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
@@ -1132,7 +1155,7 @@ export function status(root) {
     return {
       id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length,
       old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
-      agreed: agreedNow ? 'yes' : agreed ? 'changed since' : 'no',
+      agreed: agreedNow ? 'yes' : agreedBroken ? 'seal broken' : agreed ? 'changed since' : 'no',
       new: nw ? `${passed(nw, onNew)}/${onNew.length}` : '-', done, next,
     };
   };
@@ -1280,7 +1303,7 @@ export async function main(argv) {
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
     console.log(`old system: ${r.oldSystem}${r.oldSystem === 'unknown' ? ' (ask the person whether a test copy can run; setup.mjs --old-system)' : r.oldSystem === 'none' ? ' (every scenario is @元で未確認; agreed on reading only)' : ''}`);
-    for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : 'not approved'}`);
+    for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : a.broken ? 'seal broken (not trusted)' : 'not approved'}`);
     if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
     for (const x of r.rows) console.log(x.written ? `${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new} | next: ${x.next}${x.planned ? '' : ' (not in plan.md)'}` : `${x.id}  ${x.name}  | next: ${x.next}`);
     if (r.waiting.questions.length) console.log(`Questions waiting for the person: ${r.waiting.questions.join(', ')}${r.waiting.withoutRecommendation ? ` (${r.waiting.withoutRecommendation} without a recommendation)` : ''}; ask them together (the canvas's questions page, or one list in the chat)`);
