@@ -1,6 +1,6 @@
 # Windows で使う
 
-spec-relay は Windows を主な実行環境として扱います。GitHub Actions の `windows-latest`（PowerShell 7、Node.js 22 と 24）で毎回 `npm test` を実行し、PHP の見本の店を Edge で動かすシナリオの通しの試験もしています。実際の Copilot CLI・VS Code・Copilot app の画面からの確認はまだです。
+spec-relay は Windows を主な実行環境として扱います。GitHub Actions の `windows-latest`（PowerShell 7、Node.js 22・24・26）で毎回 `npm test` を実行し、PHP の見本の店を Edge で動かすシナリオの通しの試験もしています。実際の Copilot CLI・VS Code・Copilot app の画面からの確認はまだです。
 
 ## 用意するもの
 

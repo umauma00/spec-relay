@@ -4,7 +4,7 @@
   "description": "The scenarios of spec-relay: Japanese Gherkin in migration/features, run with playwright-bdd first against the old system, then, unchanged, against the new one, by the kit's bdd.mjs. Install with npm ci in this folder.",
   "type": "module",
   "devDependencies": {
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.66.1",
     "playwright-bdd": "9.2.1"
   }
 }

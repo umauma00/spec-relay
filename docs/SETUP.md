@@ -64,7 +64,7 @@ node "C:\path\to\spec-relay\scripts\setup.mjs" --target . --source-language "PHP
 | `--checker-model "<モデル>"` など | 役割ごとのモデル（`--analyst-model`・`--implementer-model` も） | `--subagent-model` と同じ |
 | `--hooks on` | フック（[TROUBLESHOOTING.md](TROUBLESHOOTING.md#フック試験中既定は無効)） | off |
 
-同時実行数の上限は Copilot の契約で違います（Copilot CLI のリファレンスでは Free 2、Pro 4、Max 8、Business 16、Enterprise と従量課金 32）。契約の上限にすると待ちが減り、同じ作業を同時に動かすだけなので AI Credits はほぼ変わりません。
+同時実行数の上限は Copilot の契約で違います（Copilot CLI のリファレンスでは Free 2、Pro・Pro+ 4、Max 8、Business 16、Enterprise と従量課金 32）。契約の上限にすると待ちが減り、同じ作業を同時に動かすだけなので AI Credits はほぼ変わりません。
 
 導入で置かれるもの：
 
