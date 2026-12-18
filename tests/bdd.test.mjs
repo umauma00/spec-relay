@@ -519,6 +519,11 @@ test('the survey is approved only when every entry point is in a feature, and a 
   assert.equal(approve(root, 'survey', quietly).code, 0);
   fs.writeFileSync(hearing, `\uFEFF${(template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('').replace('- **根拠**', '  - 答え：はい\n- **根拠**')).replace(/\n/g, '\r\n')}`);
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*Q2/);
+  // A section written twice, and an answer written again below its （未回答）: every question counts, the later answer wins.
+  const twice = template.replace(/### Q1 （例）[\s\S]*$/, '') + asked('（未回答）\n- **答え**：推奨どおり：段階3');
+  assert.equal(hearingQuestions(twice)[0].answer, '推奨どおり：段階3');
+  fs.writeFileSync(hearing, `${twice}\n## 調査のあとの質問\n${asked('').replace('Q2', 'Q3')}`);
+  assert.match(approve(root, 'survey', quietly).problems.join('\n'), /not answered yet .*: Q3 外部のシステム/);
   // A hearing without the section: a 0.92 / 0.93 one (its own tables) passes, any other is told to add it.
   fs.writeFileSync(hearing, '# 最初のヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバー\n');
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /has no 「## 調査のあとの質問」/);
@@ -1097,6 +1102,11 @@ test('the old system cannot run: asked at setup, every scenario read from the co
   // The method the code showed (根拠) counts even when the answer only takes the recommendation.
   write(root, 'migration/survey/hearing.md', signIn('推奨どおり：役割ごとのテスト用アカウント').replace('`old/login.php`', '`old/login.php`（Entra ID の SAML）').replace('SSO のテスト用テナント', '役割ごとのテスト用アカウント'));
   assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in/);
+  // A 分類 left out still counts by its heading; names inside other words do not.
+  write(root, 'migration/survey/hearing.md', signIn('推奨どおり').replace('- **分類**：ログイン\n', '').replace('`old/login.php`', '`old/login.php`（Okta）'));
+  assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in/);
+  write(root, 'migration/survey/hearing.md', signIn('推奨どおり').replace('`old/login.php`', '`app/Models/UserAssociation.php`、`idp_map.php`（ID とパスワードのみ）'));
+  assert.doesNotMatch(finish(root).problems.join('\n'), /lists no way/);
   // SSO named in a 0.92 / 0.93 hearing: the design says how the tests sign in, and how that stays off in production.
   write(root, 'migration/survey/hearing.md', '# 最初のヒアリング\n\n## ログイン\n\n| 方式 | どの画面・誰が使うか | テスト用のアカウント | 備考 |\n|---|---|---|---|\n| SSO（Entra ID） | 全画面・社員 | ない | |\n');
   assert.match(finish(root).problems.join('\n'), /names SSO, an outside IdP or Windows sign-in, but design\.md 「ログインの扱い」 lists no way/);

@@ -349,15 +349,16 @@ come at once with the code's evidence.
      it starts and how its data is reset (never production), and for
      `partly` what cannot run. When the person still cannot tell, recommend
      recording `none` now and switching with `setup.mjs --old-system runs
-     --apply` once a copy runs (docs/BDD.md 元のシステムを動かせるか). When the answer was `none`
-     and the survey shows a way to run it, recommend that way once more.
+     --apply` once a copy runs (docs/BDD.md 元のシステムを動かせるか).
+     When the answer was `none` and the survey shows a way to run it,
+     recommend that way once more.
    - **外部のシステム**: one question per outside system of
      dependencies.md: a test environment, a contract, whether a call can be
      undone, and the level recommended (1 to 4; a call that cannot be undone
      is always 4).
    - **ログイン**: the method the code shows, in 根拠 in plain words (ID と
-     パスワード, SSO with Entra ID, Windows 統合認証, ...; the kit's finish
-     reads it), and test accounts per role (recommend the seed data or fixtures the
+     パスワード, SSO with Entra ID, Windows 統合認証, ...; never the name of a
+     method it does not use, because the kit's finish reads those words), and test accounts per role (recommend the seed data or fixtures the
      survey found).
    - **中身を読めないもの**: what the survey found, and whether there is more.
    - **使っていない機能** and **順番**: features that look unused, and the

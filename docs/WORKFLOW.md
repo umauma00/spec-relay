@@ -33,7 +33,7 @@ flowchart TD
 
 | 工程 | だれが | 成果物 | 終わりの条件 |
 |---|---|---|---|
-| 0. 導入 | オーケストレーター | 人に聞くのは2つだけ（検出した設定をまとめて確認、元を動かせるか）。答えを `migration/kit.json` と `migration/survey/hearing.md` に、`migration/` のひな形、`tests/bdd/` | 環境チェックに FAIL がなく、サブエージェントの試運転が通る |
+| 0. 導入 | オーケストレーター | 人に聞くのは2つだけ（検出した設定をまとめて確認、元を動かせるか。移行先の言語を言っていなければ、その前に1つ）。答えを `migration/kit.json` と `migration/survey/hearing.md` に、`migration/` のひな形、`tests/bdd/` | 環境チェックに FAIL がなく、サブエージェントの試運転が通る |
 | 1. 調査 | 解析担当（並列）、照合担当、オーケストレーター（質問） | `migration/survey/`（コンテキストの地図・入口の一覧・外部とのつながり・データベース・用語集）、`migration/plan.md`（機能の一覧と順番）、`hearing.md`「調査のあとの質問」（コードで分からなかったことを根拠と推奨つきでまとめて聞き、答えを書く） | 人がチャットで承認し、`bdd.mjs approve survey` が通る（どの入口もどれか1つの機能に入っている、質問がすべて答えられている） |
 | 2. 移行先の設計 | 解析担当が案と推奨、人が決める | `migration/design.md` | 人が承認し、`bdd.mjs approve design` |
 | 3. シナリオを書く | 解析担当、照合担当 | `migration/features/<コンテキスト>/<機能>/<機能>.feature`、`tests/bdd/steps/`、`tests/bdd/adapters/old.mjs` | 照合担当の指摘が片付く |

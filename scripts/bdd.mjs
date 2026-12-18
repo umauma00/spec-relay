@@ -588,9 +588,10 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const signInAnswers = [
     ...tableRows(oldTable, null).map((r) => r.join(' ')),
     // The method the code showed (根拠) and the person's answer; never the recommendation alone.
-    ...(hearingQuestions(hearingText) ?? []).filter((q) => !q.example && /ログイン|サインイン|認証/.test(q.category)).flatMap((q) => [q.evidence, unanswered(q.answer) ? '' : q.answer]),
+    ...(hearingQuestions(hearingText) ?? []).filter((q) => !q.example && /ログイン|サインイン|認証/.test(`${q.category} ${q.heading}`)).flatMap((q) => [q.evidence, unanswered(q.answer) ? '' : q.answer]),
   ];
-  const federated = /SSO|SAML|OpenID|OIDC|IdP|Entra|Okta|Azure AD|Active Directory|統合認証|Kerberos|NTLM/i.test(signInAnswers.join('\n'));
+  // Whole words, as written (so `UserAssociation.php` or `idp_map.php` is no SSO), and the Japanese names.
+  const federated = /(?<![A-Za-z])(?:SSO|SAML|OpenID|OIDC|IdP|IDP|Entra|Okta|Azure AD|Active Directory|Kerberos|NTLM)(?![a-z])|統合認証|シングルサインオン/.test(signInAnswers.join('\n'));
   if (federated && !signIns.length) problems.push('survey/hearing.md names SSO, an outside IdP or Windows sign-in, but design.md 「ログインの扱い」 lists no way the tests sign in: write it there (per role, old and new, and how it stays off in production)');
   for (const r of signIns) if (!String(r[4] ?? '').trim()) problems.push(`design.md 「ログインの扱い」: 「${r[0]}」 does not say how its test sign-in stays off in production (the 本番での無効化 column)`);
   const { deps } = readOutside(root, path.join(root, BDD_DIR));
@@ -696,21 +697,23 @@ const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) =
 // when hearing.md has no such section (a 0.92 / 0.93 hearing).
 export function hearingQuestions(text) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
-  const section = plain.match(/^##[ \t]*調査のあとの質問[^\n]*(?:\n|$)([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/m);
-  if (!section) return null;
+  // Every such section counts (one appended twice must not hide its questions).
+  const sections = [...plain.matchAll(/^##[ \t]*調査のあとの質問[^\n]*(?:\n|$)([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/gm)].map((m) => m[1]);
+  if (!sections.length) return null;
   const fields = (block) => {
-    const out = {};
+    const out = Object.create(null);
     let name = null;
     for (const line of block.split('\n')) {
       const m = line.match(/^[-*][ \t]*(?:\*\*)?([^*：:]+?)(?:\*\*)?[ \t]*[：:](.*)$/);
-      if (m) { name = m[1].trim(); out[name] ??= m[2].replace(/\*\*/g, '').trim(); continue; }
+      // A field written twice: the first wins, unless it was left empty or （未回答）.
+      if (m) { name = m[1].trim(); if (out[name] === undefined || unanswered(out[name])) out[name] = m[2].replace(/\*\*/g, '').trim(); continue; }
       if (/^\S/.test(line)) { name = null; continue; }
       // An indented line goes on with the field above it (a nested bullet too).
       if (name !== null && line.trim() && out[name] !== undefined) out[name] = `${out[name]} ${line.trim().replace(/^[-*][ \t]*/, '')}`.trim();
     }
     return out;
   };
-  return [...section[1].matchAll(/^###[ \t]+(.+)\n?([\s\S]*?)(?=^###[ \t]|(?![\s\S]))/gm)].map(([, heading, block]) => {
+  return sections.flatMap((text) => [...text.matchAll(/^###[ \t]*(?!#)(.+)\n?([\s\S]*?)(?=^###(?!#)|(?![\s\S]))/gm)]).map(([, heading, block]) => {
     const f = fields(block);
     return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', evidence: f['根拠'] ?? '', answer: f['答え'] ?? null };
   });
@@ -764,12 +767,13 @@ export function approvalProblems(root, step) {
     if (oldSystem(root) === 'unknown') problems.push('migration/kit.json does not say yet whether the old system can run (oldSystem: unknown): ask the person, then setup.mjs --old-system runs|partly|none --apply');
     // The questions the survey left for the person are all answered before the map is approved.
     const hearingText = readFile(root, 'migration/survey/hearing.md') ?? '';
-    const questions = hearingQuestions(hearingText) ?? [];
+    const parsed = hearingQuestions(hearingText);
+    const questions = parsed ?? [];
     // A 0.92 / 0.93 hearing asked these before the survey in its own tables; any other hearing keeps the section.
-    if (hearingQuestions(hearingText) === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
+    if (parsed === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
-    if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its 答え line is empty or （未回答））: ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
+    if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its top-level 「- **答え**：」 line is empty or （未回答）; a longer answer goes on in indented lines): ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
     const plan = readPlan(root);
     if (!plan.length) problems.push(`${PLAN} lists no feature (the table under 「機能」)`);
     const ids = new Map();
