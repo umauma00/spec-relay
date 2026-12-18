@@ -368,8 +368,11 @@ come at once with the code's evidence.
      design). Recommend, in this order: the database definition the
      repository already has (a docker compose file, a dev container), a
      database server on this PC, a DEV server the person names (only to
-     create a new database there, never to empty an existing one). Skip it
-     when the system uses no database.
+     create a new database there, never to empty an existing one). Say what
+     the survey found for building and resetting it (a migration tool's
+     fresh-and-seed command, fixtures, an init script) and that the kit uses
+     it when it can be pointed at the new database. Skip it when the system
+     uses no database.
    - **外部のシステム**: one question per outside system of
      dependencies.md: a test environment, a contract, whether a call can be
      undone, and the level recommended (1 to 4; a call that cannot be undone
@@ -438,7 +441,15 @@ time and the analyst writes their answers in. The sections:
   transaction that empties, and stops when either is missing; then empties
   the tables but the migration history and loads the initial data again), and how the system under test is pointed at it for the tests only
   (a copied settings file or environment variables; passwords only in
-  environment variables). The old system's scripts are under
+  environment variables). Use what the repository already has, and build
+  only what is missing: when it has its own way to build or reset a
+  database (a migration tool's fresh-and-seed command, a fixture loader, an
+  init script of its docker definition), the create and reset scripts call
+  that, pointed at the `_spec_relay` database, between the kit's name and
+  mark checks (checked just before the call; a tool that drops every table
+  takes the mark too, so the script puts it back after). A way that can only reach a shared or fixed database (its
+  name written in it, no setting to point it elsewhere) is not called as it
+  is; its SQL may still be reused. The old system's scripts are under
   `migration/scripts/` and the design analyst writes them; the new system's
   are under the target root and the skeleton implementer writes them. See
   docs/DATABASE.md for the shape. Write なし（DB を使わない） when a system

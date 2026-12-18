@@ -50,7 +50,9 @@ without changing it (with why).
   `_spec_relay`, made by a create script that puts in the mark
   (`spec_relay_owner`), and a reset script that checks the name and the mark
   and stops when either is missing; never a script that empties or drops
-  any other database. When the old
+  any other database. When the new system's framework has its own way
+  (migrations with a seed step, fixtures), the scripts call it, pointed at
+  that database, between the checks, instead of a second copy of it. When the old
   system has DDL, the schema is SQL files with `CREATE TABLE` (migrations
   such as Flyway's, in the folder design.md names), so that the kit's `ddl`
   can compare its names; a schema only an ORM generates cannot be checked. Later tasks

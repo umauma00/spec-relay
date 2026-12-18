@@ -92,9 +92,17 @@ name ends with `_spec_relay`; the create script puts in the mark
 script checks the name and the mark (again inside the transaction that
 empties the tables) and stops before changing anything when either is
 missing; it keeps migration history tables and resets the sequences. Never write a script that empties, drops or resets a
-database the kit did not create, and never ask anyone for a reset procedure:
-build it from the DDL, the migrations and the seed or demo data you found
-(the kit's templates/test-db/ has working PowerShell scripts to start from). The new system's scripts live under the target
+database the kit did not create, and never ask anyone for a reset procedure.
+Use what the repository already has and build only what is missing: when it
+has its own way to build or reset a database (a migration tool's
+fresh-and-seed command, a fixture loader, an init script), the scripts call
+that, pointed at the `_spec_relay` database, between the name and mark
+checks (just before the call; put the mark back after a tool that drops
+every table); when it only reaches a shared or fixed database, reuse its SQL
+instead of calling it. Otherwise build it from the DDL, the migrations and
+the seed or demo data you found (the kit's templates/test-db/ has working
+PowerShell scripts to start from). In the survey, write in database.md
+テスト用のデータ what exists for this (and where it points). The new system's scripts live under the target
 root, and the implementer writes them. In データベース, name tables
 and columns in backticks (`sessions`, `orders.note`): the kit's `ddl` reads
 only those, and keep the person's rule: with DDL, the
