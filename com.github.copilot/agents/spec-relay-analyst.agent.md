@@ -89,8 +89,9 @@ mysql ...`, never with `<`. The test database is the kit's own (design.md
 テスト用のデータベース, the kit's docs/DATABASE.md): a new database whose
 name ends with `_spec_relay`; the create script puts in the mark
 (`spec_relay_owner`) and loads the tables and the initial data, and the reset
-script checks the name and the mark and stops before changing anything when
-either is missing. Never write a script that empties, drops or resets a
+script checks the name and the mark (again inside the transaction that
+empties the tables) and stops before changing anything when either is
+missing; it keeps migration history tables and resets the sequences. Never write a script that empties, drops or resets a
 database the kit did not create, and never ask anyone for a reset procedure:
 build it from the DDL, the migrations and the seed or demo data you found
 (the kit's templates/test-db/ has working PowerShell scripts to start from). The new system's scripts live under the target

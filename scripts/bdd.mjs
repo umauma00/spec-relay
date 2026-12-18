@@ -754,6 +754,8 @@ export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync
 // The tests run on databases the kit made for them, never on a shared one: design.md 「テスト用のデータベース」
 // names, for each system, a database whose name ends with _spec_relay (or says it uses none).
 export const TEST_DB_SUFFIX = '_spec_relay';
+// Lower case only: PostgreSQL folds an unquoted name to lower case, and cuts a name past 63 bytes.
+const TEST_DB_NAME = /^(?=.{1,63}$)[a-z0-9][a-z0-9_]*_spec_relay$/;
 export function testDatabaseProblems(design) {
   const text = String(design ?? '').replace(/<!--[\s\S]*?-->/g, '');
   if (!/^##\s*テスト用のデータベース/m.test(text)) return ['migration/design.md has no 「## テスト用のデータベース」: copy it from the kit\'s template (templates/migration/design.md) and fill it in; the tests run on databases the kit creates, never on a shared one'];
@@ -762,13 +764,17 @@ export function testDatabaseProblems(design) {
   if (!names) return ['migration/design.md 「テスト用のデータベース」 has no データベース名 row filled in (the （例） rows do not count)'];
   const problems = [];
   for (const [i, side] of [[1, '元のシステム'], [2, '新しいシステム']]) {
-    const cell = String(names[i] ?? '').replace(/`/g, '').trim();
-    if (/^[（(]?なし/.test(cell)) continue;
-    // A file database (SQLite, Access) counts by its file name without the extension.
-    const db = cell.split(/[\s、,（(]/)[0];
-    const name = db.split(/[\\/]/).pop().replace(/\.(db|sqlite3?|mdb|accdb|fdb)$/i, '');
-    if (!db) problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} is empty (a new database whose name ends with ${TEST_DB_SUFFIX}, or なし（DB を使わない）)`);
-    else if (!name.toLowerCase().endsWith(TEST_DB_SUFFIX)) problems.push(`migration/design.md 「テスト用のデータベース」: the database of ${side} 「${db}」 does not end with ${TEST_DB_SUFFIX}; the tests use a new database the kit creates and marks, never an existing or shared one`);
+    // Notes go in （…）; the rest of the cell is one name or several, split by 、 or a comma.
+    const cell = String(names[i] ?? '').replace(/`/g, '').replace(/[（(][^）)]*[）)]/g, '').trim();
+    if (/^なし/.test(cell) || /^[（(]?なし/.test(String(names[i] ?? '').trim())) continue;
+    const parts = cell.split(/[、,，;；]/).map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) { problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} is empty (a new database whose name ends with ${TEST_DB_SUFFIX}, or なし（DB を使わない）)`); continue; }
+    for (const part of parts) {
+      // A file database (SQLite, Access) counts by its file name without the extension; a connection string by its last path part.
+      const name = part.replace(/[?#].*$/, '').split(/[\\/]/).pop().trim().replace(/\.(db|sqlite3?|mdb|accdb|fdb)$/i, '');
+      if (/\s/.test(name)) problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} 「${part}」 is not one name; write each database name alone (several with 、) and notes in （…）`);
+      else if (!TEST_DB_NAME.test(name)) problems.push(`migration/design.md 「テスト用のデータベース」: the database of ${side} 「${part}」 is not a new name ending with ${TEST_DB_SUFFIX} (lower-case letters, digits and _, at most 63 characters, something before the suffix); the tests use a new database the kit creates and marks, never an existing or shared one`);
+    }
   }
   return problems;
 }

@@ -465,15 +465,19 @@ test('text from the feature file cannot break out of the page', () => {
 
 // --- the real thing -----------------------------------------------------------------------
 
+// design.md 「テスト用のデータベース」, filled in: the kit's own databases.
+const DB_ROW = '| データベース名（`_spec_relay` で終わる） | （例）sales_spec_relay | |';
+const NAMED_DB = (design) => {
+  assert.ok(design.includes(DB_ROW), 'the design template still has the データベース名 example row');
+  return design.replace(DB_ROW, '| データベース名（`_spec_relay` で終わる） | shop_spec_relay | なし（DB を使わない） |');
+};
+const TEST_DB = '## テスト用のデータベース\n\n| 項目 | 元のシステム | 新しいシステム |\n|---|---|---|\n| データベース名（`_spec_relay` で終わる） | `shop_spec_relay` | `shop_new_spec_relay` |\n';
+
 // The shop of tests/fixtures/bdd-shop for real: the old PHP pages under
 // `php -S`, Playwright driving a browser, the review page answered in that
 // browser, and the new system started by the kit, once broken and once right.
 // Needs PHP and a browser: Edge on Windows, elsewhere one named by
 // SPEC_RELAY_E2E_CHANNEL (chrome) or SPEC_RELAY_E2E_EXECUTABLE (a path).
-// design.md 「テスト用のデータベース」, filled in: the kit's own databases.
-const NAMED_DB = (design) => design.replace('| データベース名（`_spec_relay` で終わる） | （例）sales_spec_relay | |', '| データベース名（`_spec_relay` で終わる） | shop_spec_relay | なし（DB を使わない） |');
-const TEST_DB = '## テスト用のデータベース\n\n| 項目 | 元のシステム | 新しいシステム |\n|---|---|---|\n| データベース名（`_spec_relay` で終わる） | `shop_spec_relay` | `shop_new_spec_relay` |\n';
-
 // The survey and design documents setup copies, filled in for the shop.
 function documents(root) {
   fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
@@ -694,6 +698,12 @@ test('plan.md: backticked ids, a BOM, decisions below the table; inventory table
   write(root, 'migration/design.md', NAMED_DB(fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8')).replace('<!-- 移行先のフォルダーとモジュール。', '受注モジュール <!--'));
   assert.match(approve(root, 'design', quietly).problems.join(), /「データベース」 is still the template/);
   write(root, 'migration/design.md', fs.readFileSync(path.join(root, 'migration/design.md'), 'utf8').replace('| （例）`sessions` |', '| `sessions` |'));
+  const ready = fs.readFileSync(path.join(root, 'migration/design.md'), 'utf8');
+  write(root, 'migration/design.md', ready.replace('| shop_spec_relay |', '| shop |'));
+  assert.match(approve(root, 'design', quietly).problems.join(), /「shop」 is not a new name ending with _spec_relay/, 'approve design refuses a database the kit did not make');
+  write(root, 'migration/design.md', ready.replace('## テスト用のデータベース', '## 試験'));
+  assert.match(approve(root, 'design', quietly).problems.join(), /has no 「## テスト用のデータベース」/);
+  write(root, 'migration/design.md', ready);
   assert.equal(approve(root, 'design', quietly).code, 0);
   assert.equal(approve(root, 'constructor', quietly).code, 2);
 });
@@ -1129,11 +1139,18 @@ test('the tests run on databases the kit made: design.md names one ending with _
   const template = fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8');
   assert.match(testDatabaseProblems('# 移行先の設計\n').join('\n'), /has no 「## テスト用のデータベース」/);
   assert.match(testDatabaseProblems(template).join('\n'), /no データベース名 row filled in/, 'the template\'s example does not count');
-  const named = (old, nw) => template.replace('| データベース名（`_spec_relay` で終わる） | （例）sales_spec_relay | |', `| データベース名（\`_spec_relay\` で終わる） | ${old} | ${nw} |`);
+  assert.ok(template.includes(DB_ROW));
+  const named = (old, nw) => template.replace(DB_ROW, `| データベース名（\`_spec_relay\` で終わる） | ${old} | ${nw} |`);
   assert.deepEqual(testDatabaseProblems(named('`sales_spec_relay`', 'sales_new_spec_relay（この PC）')), []);
-  assert.deepEqual(testDatabaseProblems(named('Sales_Spec_Relay', 'なし（DB を使わない）')), []);
+  assert.deepEqual(testDatabaseProblems(named('sales_spec_relay、ledger_spec_relay', 'なし（DB を使わない）')), []);
+  assert.deepEqual(testDatabaseProblems(named('（なし。元を動かさない）', 'jdbc:postgresql://localhost/sales_spec_relay?ssl=true')), []);
+  assert.deepEqual(testDatabaseProblems(named('C:\\Program Files\\app\\sales_spec_relay.mdb', 'x_spec_relay')), [], 'a path with spaces counts by its file name');
+  // PostgreSQL folds an unquoted name to lower case and cuts it past 63 bytes; the suffix alone names no database.
+  for (const bad of ['Sales_Spec_Relay', '_spec_relay', `${'a'.repeat(53)}_spec_relay`, 'sales_spec_relay、sales', 'sales_spec_relay / sales', 'sales_spec_relay sales']) {
+    assert.equal(testDatabaseProblems(named(bad, 'x_spec_relay')).length, 1, bad);
+  }
   const shared = testDatabaseProblems(named('sales', ''));
-  assert.match(shared.join('\n'), /元のシステム 「sales」 does not end with _spec_relay/);
+  assert.match(shared.join('\n'), /元のシステム 「sales」 is not a new name ending with _spec_relay/);
   assert.match(shared.join('\n'), /新しいシステム is empty/);
   assert.match(testDatabaseProblems(named('sales_spec_relay_old', 'x_spec_relay')).join('\n'), /「sales_spec_relay_old」/);
   assert.deepEqual(testDatabaseProblems(named('data\\sales_spec_relay.mdb', 'data/sales_spec_relay.sqlite3')), [], 'a file database counts by its file name');

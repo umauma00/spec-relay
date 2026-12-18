@@ -434,9 +434,9 @@ time and the analyst writes their answers in. The sections:
   the tables from the survey's DDL or the migrations, and loads the initial
   data: the repository's seed or demo data plus the least master data the
   scenarios need, never personal data), a reset script that `--reset` calls
-  before each scenario (it checks the name and the mark and stops when
-  either is missing, then empties the tables and loads the initial data
-  again), and how the system under test is pointed at it for the tests only
+  before each scenario (it checks the name and the mark, also inside the
+  transaction that empties, and stops when either is missing; then empties
+  the tables but the migration history and loads the initial data again), and how the system under test is pointed at it for the tests only
   (a copied settings file or environment variables; passwords only in
   environment variables). The old system's scripts are under
   `migration/scripts/` and the design analyst writes them; the new system's
@@ -625,9 +625,12 @@ data the steps do not check.
 Before the first feature: one implementer task, which says that it builds the
 skeleton, builds the **skeleton** of the new system from design.md: the build files, the shared configuration, the
 database schema (with the person's naming rule and the listed exceptions,
-such as the framework's session tables) and the start and reset commands of
-design.md 新しいシステムの動かし方. Then, for a feature whose status says
-"implement":
+such as the framework's session tables), the start and reset commands of
+design.md 新しいシステムの動かし方, and the create and reset scripts of
+design.md テスト用のデータベース for the new system (its own `_spec_relay`
+database with the mark; the reset script checks both). After the skeleton,
+run that create script once before the first `run new`, as for the old
+system. Then, for a feature whose status says "implement":
 
 1. **Implementer task.** Give it the feature folder, the steps, the run
    record of the old run (`migration/runs/old/<ID>.json`), design.md,

@@ -129,17 +129,63 @@ test('doctor names every kit file setup and the agents need, and they exist', as
   assert.equal(result.level, 'ok', result.message);
 });
 
-test('the test database scripts are saved for Windows PowerShell 5.1 and refuse a database without the mark', () => {
+test('the test database scripts are saved for Windows PowerShell 5.1 and check the mark before emptying', () => {
   const dir = 'templates/test-db/postgresql';
   for (const name of fs.readdirSync(path.join(KIT_ROOT, dir))) {
     const bytes = fs.readFileSync(path.join(KIT_ROOT, dir, name));
     // Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI code page.
     assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${name} keeps its UTF-8 BOM`);
-    assert.doesNotMatch(bytes.toString('utf8').replace(/@'\n[\s\S]*?\n'@/g, ''), /\?\?|\?\.|&&|\|\|/, `${name} uses nothing PowerShell 5.1 lacks (SQL in @'...'@ aside)`);
+    assert.doesNotMatch(bytes.toString('utf8').replace(/@'\r?\n[\s\S]*?\r?\n'@/g, ''), /\?\?|\?\.|&&|\|\|/, `${name} uses nothing PowerShell 5.1 lacks (SQL in @'...'@ aside)`);
   }
   const common = read(`${dir}/db-common.ps1`);
-  assert.match(common, /_spec_relay\$'\) \{ throw/);
+  assert.match(common, /-cnotmatch '\^\[a-z0-9\]\[a-z0-9_\]\*_spec_relay\$'/, 'the name is checked case-sensitively');
   const reset = read(`${dir}/reset-old.ps1`);
   assert.ok(reset.indexOf('Test-Mark') < reset.indexOf('truncate'), 'the mark is checked before anything is emptied');
   assert.match(reset, /'spec_relay'\)/, 'the mark itself is never emptied');
+  assert.match(reset, /'-1', '-c', \$Guard, '-c', \$empty/, 'the database checks its own name and mark in the transaction that empties it');
+  assert.match(common, /current_database\(\) !~ '\^\[a-z0-9\]/);
+});
+
+// The scripts for real, on a PostgreSQL server named by TEST_DB_HOST, TEST_DB_PORT and TEST_DB_USER
+// (a throwaway one: the test creates and drops databases ending with _kittest_spec_relay).
+test('the test database scripts create, reset, keep history and refuse what the kit did not make', { skip: !process.env.SPEC_RELAY_TEST_DB_REAL && 'set SPEC_RELAY_TEST_DB_REAL=1 with pwsh, psql and a throwaway PostgreSQL' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-relay-testdb-'));
+  const scripts = path.join(repo, 'migration', 'scripts');
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.mkdirSync(path.join(repo, 'db'));
+  const db = 'sales_kittest_spec_relay';
+  for (const name of fs.readdirSync(path.join(KIT_ROOT, 'templates/test-db/postgresql'))) {
+    let text = read(`templates/test-db/postgresql/${name}`);
+    if (name === 'db-common.ps1') text = text.replace("$Db = 'sales_spec_relay'", `$Db = '${db}'`).replace("'db/demo-data.sql', 'migration/scripts/seed-old.sql'", "'db/demo-data.sql'");
+    fs.writeFileSync(path.join(scripts, name), text);
+  }
+  fs.writeFileSync(path.join(repo, 'db/schema.sql'), 'create schema kojin;\ncreate table kojin.customer (id serial primary key, name text not null);\ncreate table public.flyway_schema_history (v int);\ninsert into public.flyway_schema_history values (1);\n');
+  fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), "insert into kojin.customer (id, name) values (1, 'テスト顧客A'), (2, 'テスト顧客B');\n");
+  const psql = (database, sql) => {
+    const r = spawnSync('psql', ['-h', process.env.TEST_DB_HOST, '-p', process.env.TEST_DB_PORT || '5432', '-U', process.env.TEST_DB_USER, '-d', database, '-w', '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-c', sql], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const ps = (file, ...args) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(scripts, file), ...args], { encoding: 'utf8' });
+  psql('postgres', `drop database if exists ${db}`);
+  try {
+    assert.equal(ps('create-old-db.ps1').status, 0);
+    assert.equal(psql(db, "insert into kojin.customer (name) values ('x') returning id"), '3', 'the sequence follows the seeded ids');
+    assert.equal(ps('reset-old.ps1').status, 0);
+    assert.equal(psql(db, 'select count(*) from kojin.customer'), '2');
+    assert.equal(psql(db, 'select count(*) from public.flyway_schema_history'), '1', 'migration history is kept');
+    assert.equal(ps('create-old-db.ps1', '-Recreate').status, 0);
+    // A database of the same name that the kit did not make: nothing is emptied.
+    psql('postgres', `drop database ${db}`);
+    psql('postgres', `create database ${db}`);
+    psql(db, 'create table shared (x int); insert into shared values (1)');
+    assert.notEqual(ps('create-old-db.ps1').status, 0);
+    assert.notEqual(ps('reset-old.ps1').status, 0);
+    assert.equal(psql(db, 'select count(*) from shared'), '1');
+  } finally {
+    psql('postgres', `drop database if exists ${db}`);
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });

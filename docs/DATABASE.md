@@ -5,7 +5,7 @@
 | 工程 | データベースについてやること |
 |---|---|
 | 1. 調査 | 使っているデータベースと、その定義（DDL）がどこにあるかを `migration/survey/database.md` に書きます。リポジトリに定義がなければ、人が書き出して `migration/survey/db/<データベース>/` に置きます（下の「定義を書き出す」） |
-| 2. 移行先の設計 | `migration/design.md` の「データベース」で、名前を合わせる決まりと例外、DB の中のロジックを残すか移すか、テスト用のデータベースとデータの戻し方（`--reset`）を決めます |
+| 2. 移行先の設計 | `migration/design.md` の「データベース」で、名前を合わせる決まりと例外、DB の中のロジックを残すか移すか、「テスト用のデータベース」で、キットが作る専用のデータベースと、その作り方・戻し方（`--reset`）を決めます |
 | 3〜4. シナリオ | データを確かめるステップは、保存された行を `adapters/old.mjs` の関数で読み、`evidence.table` で証拠に残します。実行の前に毎回 `--reset` でテストデータを戻します |
 | 6. 新しいシステム | 同じ名前の関数を `adapters/new.mjs` に書き、新しいシステムの行を読みます。名前を合わせていれば、ほとんど同じ関数になります |
 
@@ -105,45 +105,47 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 ### 決まり
 
-- **新しいデータベースを作る。** 名前は `_spec_relay` で終わらせます（例：`sales_spec_relay`。SQLite や Access のようなファイルは、拡張子を除いた名前）。`approve design` は、design.md「テスト用のデータベース」の名前がこの形でないと通しません。共有の DEV、ほかの人のデータベース、本番には、どちらのシステムもつなぎません。
+- **新しいデータベースを作る。** 名前は英小文字・数字・`_` だけの 63 文字以内で、`_spec_relay` で終わらせます（例：`sales_spec_relay`。PostgreSQL は大文字を小文字に変え、長い名前を切り詰めるため。SQLite や Access のようなファイルは、拡張子を除いた名前）。`approve design` は、design.md「テスト用のデータベース」の名前がこの形でないと通しません。共有の DEV、ほかの人のデータベース、本番には、どちらのシステムもつなぎません。
 - **印を入れる。** 作るスクリプトは、作ったときにキットの印（PostgreSQL と SQL Server は `spec_relay` スキーマの表 `spec_relay_owner`、MySQL は同じデータベースの表 `spec_relay_owner`）を入れます。
-- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。消すのは印のスキーマ以外の全テーブルの行で、空にすることと初期データを入れることを1つのトランザクションにします（失敗すれば元のまま）。
-- **作るスクリプトは何度実行してもよい。** 作ってあれば戻すだけ。同じ名前のデータベースが印なしで中身を持っていれば、ほかの人のものとして止まります（前の実行が途中で止まった空のデータベースだけ続けます）。
+- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。確かめる SQL は、消す処理と同じトランザクションの先頭にも置きます（スクリプトを書き換えても、印のないデータベースでは消す前に止まります）。空にするのは、印のスキーマ、マイグレーションの履歴の表（`flyway_schema_history`、`__EFMigrationsHistory`、`schema_migrations`、`phinxlog` など）、拡張機能の表を除く全テーブルの行です。空にする・初期データを入れる・連番を初期データの最大値に合わせる、を1つのトランザクションにします（失敗すれば元のまま）。
+- **作るスクリプトは何度実行してもよい。** 作ってあれば戻すだけ。テーブルの定義を変えたときは作り直します（例では `-Recreate`。印のあるデータベースだけを消して作り直す）。同じ名前のデータベースが印なしで中身を持っていれば、ほかの人のものとして止まります（前の実行が途中で止まった空のデータベースだけ続けます）。
 - **テーブルは定義から、初期データはリポジトリから。** テーブルは調査で見つけた DDL やマイグレーションから作り、初期データはリポジトリのシードやデモデータ、調査で置いたマスタの表（`migration/survey/db/<データベース>/data/`）、シナリオに要る最小限のマスタ（`migration/scripts/seed-old.sql` など）から入れます。シナリオごとのデータは、ステップがアダプターで入れます。個人情報や業務データの行は入れません。レビューの HTML は業務の人に配ります。
 - **接続先はテストのときだけ向ける。** 設定ファイルの写しか環境変数で、テスト用のデータベースに向けます。パスワードはファイルに書かず環境変数（例：`TEST_DB_PASSWORD`）にします。
 
-元のシステムのスクリプトは移行先の設計で design の analyst が `migration/scripts/` に書き、新しいシステムのものは骨組みの implementer が移行先のフォルダに書きます（マイグレーションの道具があればそれで）。元のシステムの最初の実行の前に、オーケストレーターが作るスクリプトを1回実行します。
+元のシステムのスクリプトは移行先の設計で design の analyst が `migration/scripts/` に書き、新しいシステムのものは骨組みの implementer が移行先のフォルダに書きます（マイグレーションの道具があればそれで）。オーケストレーターは、元のシステムの最初の実行の前と、新しいシステムの骨組みの後の最初の実行の前に、それぞれの作るスクリプトを1回実行します。
+
+キットが機械で確かめるのは design.md のデータベース名までです。`--reset` に渡したコマンドが本当に印を確かめるスクリプトかどうかは、`bdd.mjs` は見ません。設計のレビューで、戻すスクリプトが上の決まりどおりかを確かめてください。
 
 ### どこに作るか
 
 調査のあとの質問で、どこに作ってよいかだけを聞きます。推奨は次の順です。
 
-1. リポジトリにある DB の定義（`docker-compose.yml`、dev container など）。すでにあるものを使うだけで、キットは Docker を既定にしません（Docker Desktop は、従業員が 250 人を超えるか年間売上が 1,000 万ドルを超える組織では有料の契約が要ります。[Docker の規約](https://docs.docker.com/subscription/desktop-license/)）。
+1. リポジトリにある DB の定義（`docker-compose.yml`、dev container など）を、すでに動かせる環境があるときだけ使います。キットは Docker を既定にしません。Docker Desktop は、従業員が 250 人を超えるか年間売上が 1,000 万ドルを超える組織では有料の契約が要ります（[Docker の規約](https://docs.docker.com/subscription/desktop-license/)）。契約がなければ、WSL に入れた Docker Engine や Podman でも同じ定義を動かせます。
 2. この PC の DB サーバー（PostgreSQL・MySQL の Windows 版インストーラー、SQL Server Express や LocalDB など、追加の費用なしで動くもの）。Express と LocalDB には SQL Server Agent がないので、ジョブそのものはそこでは動かせません。
 3. 人が許した DEV サーバー。そこに**新しい**データベースを作るだけで、すでにあるものは空にしません。
 
 ### 例（PostgreSQL と PowerShell）
 
-キットの `templates/test-db/postgresql/` に、そのまま動く例があります（Windows PowerShell 5.1 と PowerShell 7、`psql` が PATH にあること）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の3つの値（データベース名、テーブルの作り方、初期データ）を書き換えます。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。
+キットの `templates/test-db/postgresql/` に、そのまま動く例があります（PostgreSQL 9.6 以上、Windows PowerShell 5.1 と PowerShell 7、`psql` が PATH にあること）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の値（データベース名、テーブルの作り方、初期データ、空にしない表）を書き換えます。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。接続は環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD` です。
 
 design.md の書き方の例：
 
 | 項目 | 元のシステム |
 |---|---|
-| 作るスクリプト | `powershell -NoProfile -ExecutionPolicy Bypass -File migration/scripts/create-old-db.ps1` |
+| 作るスクリプト | `powershell -NoProfile -ExecutionPolicy Bypass -File migration/scripts/create-old-db.ps1`（定義を変えたら `-Recreate`） |
 | 戻すスクリプト（`--reset`） | `& ./migration/scripts/reset-old.ps1` |
 
 `--reset` のコマンドは、Windows ではキットが `-ExecutionPolicy Bypass` つきの PowerShell で動かすので、PC の設定は変えずに済みます。
 
-### ほかの製品で印を確かめる SQL
+### ほかの製品
 
-| 製品 | 印があるか | 空にする |
+形は同じです（名前を確かめる、印を確かめる、履歴の表を残して空にする、初期データを入れる、採番を戻す）。製品ごとの違い：
+
+| 製品 | 印があるか | 空にするときの注意 |
 |---|---|---|
-| MySQL・MariaDB | `select 1 from information_schema.tables where table_schema = 'sales_spec_relay' and table_name = 'spec_relay_owner'` | `set foreign_key_checks = 0;` のあと `spec_relay_owner` 以外の各テーブルを `truncate`、最後に `set foreign_key_checks = 1;` |
-| SQL Server | `select 1 from sys.tables t join sys.schemas s on s.schema_id = t.schema_id where db_name() = 'sales_spec_relay' and s.name = 'spec_relay' and t.name = 'spec_relay_owner'` | 外部キーがあると `truncate` できないので、`spec_relay` 以外の各テーブルで `alter table … nocheck constraint all`、`delete from …`、ID 列は `dbcc checkident` で採番を戻し、最後に `alter table … with check check constraint all` |
-| SQLite・Access（ファイル） | 拡張子を除いたファイル名が `_spec_relay` で終わり、`spec_relay_owner` 表がある | 作ったときのファイルを `*_spec_relay.seed.*` として残し、戻すときはそれを上書きで写す |
-
-MySQL は `<` でファイルを読めない PowerShell のために、`Get-Content -Raw seed.sql | mysql …` の形で流します。
+| MySQL・MariaDB | `select 1 from information_schema.tables where table_schema = database() and table_schema = 'sales_spec_relay' and table_name = 'spec_relay_owner'` | `truncate` は暗黙にコミットするので、1つのトランザクションにはできません（途中で失敗したら、もう一度戻す）。`set foreign_key_checks = 0;` のあと各テーブルを `truncate`、最後に `= 1`。SQL ファイルは `mysql --default-character-set=utf8mb4 -e "source seed.sql"` で流します（Windows PowerShell 5.1 のパイプは日本語を `?` に変えることがあります） |
+| SQL Server | `select 1 from sys.tables t join sys.schemas s on s.schema_id = t.schema_id where db_name() = 'sales_spec_relay' and s.name = 'spec_relay' and t.name = 'spec_relay_owner'` | 外部キーがあると `truncate` できないので、各テーブルで `alter table … nocheck constraint all`、`delete from …`、最後に `alter table … with check check constraint all`。ID 列は `dbcc checkident` で採番を戻します（一度も行が入っていない表では、次の値が 1 ではなく reseed の値になります）。テンポラル表やメモリ最適化表は別に扱います |
+| SQLite・Access（ファイル） | 拡張子を除いたファイル名が `_spec_relay` で終わり、`spec_relay_owner` 表がある | 作ったときのファイルを `*_spec_relay.seed.*` として残し、システムを止めてから上書きで写します。SQLite は同じ名前の `-wal`・`-shm` ファイルも消します |
 
 ## まだないこと
 
