@@ -11,7 +11,7 @@
 // made from the run files only, the same way every time.
 import fs from 'node:fs';
 import path from 'node:path';
-import { RUNS_DIR, readFeatures, readRun, runImages, safeName } from './bdd-model.mjs';
+import { RUNS_DIR, readFeatures, readRun, recordState, runImages, safeName } from './bdd-model.mjs';
 import { compareRuns } from './bdd-trail.mjs';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -86,6 +86,10 @@ export function renderCompare(root, id, { out } = {}) {
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const oldRun = readRun(root, 'old', id); const newRun = readRun(root, 'new', id);
   if (!oldRun || !newRun) return { code: 1, problems: [`${id}: run it on ${!oldRun ? 'the old' : 'the new'} system first (bdd.mjs run ${!oldRun ? 'old' : 'new'} --feature ${id})`] };
+  // A run record (or a screenshot it kept) changed after the kit wrote it is
+  // not compared: the page would judge the new system by evidence nobody saw.
+  const recordProblems = recordState(root, id).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.startsWith(`${RUNS_DIR}/new/`));
+  if (recordProblems.length) return { code: 1, problems: recordProblems };
   const compared = compareRuns(feature, oldRun, newRun);
   const images = { old: runImages(root, 'old', id), new: runImages(root, 'new', id) };
   const shotKeys = new Map();

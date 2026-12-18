@@ -107,7 +107,7 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 - **新しいデータベースを作る。** 名前は英小文字・数字・`_` だけの 63 文字以内で、`_spec_relay` で終わらせます（例：`sales_spec_relay`。PostgreSQL は大文字を小文字に変え、長い名前を切り詰めるため。SQLite や Access のようなファイルは、拡張子を除いた名前）。`approve design` は、design.md「テスト用のデータベース」の名前がこの形でないと通しません。共有の DEV、ほかの人のデータベース、本番には、どちらのシステムもつなぎません。
 - **印を入れる。** 作るスクリプトは、作ったときにキットの印（PostgreSQL と SQL Server は `spec_relay` スキーマの表 `spec_relay_owner`、MySQL は同じデータベースの表 `spec_relay_owner`）を入れます。
-- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。確かめる SQL は、消す処理と同じトランザクションの先頭にも置きます（スクリプトを書き換えても、印のないデータベースでは消す前に止まります）。空にするのは、印のスキーマ、マイグレーションの履歴の表（`flyway_schema_history`、`__EFMigrationsHistory`、`schema_migrations`、`phinxlog` など）、拡張機能の表を除く全テーブルの行です。空にする・初期データを入れる・連番を初期データの最大値に合わせる、を1つのトランザクションにします（失敗すれば元のまま）。そのため初期データのファイルには `BEGIN`・`COMMIT` を書きません（例のスクリプトは見つけると止まります）。残す表が空にする表を外部キーで指しているときは、残す表を消さないよう、その表の名前を出して止まります。
+- **戻すスクリプトは確かめてから消す。** 名前と印を確かめ、どちらかがなければ何もせずに止まります。確かめる SQL は、消す処理と同じトランザクションの先頭にも置きます（スクリプトを書き換えても、印のないデータベースでは消す前に止まります）。空にするのは、印のスキーマ、マイグレーションの履歴の表（`flyway_schema_history`、`__EFMigrationsHistory`、`schema_migrations`、`phinxlog` など）、拡張機能の表を除く全テーブルの行です。空にする・初期データを入れる・連番を初期データの最大値に合わせる、を1つのトランザクションにします（失敗すれば元のまま。MySQL は `TRUNCATE` と DDL が暗黙にコミットするので1つにはできません。失敗したらもう一度戻します）。そのため初期データのファイルには `BEGIN`・`COMMIT` を書きません（例のスクリプトは見つけると止まります）。残す表が空にする表を外部キーで指しているときは、残す表を消さないよう、その表の名前を出して止まります。
 - **作るスクリプトは何度実行してもよい。** 作ってあれば戻すだけ。テーブルの定義を変えたときは作り直します（例では `-Recreate`。印のあるデータベースだけを消して作り直す）。同じ名前のデータベースが印なしで中身を持っていれば、ほかの人のものとして止まります（前の実行が途中で止まった空のデータベースだけ続けます）。
 - **あるものを使い、無いものだけ作る。** リポジトリに DB を作る・戻す仕組みがあれば（マイグレーションの fresh と seed、フィクスチャのローダー、Docker の初期化スクリプトなど）、作るスクリプトと戻すスクリプトはそれを呼びます。キットが組み立てるのは、無いものだけです。外のコマンドは行き先を自分の設定から決めるので、呼ぶときは次を守ります（下の「リポジトリの仕組みを呼ぶとき」）。
 - **テーブルは定義から、初期データはリポジトリから。** テーブルは調査で見つけた DDL やマイグレーションから作り、初期データはリポジトリのシードやデモデータ、調査で置いたマスタの表（`migration/survey/db/<データベース>/data/`）、シナリオに要る最小限のマスタ（`migration/scripts/seed-old.sql` など）から入れます。シナリオごとのデータは、ステップがアダプターで入れます。個人情報や業務データの行は入れません。レビューの HTML は業務の人に配ります。
@@ -135,9 +135,17 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 2. この PC の DB サーバー（PostgreSQL・MySQL の Windows 版インストーラー、SQL Server Express や LocalDB など、追加の費用なしで動くもの）。Express と LocalDB には SQL Server Agent がないので、ジョブそのものはそこでは動かせません。
 3. 人が許した DEV サーバー。そこに**新しい**データベースを作るだけで、すでにあるものは空にしません。
 
-### 例（PostgreSQL と PowerShell）
+### 例（PostgreSQL・SQL Server・MySQL と PowerShell）
 
-キットの `templates/test-db/postgresql/` に、そのまま動く例があります（PostgreSQL 10 以上、Windows PowerShell 5.1 と PowerShell 7、`psql` が PATH にあること）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の値（データベース名、テーブルの作り方、初期データ、空にしない表）を書き換えます。パスはリポジトリの根からで、根は `git` で探します（新しいシステムのフォルダーに置いても同じ）。データベースは UTF8 で作り、サーバーの既定が違えば止まります。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。接続は環境変数 `TEST_DB_HOST`・`TEST_DB_PORT`・`TEST_DB_USER`・`TEST_DB_PASSWORD` です。
+キットの `templates/test-db/` に、製品ごとの例があります（Windows PowerShell 5.1 と PowerShell 7）。`db-common.ps1`・`create-old-db.ps1`・`reset-old.ps1` を `migration/scripts/` に写し、`db-common.ps1` の先頭の値（データベース名、テーブルの作り方、初期データ、空にしない表）を書き換えます。パスはリポジトリの根からで、根は `git` で探します（新しいシステムのフォルダーに置いても同じ）。日本語を含むので BOM つき UTF-8 のまま保存してください（Windows PowerShell 5.1 は BOM のない UTF-8 を Shift_JIS として読みます）。パスワードはファイルに書かず、環境変数に入れます。
+
+どの例も同じ安全設計です。名前が `_spec_relay` で終わること、印（`spec_relay_owner`）があることを、消す前に確かめます。印のない同名のデータベースに中身があれば、ほかの人のものとして何もせずに止まります。`-Recreate` は印のあるデータベースだけを消します。初期データと DDL のファイルに、ほかのデータベースへ移る文（`\c`・`USE`）やデータベース・スキーマごと消す文、クライアントの命令（sqlcmd の `:connect`、mysql の `source` など）、ファイルの中のトランザクションがあれば、実行前に止まります。残す表が空にする表を外部キーで指していれば、その表の名前を出して止まります。
+
+| 製品 | 例の場所と前提 | 接続（環境変数） | 戻し方と製品ごとの注意 |
+|---|---|---|---|
+| PostgreSQL 10 以上 | `templates/test-db/postgresql/`、`psql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 5432）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | UTF8 で作り、サーバーの既定が違えば止まります。印は `spec_relay` スキーマの表。空にする・初期データ・連番を1つのトランザクションで戻します |
+| SQL Server 2017 以上 | `templates/test-db/sqlserver/`、`sqlcmd`（Microsoft Command Line Utilities）が PATH にあること | `TEST_DB_SERVER`（例：`localhost\SQLEXPRESS`、`(localdb)\MSSQLLocalDB`、`localhost,1433`）。`TEST_DB_USER` があれば SQL 認証（`TEST_DB_PASSWORD` も要る）、なければ Windows 認証 | 照合順序 `Japanese_CI_AS`（`db-common.ps1` の `$Collation`）で作ります。SQL ファイルは UTF-8（SSMS の UTF-16 は上の手順で変換し、先頭の `USE [データベース]` は取り除きます）。印は `spec_relay` スキーマの表。外部キーがあると `TRUNCATE` できないので、制約とトリガーを止めて `DELETE` し、初期データのあと制約を確かめ直して戻します（もともと止まっていた制約・トリガーは止まったままに戻します）。ID 列は `DBCC CHECKIDENT` で採番を戻します。空にする・初期データ・採番・制約を1つのトランザクションで戻します。テンポラル表（システムバージョン管理）は名前を出して止まります（`$Keep` に入れるか別に扱います）。メモリ最適化表の採番と、シーケンス（`CREATE SEQUENCE`）は戻しません。`sqlcmd -C` で自己署名証明書を信頼するので、テスト用のサーバーにだけ向けてください |
+| MySQL 8.0 以上 | `templates/test-db/mysql/`、`mysql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 3306）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | `utf8mb4` で作ります。印は同じデータベースの表 `spec_relay_owner`。`set foreign_key_checks = 0;` のあと各テーブルを `TRUNCATE` します（`AUTO_INCREMENT` は最初に戻り、初期データが id を直に入れれば採番はその先へ進みます）。`TRUNCATE` と DDL は暗黙にコミットするので1つのトランザクションにはできません。途中で失敗したら、もう一度戻してください。テーブル作成の途中で失敗すると印のないまま残るので、直したらデータベースを人が消してやり直します。SQL ファイルは PowerShell のパイプを通さず、ファイルから直接クライアントに読ませます（パイプは日本語を `?` に変えることがあります） |
 
 design.md の書き方の例：
 
@@ -148,14 +156,32 @@ design.md の書き方の例：
 
 `--reset` のコマンドは、Windows ではキットが `-ExecutionPolicy Bypass` つきの PowerShell で動かすので、PC の設定は変えずに済みます。
 
+### まだ実機で確かめていないこと（SQL Server・MySQL）
+
+**SQL Server と MySQL の例は、追加した時点では実データベースで実行確認していません。** 確かめたのは、ファイルの形（BOM、PowerShell 5.1 で使えない構文がないこと、印の確認が空にする処理より前にあること、危ない文の拒否が書かれていること）をテストで見る所までです。検証済みとは書かないでください。MariaDB も未確認です（`mysql` クライアントと `utf8mb4_unicode_ci` は共通でも、動きは確かめていません）。PostgreSQL の例には、実サーバー向けの任意実行テストがあります（下の手順の `SPEC_RELAY_TEST_DB_REAL=1`）。
+
+検証の手順です。捨ててよいサーバー（この PC の SQL Server Express・LocalDB、ローカルの MySQL など）で、本番や共有の DEV では試さないでください。テストは `kittest_<ランダム>_spec_relay` という名前のデータベースを作って消します。
+
+```powershell
+# SQL Server（pwsh と sqlcmd が要る。Windows 認証なら TEST_DB_USER は消しておく）
+$env:SPEC_RELAY_TEST_DB_REAL_SQLSERVER = '1'
+$env:TEST_DB_SERVER = 'localhost\SQLEXPRESS'
+node --test tests/kit.test.mjs
+
+# MySQL（pwsh と mysql が要る）
+$env:SPEC_RELAY_TEST_DB_REAL_MYSQL = '1'
+$env:TEST_DB_HOST = 'localhost'; $env:TEST_DB_USER = 'root'; $env:TEST_DB_PASSWORD = '（環境変数に入れる）'
+node --test tests/kit.test.mjs
+```
+
+このテストで確かめること：作る・戻す、日本語の初期データ、マイグレーション履歴の表が残ること、採番が初期データの続きになること（SQL Server は空の表の最初の値も）、残す表が空にする表を指すと止まること、`USE` を含む初期データが拒否されること、印のない同名データベースを消さずに止まること、`-Recreate`。実プロジェクトで使う前に、写したスクリプトを design.md の値に合わせ、まず捨ててよい名前のデータベースで同じことを確かめてください。うまくいかない所があれば、この文書の「まだ実機で確かめていないこと」を直す材料になります。
+
 ### ほかの製品
 
-形は同じです（名前を確かめる、印を確かめる、履歴の表を残して空にする、初期データを入れる、採番を戻す）。製品ごとの違い：
+形は同じです（名前を確かめる、印を確かめる、履歴の表を残して空にする、初期データを入れる、採番を戻す）。
 
 | 製品 | 印があるか | 空にするときの注意 |
 |---|---|---|
-| MySQL・MariaDB | `select 1 from information_schema.tables where table_schema = database() and table_schema = 'sales_spec_relay' and table_name = 'spec_relay_owner'` | `truncate` は暗黙にコミットするので、1つのトランザクションにはできません（途中で失敗したら、もう一度戻す）。`set foreign_key_checks = 0;` のあと各テーブルを `truncate`、最後に `= 1`。SQL ファイルは `mysql --default-character-set=utf8mb4 -e "source seed.sql"` で流します（Windows PowerShell 5.1 のパイプは日本語を `?` に変えることがあります） |
-| SQL Server | `select 1 from sys.tables t join sys.schemas s on s.schema_id = t.schema_id where db_name() = 'sales_spec_relay' and s.name = 'spec_relay' and t.name = 'spec_relay_owner'` | 外部キーがあると `truncate` できないので、各テーブルで `alter table … nocheck constraint all`、`delete from …`、最後に `alter table … with check check constraint all`。ID 列は `dbcc checkident` で採番を戻します（一度も行が入っていない表では、次の値が 1 ではなく reseed の値になります）。テンポラル表やメモリ最適化表は別に扱います |
 | SQLite・Access（ファイル） | 拡張子を除いたファイル名が `_spec_relay` で終わり、`spec_relay_owner` 表がある | 作ったときのファイルを `*_spec_relay.seed.*` として残し、システムを止めてから上書きで写します。SQLite は同じ名前の `-wal`・`-shm` ファイルも消します |
 
 ## まだないこと

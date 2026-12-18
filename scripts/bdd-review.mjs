@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHOICES, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, reviewDir, runImages, safeName, sha, testsLock,
+  CHOICES, RUNS_DIR, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, recordState, reviewDir, runImages, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
@@ -194,6 +194,10 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const run = readRun(root, 'old', id);
+  // Evidence from a record changed after the kit wrote it (its seal, or a
+  // screenshot's hash, no longer matches) is not shown to the reviewers.
+  const recordProblems = recordState(root, id).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.includes('/answers/'));
+  if (recordProblems.length) return { code: 1, problems: recordProblems };
   const notReady = feature.scenarios.filter((s) => !excludedOn(s, 'old') && !(run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed'));
   const lock = testsLock(root, feature);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
@@ -292,7 +296,7 @@ ${dev ? `<details class="block dev"><summary>開発者向けの情報</summary><
   if (meta.lock) {
     const record = pageLockFile(root, id, meta.lock);
     fs.mkdirSync(path.dirname(record), { recursive: true });
-    fs.writeFileSync(record, `${JSON.stringify({ lock: meta.lock, lockFiles: run?.lock ? run.lockFiles ?? {} : lock.files }, null, 2)}\n`);
+    fs.writeFileSync(record, `${JSON.stringify(sealRecord({ lock: meta.lock, lockFiles: run?.lock ? run.lockFiles ?? {} : lock.files }), null, 2)}\n`);
   }
   const bytes = Buffer.byteLength(html);
   const warnings = [];

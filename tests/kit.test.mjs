@@ -185,20 +185,47 @@ test('doctor knows the same efforts as setup', async () => {
 });
 
 test('the test database scripts are saved for Windows PowerShell 5.1 and check the mark before emptying', () => {
-  const dir = 'templates/test-db/postgresql';
-  for (const name of fs.readdirSync(path.join(KIT_ROOT, dir))) {
-    const bytes = fs.readFileSync(path.join(KIT_ROOT, dir, name));
-    // Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI code page.
-    assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${name} keeps its UTF-8 BOM`);
-    assert.doesNotMatch(bytes.toString('utf8').replace(/@'\r?\n[\s\S]*?\r?\n'@/g, ''), /\?\?|\?\.|&&|\|\|/, `${name} uses nothing PowerShell 5.1 lacks (SQL in @'...'@ aside)`);
+  for (const dir of ['templates/test-db/postgresql', 'templates/test-db/sqlserver', 'templates/test-db/mysql']) {
+    assert.deepEqual(fs.readdirSync(path.join(KIT_ROOT, dir)).sort(), ['create-old-db.ps1', 'db-common.ps1', 'reset-old.ps1'], dir);
+    for (const name of fs.readdirSync(path.join(KIT_ROOT, dir))) {
+      const bytes = fs.readFileSync(path.join(KIT_ROOT, dir, name));
+      // Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI code page.
+      assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${dir}/${name} keeps its UTF-8 BOM`);
+      assert.doesNotMatch(bytes.toString('utf8').replace(/@'\r?\n[\s\S]*?\r?\n'@/g, '').replace(/@"\r?\n[\s\S]*?\r?\n"@/g, ''), /\?\?|\?\.|&&|\|\|/, `${dir}/${name} uses nothing PowerShell 5.1 lacks (SQL in here-strings aside)`);
+    }
+    const common = read(`${dir}/db-common.ps1`);
+    assert.match(common, /-cnotmatch '\^\[a-z0-9\]\[a-z0-9_\]\*_spec_relay\$'/, `${dir}: the name is checked case-sensitively`);
+    assert.match(common, /spec_relay_owner/, `${dir}: the mark is the spec_relay_owner table`);
+    // A seed or DDL file that reaches outside the test database is refused.
+    assert.match(common, /use\\s/, `${dir}: USE is refused in the SQL files`);
+    assert.match(common, /create\\s\+database|create\\s\+\(database|\(create\|drop\)\\s\+database/, `${dir}: CREATE DATABASE is refused in the SQL files`);
+    const create = read(`${dir}/create-old-db.ps1`);
+    assert.ok(create.indexOf('Test-Mark') < create.toLowerCase().indexOf('drop database'), `${dir}: -Recreate checks the mark before dropping`);
+    const reset = read(`${dir}/reset-old.ps1`);
+    assert.ok(reset.indexOf('Test-Mark') < reset.toLowerCase().search(/truncate|delete from/), `${dir}: the mark is checked before anything is emptied`);
+    // (PostgreSQL evaluates Get-Files as an argument before psql runs.)
+    if (!dir.endsWith('postgresql')) assert.ok(reset.indexOf('Get-Files $Seed') < reset.toLowerCase().search(/truncate|delete from/), `${dir}: the seed files are checked before anything is emptied`);
   }
+  const dir = 'templates/test-db/postgresql';
   const common = read(`${dir}/db-common.ps1`);
-  assert.match(common, /-cnotmatch '\^\[a-z0-9\]\[a-z0-9_\]\*_spec_relay\$'/, 'the name is checked case-sensitively');
   const reset = read(`${dir}/reset-old.ps1`);
-  assert.ok(reset.indexOf('Test-Mark') < reset.indexOf('truncate'), 'the mark is checked before anything is emptied');
   assert.match(reset, /'spec_relay'\)/, 'the mark itself is never emptied');
   assert.match(reset, /'-1', '-c', \$Guard, '-c', \$empty/, 'the database checks its own name and mark in the transaction that empties it');
   assert.match(common, /current_database\(\) !~ '\^\[a-z0-9\]/);
+  // SQL Server: the guard is in the transaction that empties, and the seed
+  // runs in the same session between emptying and the reseed.
+  const ssReset = read('templates/test-db/sqlserver/reset-old.ps1');
+  assert.match(ssReset, /begin transaction;\nif db_name\(\) <> 'DBNAME' or object_id\('spec_relay\.spec_relay_owner', 'U'\) is null/);
+  assert.match(ssReset, /Invoke-KitSqlFiles \$Db \(@\(\$beforeFile\) \+ \$seedFiles \+ @\(\$afterFile\)\)/);
+  assert.match(ssReset, /dbcc checkident/, 'identity columns are reseeded');
+  assert.match(read('templates/test-db/sqlserver/db-common.ps1'), /TEST_DB_SERVER/);
+  // MySQL: the guard is in the script that truncates, and the seed is fed to
+  // the client from the file (a PowerShell pipe would garble Japanese).
+  const myReset = read('templates/test-db/mysql/reset-old.ps1');
+  assert.match(myReset, /spec-relay: not a test database/);
+  assert.match(myReset, /set foreign_key_checks = 0;/);
+  assert.match(read('templates/test-db/mysql/db-common.ps1'), /RedirectStandardInput/);
+  assert.match(read('templates/test-db/mysql/create-old-db.ps1'), /utf8mb4/);
 });
 
 // The scripts for real, on a PostgreSQL server named by TEST_DB_HOST, TEST_DB_PORT and TEST_DB_USER
@@ -257,6 +284,145 @@ test('the test database scripts create, reset, keep history and refuse what the 
     assert.equal(psql(db, 'select count(*) from shared'), '1');
   } finally {
     psql('postgres', `drop database if exists ${db}`);
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// The SQL Server scripts for real, on a server named by TEST_DB_SERVER (and
+// TEST_DB_USER / TEST_DB_PASSWORD for SQL authentication; a throwaway one:
+// the test creates and drops a database named kittest_<random>_spec_relay).
+// Not yet run against a real server when these scripts were added; this is
+// the verification docs/DATABASE.md asks for (SPEC_RELAY_TEST_DB_REAL_SQLSERVER=1
+// with pwsh and sqlcmd).
+test('the SQL Server test database scripts create, reset, keep history and refuse what the kit did not make', { skip: !process.env.SPEC_RELAY_TEST_DB_REAL_SQLSERVER && 'set SPEC_RELAY_TEST_DB_REAL_SQLSERVER=1 with pwsh, sqlcmd and a throwaway SQL Server' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-relay-testdb-'));
+  const scripts = path.join(repo, 'migration', 'scripts');
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.mkdirSync(path.join(repo, 'db'));
+  const db = `kittest_${Math.random().toString(36).slice(2, 10)}_spec_relay`;
+  for (const name of fs.readdirSync(path.join(KIT_ROOT, 'templates/test-db/sqlserver'))) {
+    let text = read(`templates/test-db/sqlserver/${name}`);
+    if (name === 'db-common.ps1') text = text.replace("$Db = 'sales_spec_relay'", `$Db = '${db}'`).replace("'db/demo-data.sql', 'migration/scripts/seed-old.sql'", "'db/demo-data.sql'");
+    fs.writeFileSync(path.join(scripts, name), text);
+  }
+  fs.writeFileSync(path.join(repo, 'db/schema.sql'), 'create table dbo.customer (id int identity(1, 1) primary key, name nvarchar(50) not null);\ncreate table dbo.empty_one (id int identity(500, 1) primary key);\ncreate table dbo.flyway_schema_history (v int);\ninsert into dbo.flyway_schema_history values (1);\n');
+  const seed = "set identity_insert dbo.customer on;\ninsert into dbo.customer (id, name) values (1, N'テスト顧客A'), (2, N'テスト顧客B');\nset identity_insert dbo.customer off;\n";
+  fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), seed);
+  const auth = process.env.TEST_DB_USER ? ['-U', process.env.TEST_DB_USER] : ['-E'];
+  const env = { ...process.env, ...(process.env.TEST_DB_PASSWORD ? { SQLCMDPASSWORD: process.env.TEST_DB_PASSWORD } : {}) };
+  const sql = (database, text) => {
+    const r = spawnSync('sqlcmd', ['-S', process.env.TEST_DB_SERVER, '-d', database, '-b', '-I', '-C', '-h', '-1', '-W', ...auth, '-Q', `set nocount on; ${text}`], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return r.stdout.trim();
+  };
+  const drop = () => {
+    spawnSync('sqlcmd', ['-S', process.env.TEST_DB_SERVER, '-d', 'master', '-b', '-C', ...auth, '-Q', `alter database [${db}] set single_user with rollback immediate; drop database [${db}]`], { encoding: 'utf8', env });
+  };
+  const ps = (file, ...args) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(scripts, file), ...args], { encoding: 'utf8', env });
+  try {
+    assert.equal(ps('create-old-db.ps1').status, 0);
+    assert.equal(sql(db, "insert into dbo.customer (name) output inserted.id values (N'x')"), '3', 'the identity follows the seeded ids');
+    assert.equal(ps('reset-old.ps1').status, 0);
+    assert.equal(sql(db, 'select count(*) from dbo.customer'), '2');
+    assert.equal(sql(db, 'select name from dbo.customer where id = 1'), 'テスト顧客A');
+    assert.equal(sql(db, 'select count(*) from dbo.flyway_schema_history'), '1', 'migration history is kept');
+    assert.equal(sql(db, 'insert into dbo.empty_one output inserted.id default values'), '500', 'an empty table keeps its own start');
+    assert.equal(ps('reset-old.ps1').status, 0);
+    assert.equal(sql(db, 'insert into dbo.empty_one output inserted.id default values'), '500', 'and returns to it after a reset');
+    // A kept table that refers to an emptied one stops the reset, by name, and nothing changes.
+    sql(db, 'alter table dbo.flyway_schema_history add c int; alter table dbo.flyway_schema_history add constraint fk_hist_c foreign key (c) references dbo.customer (id)');
+    const kept = ps('reset-old.ps1');
+    assert.notEqual(kept.status, 0);
+    assert.match(kept.stdout + kept.stderr, /kept tables refer to tables that would be emptied: \[dbo\]\.\[flyway_schema_history\]/);
+    assert.equal(sql(db, 'select count(*) from dbo.customer'), '2');
+    sql(db, 'alter table dbo.flyway_schema_history drop constraint fk_hist_c; alter table dbo.flyway_schema_history drop column c');
+    // A seed that moves to another database is refused before anything is emptied.
+    fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), `use master;\n${seed}`);
+    const moved = ps('reset-old.ps1');
+    assert.notEqual(moved.status, 0);
+    assert.match(moved.stdout + moved.stderr, /USE・CREATE\/DROP\/ALTER DATABASE/);
+    assert.equal(sql(db, 'select count(*) from dbo.customer'), '2');
+    fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), seed);
+    assert.equal(ps('create-old-db.ps1', '-Recreate').status, 0);
+    // A database of the same name that the kit did not make: nothing is emptied.
+    drop();
+    sql('master', `create database [${db}]`);
+    sql(db, 'create table dbo.shared (x int); insert into dbo.shared values (1)');
+    assert.notEqual(ps('create-old-db.ps1').status, 0);
+    assert.notEqual(ps('create-old-db.ps1', '-Recreate').status, 0);
+    assert.notEqual(ps('reset-old.ps1').status, 0);
+    assert.equal(sql(db, 'select count(*) from dbo.shared'), '1');
+  } finally {
+    drop();
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// The MySQL scripts for real, on a server named by TEST_DB_HOST, TEST_DB_PORT,
+// TEST_DB_USER and TEST_DB_PASSWORD (a throwaway one, as above). Not yet run
+// against a real server when these scripts were added; this is the
+// verification docs/DATABASE.md asks for (SPEC_RELAY_TEST_DB_REAL_MYSQL=1
+// with pwsh and mysql).
+test('the MySQL test database scripts create, reset, keep history and refuse what the kit did not make', { skip: !process.env.SPEC_RELAY_TEST_DB_REAL_MYSQL && 'set SPEC_RELAY_TEST_DB_REAL_MYSQL=1 with pwsh, mysql and a throwaway MySQL' }, async () => {
+  const { spawnSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-relay-testdb-'));
+  const scripts = path.join(repo, 'migration', 'scripts');
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.mkdirSync(path.join(repo, 'db'));
+  const db = `kittest_${Math.random().toString(36).slice(2, 10)}_spec_relay`;
+  for (const name of fs.readdirSync(path.join(KIT_ROOT, 'templates/test-db/mysql'))) {
+    let text = read(`templates/test-db/mysql/${name}`);
+    if (name === 'db-common.ps1') text = text.replace("$Db = 'sales_spec_relay'", `$Db = '${db}'`).replace("'db/demo-data.sql', 'migration/scripts/seed-old.sql'", "'db/demo-data.sql'");
+    fs.writeFileSync(path.join(scripts, name), text);
+  }
+  fs.writeFileSync(path.join(repo, 'db/schema.sql'), 'create table customer (id int auto_increment primary key, name varchar(50) not null);\ncreate table flyway_schema_history (v int);\ninsert into flyway_schema_history values (1);\n');
+  const seed = "insert into customer (id, name) values (1, 'テスト顧客A'), (2, 'テスト顧客B');\n";
+  fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), seed);
+  const env = { ...process.env, ...(process.env.TEST_DB_PASSWORD ? { MYSQL_PWD: process.env.TEST_DB_PASSWORD } : {}) };
+  const mysql = (database, text) => {
+    const args = ['--host', process.env.TEST_DB_HOST, '--port', process.env.TEST_DB_PORT || '3306', '--user', process.env.TEST_DB_USER, '--default-character-set=utf8mb4', '--batch', '--skip-column-names', '--raw'];
+    if (database) args.push('--database', database);
+    const r = spawnSync('mysql', [...args, '-e', text], { encoding: 'utf8', env });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const ps = (file, ...args) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(scripts, file), ...args], { encoding: 'utf8', env });
+  try {
+    assert.equal(ps('create-old-db.ps1').status, 0);
+    mysql(db, "insert into customer (name) values ('x')");
+    assert.equal(mysql(db, 'select max(id) from customer'), '3', 'the auto-increment follows the seeded ids');
+    assert.equal(ps('reset-old.ps1').status, 0);
+    assert.equal(mysql(db, 'select count(*) from customer'), '2');
+    assert.equal(mysql(db, 'select name from customer where id = 1'), 'テスト顧客A');
+    assert.equal(mysql(db, 'select count(*) from flyway_schema_history'), '1', 'migration history is kept');
+    // A kept table that refers to an emptied one stops the reset, by name, and nothing changes.
+    mysql(db, 'alter table flyway_schema_history add column c int, add constraint fk_hist_c foreign key (c) references customer (id)');
+    const kept = ps('reset-old.ps1');
+    assert.notEqual(kept.status, 0);
+    assert.match(kept.stdout + kept.stderr, /空にしない表が、空にする表を外部キーで指しています: flyway_schema_history/);
+    assert.equal(mysql(db, 'select count(*) from customer'), '2');
+    mysql(db, 'alter table flyway_schema_history drop foreign key fk_hist_c, drop column c');
+    // A seed that moves to another database is refused before anything is emptied.
+    fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), `use mysql;\n${seed}`);
+    const moved = ps('reset-old.ps1');
+    assert.notEqual(moved.status, 0);
+    assert.match(moved.stdout + moved.stderr, /USE・CREATE\/DROP\/ALTER DATABASE/);
+    assert.equal(mysql(db, 'select count(*) from customer'), '2');
+    fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), seed);
+    assert.equal(ps('create-old-db.ps1', '-Recreate').status, 0);
+    // A database of the same name that the kit did not make: nothing is emptied.
+    mysql('', `drop database \`${db}\``);
+    mysql('', `create database \`${db}\``);
+    mysql(db, 'create table shared (x int); insert into shared values (1)');
+    assert.notEqual(ps('create-old-db.ps1').status, 0);
+    assert.notEqual(ps('create-old-db.ps1', '-Recreate').status, 0);
+    assert.notEqual(ps('reset-old.ps1').status, 0);
+    assert.equal(mysql(db, 'select count(*) from shared'), '1');
+  } finally {
+    spawnSync('mysql', ['--host', process.env.TEST_DB_HOST, '--port', process.env.TEST_DB_PORT || '3306', '--user', process.env.TEST_DB_USER, '-e', `drop database if exists \`${db}\``], { encoding: 'utf8', env });
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
