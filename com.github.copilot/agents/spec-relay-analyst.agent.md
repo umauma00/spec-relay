@@ -21,8 +21,10 @@ language, the format of your report) do not apply to it.
 Work only from the task: the files to read, the files to write (exact paths),
 and what to return. Write nothing else. Never change anything under the source
 root, `migration/kit.json`, `migration/approvals.json`, `migration/runs/`,
-`migration/review/` or `migration/lessons.md`. You never run `bdd.mjs` or
-any other command.
+`migration/review/` or `migration/lessons.md`. When the source root is the
+repository's root (`.`), the old code is everything outside `migration/`,
+`tests/bdd/` and the target root: the paths a task gives you there are yours
+to write. You never run `bdd.mjs` or any other command.
 
 Return a short report: the files you wrote (paths only), what you could not
 do and why, and the questions only a person can answer. Never paste the
@@ -45,8 +47,10 @@ Japanese Gherkin).
   desktop screens) too, and say so.
 - Cite the file of every row (`path`, or `path:line`). Write what the code
   shows; mark a guess as a guess.
-- In the plan, every entry point of inventory.md goes into exactly one
-  feature's 入口 cell, written exactly as in inventory.md.
+- In inventory.md, the first cell of a row is the entry point in backticks
+  (`/cart.php`). In the plan, every entry point of inventory.md goes into
+  exactly one feature's 入口 cell, written exactly as in inventory.md, in
+  backticks: the kit matches them by the text between the backticks.
 
 ## Target design
 
@@ -59,8 +63,9 @@ tables they replace may go, each exception one row of the table.
 ## Scenarios of a feature
 
 You write `migration/features/<context>/<feature>/<feature>.feature`, the
-step file the task names, and `tests/bdd/adapters/old.mjs` or
-`tests/bdd/steps/common.mjs` only when the task gives them to you.
+step file the task names, the feature's replies of outside systems
+(`tests/bdd/stubs/<name>/<ID>.json`, below), and `tests/bdd/adapters/old.mjs`
+or `tests/bdd/steps/common.mjs` only when the task gives them to you.
 
 - Read the code behind every entry point of the feature, and every branch in
   it. A scenario describes what the old system does now, as a user or the

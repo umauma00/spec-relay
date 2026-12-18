@@ -378,8 +378,9 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    points), the survey files (hearing.md among them), kit.json's
    `oldSystem`, design.md, lessons.md, and these paths to write:
    `migration/features/<context>/<feature>/<feature>.feature`,
-   `tests/bdd/steps/<ID>.mjs`, and `tests/bdd/adapters/old.mjs` or
-   `tests/bdd/steps/common.mjs` only when this task holds them (Working in
+   `tests/bdd/steps/<ID>.mjs`, `tests/bdd/stubs/<name>/<ID>.json` for each
+   level 3 or 4 dependency the feature calls, and `tests/bdd/adapters/old.mjs`
+   or `tests/bdd/steps/common.mjs` only when this task holds them (Working in
    parallel). It reads the code behind every entry point and writes:
    - the feature in Japanese Gherkin, first tag `@id:<ID>`, one `ルール` per
      business rule, scenarios with their own `@id:<ID>-NNN`, boundary values
@@ -501,8 +502,8 @@ data the steps do not check.
 
 ## 6. Build the new system
 
-Before the first feature: one implementer task builds the **skeleton** of the
-new system from design.md: the build files, the shared configuration, the
+Before the first feature: one implementer task, which says that it builds the
+skeleton, builds the **skeleton** of the new system from design.md: the build files, the shared configuration, the
 database schema (with the person's naming rule and the listed exceptions,
 such as the framework's session tables) and the start and reset commands of
 design.md 新しいシステムの動かし方. Then, for a feature whose status says
@@ -567,7 +568,8 @@ holds it and run again. Differences are the person's to decide: open
 say the rest are meant run `finish --accept-differences` (never on your own;
 the accepted ones stay in finish.md and runs/finish.json). One checker task then reads the `@変更` and
 `@元で未確認` scenarios of all features together for contradictions (two
-features deciding the same rule differently) and reports; ask the person
+features deciding the same rule differently) and writes
+`migration/.work/finish-check.md`; ask the person
 about each one it finds. Show the person finish.md: the `@手動` scenarios are
 theirs to check, and the differences left and the decisions are theirs to
 confirm. Suggest a commit.

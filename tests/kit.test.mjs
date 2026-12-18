@@ -77,6 +77,17 @@ test('every subagent definition carries the environment-trial exception with its
   }
 });
 
+// What the skill hands a subagent must be allowed by that subagent's own rules,
+// or a literal model refuses it (as the trial did in 0.90.0 to 0.93.0).
+test('the subagents allow what the skill gives them: source root ".", the skeleton, the replies', () => {
+  const text = (role) => read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
+  for (const role of ['analyst', 'implementer']) assert.match(text(role), /When the source root is (?:the repository's root )?\(`\.`\), the old code is everything outside `migration\/`, `tests\/bdd\/` and the target root/, role);
+  assert.match(text('implementer'), /\*\*The skeleton\.\*\* A task that says it builds the skeleton/);
+  assert.match(read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
+  assert.match(text('analyst'), /`tests\/bdd\/stubs\/<name>\/<ID>\.json`/);
+  assert.match(text('checker'), /under `migration\/\.work\/`/);
+});
+
 test('the skill is hidden and the kit files it names exist', () => {
   const text = read('skills/spec-relay/SKILL.md');
   const meta = frontmatter(text);

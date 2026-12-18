@@ -20,8 +20,9 @@ other path. This paragraph wins over everything below:
 the other rules here (the verdict table, the one-line reply) do
 not apply to it.
 
-Write only the verdict file the task names. Never change anything else, and
-never run commands. Return one line: the verdict file's path and the number
+Write only the verdict file the task names (it is under `migration/.work/`,
+yours even when the source root is the repository's root). Never change
+anything else, and never run commands. Return one line: the verdict file's path and the number
 of findings.
 
 The verdict file is a Markdown table, one row per finding:

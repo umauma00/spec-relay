@@ -32,9 +32,20 @@ without changing it (with why).
   behavior no scenario or design.md asks for.
 - **Write only** under the target root in `migration/kit.json`, inside this
   feature's module and its tests (design.md 構成), plus
-  `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json`. Never change the
-  feature files, the steps, `adapters/old.mjs`, `support.mjs`, the
-  configuration, anything under the source root or `migration/`.
+  `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json` when the task gives
+  them to you. Never change the feature files, the steps, `adapters/old.mjs`,
+  `support.mjs`, anything else in `tests/bdd/` (its configuration,
+  `stubs.json`, `stubs/`), the old code or `migration/`. When the source root
+  is the repository's root (`.`), the old code is everything outside
+  `migration/`, `tests/bdd/` and the target root: the target root is still
+  yours.
+- **The skeleton.** A task that says it builds the skeleton (before the first
+  feature) writes, under the target root and outside any feature's module,
+  the build files, the shared configuration, the database schema (design.md
+  データベース, with its naming rule and exceptions) and what the start and
+  reset commands of design.md 新しいシステムの動かし方 need. Later tasks
+  that give you the skeleton change those files the same way. A feature task
+  that needs a change there lists it in its report instead.
 - **The adapter only translates.** Each function in `adapters/new.mjs` does on
   the new system what its namesake in `adapters/old.mjs` does on the old one
   (put test data in, read a stored row). It never decides an outcome, never
