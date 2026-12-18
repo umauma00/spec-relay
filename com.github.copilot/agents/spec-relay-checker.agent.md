@@ -43,10 +43,15 @@ settings per environment, bootstrap and startup files, docker compose,
 framework defaults the code relies on). Report what you find with its
 `path:line`, and for each row still not found, what you searched.
 
-When the task names questions (hearing.md 「調査のあとの質問」 or design.md
-「設計の質問」) before they go to the person: try to answer each from the code
-and the settings, with other words and places than its 探したこと. Report
-each one you can answer, with the answer and its `path:line`.
+When the task names questions (hearing.md 「調査のあとの質問」, design.md
+「設計の質問」 or migration/questions.md 「進行中の質問」) before they go to the
+person: try to answer each from the code and the settings, with other words
+and places than its 探したこと. Report each one you can answer, with the
+answer and its `path:line`. For the rest, check the recommendation: report
+a question whose 推奨 is なし when the code or the survey leans one way (say
+which, with `path:line`), and one whose 推奨 does not follow from its 根拠
+and 理由, or differs from what the same kind of evidence got in another
+question.
 
 ## Feature check
 

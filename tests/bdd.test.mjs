@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, adviceProblems, hasRecommendation, designQuestions, runningQuestions } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -1215,6 +1215,19 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   fs.appendFileSync(design, '\n## 設計の質問\n\n### D1 横断的な動き：セッション\n\n- **分類**：横断的な動き\n- **探したこと**：`session` を old/ で検索\n- **答え**：推奨どおり：再ログイン\n\n## 横断的な動き\n\n| 項目 | 元の動き | 新しいシステムでの再現 | 変える理由（変えるときだけ） |\n|---|---|---|---|\n| `セッションの保存先` | DB | Spring Session JDBC | |\n| セッションの有効期限 | 6 時間 | | |\n');
   assert.match(approve(root, 'design', quietly).problems.join('\n'), /does not say how the new system keeps: 「セッションの有効期限」 \(/);
   write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('| セッションの有効期限 | 6 時間 | |', '| セッションの有効期限 | 6 時間 | 管理側 6 時間（server.servlet.session.timeout） |'));
+  // Every question carries a recommendation, why, and the file it comes from.
+  assert.match(approve(root, 'design', quietly).problems.join('\n'), /設計の質問」 without 「- \*\*推奨\*\*：」: D1/);
+  write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('- **分類**：横断的な動き\n', '- **分類**：横断的な動き\n- **根拠**：セッションの保存先は DB\n- **推奨**：再ログイン\n'));
+  assert.match(approve(root, 'design', quietly).problems.join('\n'), /without 「- \*\*理由\*\*：」 for its 推奨: D1/);
+  write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('- **推奨**：再ログイン\n', '- **推奨**：再ログイン\n- **理由**：切り替えの夜は利用者が少ない\n'));
+  assert.match(approve(root, 'design', quietly).problems.join('\n'), /根拠\*\*：」 names no file .*: D1/);
+  write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('セッションの保存先は DB', '`migration/survey/runtime.md` のセッションの保存先（DB）'));
+  assert.equal(approve(root, 'design', quietly).code, 0);
+  // 推奨 なし is allowed when 理由 says why nothing leans either way.
+  write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('- **推奨**：再ログイン', '- **推奨**：なし'));
+  assert.deepEqual(adviceProblems(designQuestions(fs.readFileSync(design, 'utf8')), 'x'), []);
+  assert.equal(hasRecommendation(designQuestions(fs.readFileSync(design, 'utf8'))[0]), false);
+  write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('- **推奨**：なし', '- **推奨**：再ログイン'));
   assert.equal(approve(root, 'design', quietly).code, 0);
   // A survey approved before 0.97.0 has no runtime.md: the design is not asked for the section.
   fs.rmSync(runtime);
@@ -1250,4 +1263,24 @@ test('a survey first approved before 0.97.0 is approved again without runtime.md
   fs.rmSync(path.join(root, 'migration/survey/runtime.md'));
   fs.rmSync(path.join(root, 'migration/approvals.json'));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /runtime\.md is missing/);
+});
+
+test('questions while the features are built: status lists them, finish waits for them, each carries a recommendation', () => {
+  const root = tempDir();
+  write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
+  assert.deepEqual(runningQuestions(fs.readFileSync(path.join(KIT, 'templates/migration/questions.md'), 'utf8')), [], 'the template has no question');
+  const r1 = (fields) => `# 進行中の質問\n\n## 進行中の質問\n\n### R1 シナリオ：帳票の印刷\n\n- **分類**：シナリオ\n- **質問**：帳票の印刷を確かめられません。\n${fields}- **探したこと**：\`print\` を old/ で検索\n- **答え**：（未回答）\n`;
+  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：専用プリンターが要る\n'));
+  let st = status(root);
+  assert.deepEqual(st.waiting, { questions: ['R1'], withoutRecommendation: 0 });
+  assert.doesNotMatch(st.problems.join('\n'), /進行中の質問/);
+  assert.match(finish(root).problems.join('\n'), /進行中の質問」 not answered yet: R1/);
+  write(root, 'migration/questions.md', r1(''));
+  st = status(root);
+  assert.equal(st.waiting.withoutRecommendation, 1);
+  assert.match(st.problems.join('\n'), /進行中の質問」 without 「- \*\*推奨\*\*：」: R1/);
+  write(root, 'migration/questions.md', r1('- **根拠**：`migration/runs/old/ORD.json`\n- **推奨**：@手動\n- **理由**：専用プリンターが要る\n').replace('（未回答）', '推奨どおり：@手動'));
+  st = status(root);
+  assert.deepEqual(st.waiting.questions, []);
+  assert.doesNotMatch(finish(root).problems.join('\n'), /進行中の質問/);
 });

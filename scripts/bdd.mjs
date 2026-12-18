@@ -548,6 +548,8 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   problems.push(...st.problems);
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
   if (!st.steps.design.approved || st.steps.design.changed.length) problems.push('the target design is not approved as it is now');
+  const openRunning = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example && unanswered(q.answer));
+  if (openRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
   for (const r of st.rows.filter((x) => !x.written)) problems.push(`${r.id}: in plan.md, but no scenarios are written`);
   const lib = gherkinLib(root);
   const { features } = lib.problem ? { features: [] } : readFeatures(root, lib);
@@ -747,6 +749,7 @@ export function oldDdlFiles(root) {
 // survey/runtime.md 「動きを決める設定」: the behaviour across the system (sessions, locks, jobs, ...)
 // that the new system keeps. [{ item, key, behaviour, evidence, searched, none, unknown }]; null without the file.
 export const RUNTIME = 'migration/survey/runtime.md';
+export const QUESTIONS = 'migration/questions.md';
 // Only a cell that says nothing else counts as none / unknown: 「なしではなく Redis」 is a behaviour.
 // A note in parentheses may give the reason, but not a setting (a name, a path, a number): that is a behaviour.
 const NONE_CELL = /^[（(]?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a|unknown)[)）]?[。.]?(?:[（(][^）)A-Za-z0-9`/\\]*[)）])?$/i;
@@ -770,13 +773,30 @@ export function runtimeRows(root) {
   }).filter((r) => r.item);
 }
 // A source location: a path in backticks, a path with a folder, name.ext:line, or a build file by name.
-const LOCATION = /`[^`]*[./\\][^`]*`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*\.[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|(?:^|[^\w.])\.?[\w-]*\.(?:php|inc|ctp|ya?ml|json|xml|config|ini|properties|conf|env[\w.]*|example|cs|vb|aspx|java|kt|py|rb|js|ts|go|sql|sh|ps1|toml)\b|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile)\b/;
+const LOCATION = /`[^`]*[./\\][^`]*`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*\.[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|(?:^|[^\w.])\.?[\w-]*\.(?:php|inc|ctp|ya?ml|json|xml|config|ini|properties|conf|env[\w.]*|example|cs|vb|aspx|java|kt|py|rb|js|ts|go|sql|sh|ps1|toml|md|feature)\b|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile)\b/;
 // What was searched: a term or a path in backticks, a path, or that only a person can know.
 const SEARCHED = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*|人にしか分からない/;
 export const searchedEnough = (text) => {
   const t = String(text ?? '').trim();
   return Boolean(t) && !/^[（(]検索した言葉と場所[)）]$/.test(t) && SEARCHED.test(t);
 };
+// Every question carries the answer the survey points to (推奨), why (理由) and where it was seen (根拠).
+// 推奨 なし is allowed only when nothing in the code or the survey leans either way, said in 理由.
+const NO_ADVICE = /^[（(]?(?:推奨)?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a)[)）]?[。.]?$/i;
+const PLACEHOLDER = /^[（(][^）)]*[)）]$/;
+const filled = (text) => { const t = String(text ?? '').trim(); return Boolean(t) && !PLACEHOLDER.test(t); };
+export const hasRecommendation = (q) => filled(q?.recommendation) && !NO_ADVICE.test(String(q.recommendation).replace(/[*_]/g, '').trim());
+export function adviceProblems(questions, where) {
+  const problems = [];
+  const name = (list) => `${list.map((q) => q.heading).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
+  const blank = questions.filter((q) => !filled(q.recommendation));
+  if (blank.length) problems.push(`${where} without 「- **推奨**：」: ${name(blank)}; recommend the answer the survey and the code point to, with 理由 and 根拠 (推奨 なし only when nothing leans either way, and 理由 says why)`);
+  const why = questions.filter((q) => filled(q.recommendation) && !filled(q.reason));
+  if (why.length) problems.push(`${where} without 「- **理由**：」 for its 推奨: ${name(why)}; say why, from what the survey found`);
+  const source = questions.filter((q) => hasRecommendation(q) && !LOCATION.test(String(q.evidence ?? '')));
+  if (source.length) problems.push(`${where} whose 「- **根拠**：」 names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
+  return problems;
+}
 // The template as copied, of this kit or another: nothing filled in yet.
 export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return rows !== null && rows.every((r) => !r.behaviour && !r.evidence && !r.searched); };
 export function runtimeProblems(root, questions = []) {
@@ -890,6 +910,7 @@ export function approvalProblems(root, step) {
     if (!(legacy && runtimeMissing)) problems.push(...runtimeProblems(root, questions.filter((q) => !q.example)));
     const unsearched = questions.filter((q) => !q.example && !searchedEnough(q.searched) && !(legacy && !unanswered(q.answer)));
     if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without a real 「- **探したこと**：」 (the words searched in backticks and the folders or files, or 人にしか分からない and why): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
+    problems.push(...adviceProblems(questions.filter((q) => !q.example && !(legacy && !unanswered(q.answer))), 'migration/survey/hearing.md 「調査のあとの質問」'));
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
     if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its top-level 「- **答え**：」 line is empty or （未回答）; a longer answer goes on in indented lines): ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
@@ -918,6 +939,7 @@ export function approvalProblems(root, step) {
     if (openDesign.length) problems.push(`migration/design.md 「設計の質問」 not answered yet: ${openDesign.map((q) => q.heading).slice(0, 12).join(', ')}${openDesign.length > 12 ? ` and ${openDesign.length - 12} more` : ''}; ask the person (all at once) and write the answers`);
     const unsearchedDesign = asked.filter((q) => !searchedEnough(q.searched));
     if (unsearchedDesign.length) problems.push(`migration/design.md 「設計の質問」 without a real 「- **探したこと**：」 (terms in backticks and where, or 人にしか分からない and why): ${unsearchedDesign.map((q) => q.heading).slice(0, 12).join(', ')}; search the old code and settings before asking`);
+    problems.push(...adviceProblems(asked, 'migration/design.md 「設計の質問」'));
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
@@ -1020,7 +1042,19 @@ export function status(root) {
     const runs = new Set(rows.map((r) => readRun(root, 'new', r.id)?.run ?? null));
     next = fin?.ok && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
   }
-  return { oldSystem: oldSystem(root), steps, rows, problems, next };
+  // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
+  const running = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example);
+  const openRunning = running.filter((q) => unanswered(q.answer));
+  problems.push(...adviceProblems(openRunning, `${QUESTIONS} 「進行中の質問」`));
+  const unsearchedRunning = openRunning.filter((q) => !searchedEnough(q.searched));
+  if (unsearchedRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 without a real 「- **探したこと**：」: ${unsearchedRunning.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the runs and the survey before asking`);
+  const waitingList = [
+    ...(steps.survey.approved ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? []),
+    ...(steps.design.approved && !steps.design.changed.length ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? []),
+    ...running,
+  ].filter((q) => !q.example && unanswered(q.answer));
+  const waiting = { questions: waitingList.map((q) => q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
+  return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting };
 }
 
 // --- the command line ---------------------------------------------------------------------
@@ -1133,6 +1167,7 @@ export async function main(argv) {
     for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : 'not approved'}`);
     if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
     for (const x of r.rows) console.log(x.written ? `${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new} | next: ${x.next}${x.planned ? '' : ' (not in plan.md)'}` : `${x.id}  ${x.name}  | next: ${x.next}`);
+    if (r.waiting.questions.length) console.log(`Questions waiting for the person: ${r.waiting.questions.join(', ')}${r.waiting.withoutRecommendation ? ` (${r.waiting.withoutRecommendation} without a recommendation)` : ''}; ask them together (the canvas's questions page, or one list in the chat)`);
     if (r.next) console.log(`Next: ${r.next}`);
     return r.problems.length ? 1 : 0;
   }

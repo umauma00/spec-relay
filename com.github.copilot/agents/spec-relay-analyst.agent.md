@@ -64,6 +64,10 @@ Japanese Gherkin).
 - When a task gives you 「調査のあとの質問」 of hearing.md: one `###`
   heading per question (`### Q<n> <分類>：<what it is about>`), then the
   lines 分類, 質問, 根拠, 推奨, 理由, 探したこと and 答え （未回答） in the template's shape;
+  every question recommends the answer the survey and the code point to
+  (推奨), says why in 理由 and names in 根拠 the file it comes from (a survey
+  file or a source path); 推奨 なし only when nothing leans either way, said
+  in 理由;
   one question per outside system; a call that cannot be undone is always
   recommended level 4; for sign-in, name the method the code shows in 根拠 in
   plain words (ID とパスワード, SSO with Entra ID, Windows 統合認証), and never

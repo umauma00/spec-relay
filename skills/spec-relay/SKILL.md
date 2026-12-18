@@ -233,23 +233,36 @@ so that they can answer in one step.
 1. Put the situation, your recommendation and its reason in one or two
    everyday sentences, with the evidence (a survey file, a source path, a
    scenario id). Never a bare "what do you want?".
-2. **The canvas first.** Questions are written into a file and answered on
-   the `spec-relay` canvas, many at once, not through `ask_user` one by one.
-   Once per session, call `list_canvas_capabilities`: when the `spec-relay`
-   canvas is there (mainly the Copilot app; docs/CANVAS.md), every question
-   of item 6 goes to it. The host's question tool (`ask_user` in Copilot CLI,
-   `vscode/askQuestions` in VS Code) is only for: the two setup questions
-   (before the files exist), an approval (one yes/no each), and everything
-   when there is no canvas. With the tool: one question at a time, the
-   recommended choice first, marked 「（推奨）」 in Japanese or
-   "(recommended)" in English, then the other choices, each saying what
-   follows from it, and room for the person's own answer. Without the tool,
-   number the same choices in the chat.
-3. When only the person can know (who uses a screen, whether a test copy of
-   the old system exists, a business rule), recommend what the code suggests
-   and say that it is a guess; when nothing suggests anything, say so.
+2. **The canvas first.** Numbered questions (item 6) are written into their
+   file and answered on the `spec-relay` canvas, many at once, not through
+   the question tool one by one. Once per session, call
+   `list_canvas_capabilities`: when the `spec-relay` canvas is there (mainly
+   the Copilot app; docs/CANVAS.md), every numbered question goes to it. The
+   host's question tool (`ask_user` in Copilot CLI, `vscode/askQuestions` in
+   VS Code) is only for: the setup and environment-check asks (before the
+   files exist), a yes/no confirmation or an approval, and the numbered
+   questions when there is no canvas (item 6 says how). For a setup ask, a
+   confirmation or an approval: one at a time, the recommended choice first,
+   marked 「（推奨）」 in Japanese or "(recommended)" in English, then the
+   other choices, each saying what follows from it, and room for the
+   person's own answer. Without the tool, number the same choices in the
+   chat.
+3. **A recommendation from the survey on (nearly) every question.** Each
+   question has 推奨 (the answer the survey and the code point to), 理由 (why,
+   in one or two sentences, from what was found) and 根拠 (the survey file or
+   source path it comes from: `migration/survey/runtime.md`, `old/...:12`,
+   a run record). When only the person can know (who uses a screen, a
+   business rule, the day of the switch), still recommend what the code and
+   the survey suggest, and say in 理由 that it is a guess. 推奨 なし only when
+   nothing leans either way, and 理由 says so; a checker task tries to find
+   a recommendation for those first (2. Target design, 1. Survey step 5).
+   `approve survey`, `approve design` and `status` (for
+   migration/questions.md) name a question without 推奨, 理由 or, with a
+   recommendation, a 根拠 that names a file.
 4. A recommendation is never the answer: wait for theirs. Never present a
-   choice the kit forbids (skipping the old run or the review).
+   choice the kit forbids (skipping the old run or the review). On the
+   canvas, 「推奨どおり」 is preselected; what the person sends is their
+   answer.
 5. Never ask what the code answers. Ask only what the code could not settle
    or only the person can know, and say what the code showed. Never ask the
    person (or someone else, such as an operations team) for a way to
@@ -268,18 +281,25 @@ so that they can answer in one step.
    may want). A question about what the old system does or how to build
    the new one is never asked in the chat on its own: it is a numbered
    question in hearing.md or design.md, asked with the others still open,
-   at once. One that comes up after the design was approved goes into
-   design.md 「設計の質問」 too; the design then shows as changed, and the
-   person approves it again after the answer (`bdd.mjs approve design`).
-   The asks of running the work stay as this procedure gives them (setup,
-   starting the test copy, a tag the person decides, the review, approvals,
-   differences at the finish).
+   at once. After the design was approved, a question goes into design.md
+   「設計の質問」 only when its answer changes the design (the design then
+   shows as changed, and the person approves it again after the answer,
+   `bdd.mjs approve design`); every other question of the build goes to
+   migration/questions.md (item 6). What stays a single ask in the chat:
+   setup, starting the test copy of the old system, confirming the
+   adapters, the review itself and approvals. Everything else that needs
+   the person's decision is a numbered question.
 6. **Many questions at once**: the questions after the survey (hearing.md,
    Q1...), the target design's (design.md 「設計の質問」, D1...) and those that
    come up while the features are built (`migration/questions.md`
    「進行中の質問」, R1...: a scenario that cannot pass on the old system, a
-   review answer 「変えたい」「使っていない」「分からない」, a difference you
-   cannot place, a contradiction at the finish). Never one by one as they
+   scenario the implementer says cannot pass without changing it, a tag the
+   person decides (@変更, @手動), a review answer 「変えたい」「使っていない」
+   「分からない」, a difference you cannot place, a contradiction at the
+   finish). R numbers go on from the highest in the file and are never
+   reused; only you write migration/questions.md, and the R questions
+   about what the old system does get the same checker pass as the
+   survey's (search first, 探したこと). Never one by one as they
    come up: write each into its file in the shape of the template (copy
    `templates/migration/questions.md` of the kit when `migration/questions.md`
    is missing; 分類, 質問,
@@ -290,10 +310,12 @@ so that they can answer in one step.
      write one short chat message: how many questions wait there, that each
      has a recommendation, and that 「推奨どおり」 is already chosen so they
      only change what differs and press send. Do not also ask them with the
-     question tool, and do not list them again in the chat. Then wait. A
-     question still open after their answers stays on the canvas; mention
-     it once, never ask it in the chat. If they answer in the chat instead,
-     take that answer.
+     question tool, and do not list them again in the chat. Then end your
+     turn and wait. If they answer in the chat instead, take that answer.
+     If `open_canvas` fails, or they say they cannot see the canvas, use the
+     way without the canvas below for these questions. A question still
+     open after their answers stays on the canvas; when the work needs it,
+     mention it once in the chat (its number and your recommendation).
    - **Without the canvas**: show them all in one message, numbered as in
      the files, one or two lines each (the question, your recommendation,
      and its reason with the evidence path), then ask once:
@@ -468,9 +490,12 @@ evidence and 探したこと; you ask them all at once (Asking the person item
 6) and write the answers in, and an analyst task writes what follows from
 them. Design questions are numbered D1, D2, ... (the survey's are Q1,
 Q2, ...). Before you show any batch of questions (the survey's or the
-design's), one checker task tries to answer each from the code and the
-settings with other words and places; a question it answers becomes a fact
-in the files instead. `approve design` refuses unanswered questions. The
+design's, or the R questions about the old system), one checker task
+tries to answer each from the code and the settings with other words and
+places; a question it answers becomes a fact in the files instead. The same
+task looks for a recommendation where 推奨 is なし, and checks that each
+推奨 follows from its 根拠 (the same evidence gives the same
+recommendation; Asking the person item 3). `approve design` refuses unanswered questions. The
 sections:
 
 - **構成**: one module per context by default (Spring Modulith style), how
@@ -741,7 +766,8 @@ system. Then, for a feature whose status says "implement":
    the system log the run names when there is one, to one implementer fix
    task, then run again. If the implementer reports that a
    scenario cannot pass without changing it, that is a question for the
-   person, not a change it may make.
+   person (an R question in migration/questions.md, Asking the person item
+   6), not a change it may make.
 3. Run `node "<kit>/scripts/bdd.mjs" check <ID>`. It names
    `adapters/new.mjs` and `paths.json` every time: show the person their
    current content in a few lines (an adapter only translates where data is;

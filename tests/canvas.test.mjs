@@ -96,7 +96,7 @@ test('the questions page shows each question with its evidence and recommendatio
   const running = answersPrompt(dir, [{ index: 4, heading: 'R1 元で確かめられない：その1', choice: 'other', text: '自動で' }]);
   assert.match(running.prompt, /^- R1（questions\.md「進行中の質問」の、（例）を除いて 1 番目）：本人のことば：自動で$/m);
   // Open questions first; the answered ones are folded after them.
-  const folded = all.indexOf('<details>');
+  const folded = all.indexOf('<details class="answered">');
   assert.ok(folded > all.indexOf('R1 元で確かめられない') && folded < all.indexOf('Q3 順番'), 'answered questions are folded after the open ones');
   assert.match(all, /<summary>答えたもの（1 件）<\/summary>/);
 });
