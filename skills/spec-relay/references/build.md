@@ -38,15 +38,15 @@ system. Then, for a feature whose status says "implement":
    reviewer's stuck review (`migration/.work/<ID>/review-stuck-new.md`)
    comes before the third. If the implementer
    reports that a scenario cannot pass without changing it, that is a
-   question for the person (an R question in migration/questions.md, Asking
-   the person item 6), not a change it may make.
+   question for the person (an R question in migration/questions.md,
+   [Asking the person](asking.md) item 6), not a change it may make.
    When every scenario passes, one reviewer task reviews the feature's new
    code (implementation review: the module, `adapters/new.mjs`,
    `paths.json`, design.md, lessons.md and the old code behind the entry
    points; `migration/.work/<ID>/review-new.md`). Give its findings to one
    implementer fix task, run new again until every scenario passes, then
-   start one recheck reviewer (`review-new-2.md`) as Reviews at the
-   checkpoints says.
+   start one recheck reviewer (`review-new-2.md`) as
+   [Reviews at the checkpoints](reviews.md) says.
 3. Run `node "<kit>/scripts/bdd.mjs" check <ID>`. It names
    `adapters/new.mjs` and `paths.json` every time: show the person their
    current content in a few lines (an adapter only translates where data is;

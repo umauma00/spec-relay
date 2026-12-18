@@ -18,11 +18,13 @@ write it once in `migration/lessons.md`.
    from in parentheses. Keep it short.
 4. **Who reads it.** Analysts, implementers and reviewers, and you after
    every compaction. Never the checker.
+
 ## Progress in the TODO list
 
 Keep the host's TODO list in step with `bdd.mjs status`: one item per step 0
 to 2, and per feature one item for its next step. The TODO list shows progress
 only: a ticked item is never the person's approval.
+
 ## When something stops
 
 When a command, a script or the kit's hook stops you, tell the person what it
@@ -33,13 +35,18 @@ agreement by hand, and never skip the old run, the review or the new run,
 even when asked. If the person insists on skipping, explain that the scenario
 would no longer be a checked specification and offer what the kit allows
 (`@元で未確認`, `@手動`, a draft page with `review --draft`).
+
 ## Status and resuming
 
 After a compaction or in a new session: re-read the core
-[SKILL.md](../SKILL.md) and the reference file of the current step
-(the routing table in the core names it), run the
-environment check, run `node "<kit>/scripts/bdd.mjs" status`, read
-lessons.md, and continue with the first step it names. When that step has a
+[SKILL.md](../SKILL.md), the reference file of the current step (the
+routing table in the core names it), this file itself
+(`lessons-and-status.md`), and any cross-cutting reference file the work
+involves (a question, a subagent, a checkpoint, a correction, the TODO list,
+something stopped, resuming; and [setup.md](setup.md) when handling
+environment-check results), run the environment check, run
+`node "<kit>/scripts/bdd.mjs" status`, read lessons.md, and continue with
+the first step it names. When that step has a
 review checkpoint (the survey before its questions, the design before its
 choices, the current feature's step 3 or step 6), look for its review file
 and its `-2` recheck under `migration/.work/`. A missing file (another

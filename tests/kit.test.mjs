@@ -105,11 +105,48 @@ test('the skill is hidden and the kit files it names exist', () => {
   const meta = frontmatter(text);
   assert.equal(meta.name, 'spec-relay');
   assert.equal(meta['user-invocable'], 'false');
-  // Every relative link of the core and of each reference file resolves
-  // from the folder of the file that carries it.
-  for (const file of skillFiles()) {
-    for (const [, link] of read(`${SKILL_DIR}/${file}`).matchAll(/\]\((\.[^)#]+)\)/g)) {
-      assert.ok(fs.existsSync(path.resolve(KIT_ROOT, SKILL_DIR, path.dirname(file), link)), `${file}: broken link ${link}`);
+  // Every relative link in the core, the reference files, and recommendations.md
+  // resolves from the folder of the file that carries it (including sibling
+  // links such as asking.md and recommendations.md, plus #anchors when present).
+  const headingAnchors = (md) => {
+    const counts = new Map();
+    const anchors = new Set();
+    let fence = null;
+    for (const line of md.split(/\r?\n/)) {
+      const fenceMatch = line.match(/^(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        if (!fence) fence = fenceMatch[1][0];
+        else if (fenceMatch[1][0] === fence) fence = null;
+        continue;
+      }
+      if (fence) continue;
+      const m = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+      if (!m) continue;
+      // Match GitHub heading slugs: strip inline links and punctuation, keep Unicode letters/digits, '_' and '-'.
+      const base = m[1]
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+        .replace(/\s/g, '-');
+      const n = counts.get(base) ?? 0;
+      counts.set(base, n + 1);
+      anchors.add(n === 0 ? base : `${base}-${n}`);
+    }
+    return anchors;
+  };
+  for (const file of [...skillFiles(), 'recommendations.md']) {
+    for (const [, link] of read(`${SKILL_DIR}/${file}`).matchAll(/\]\(([^)\s]+)\)/g)) {
+      // Skip external URLs (scheme: or //) and same-file #anchors.
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(link)) continue;
+      const hash = link.indexOf('#');
+      const target = decodeURIComponent(hash < 0 ? link : link.slice(0, hash));
+      const anchor = hash < 0 ? '' : decodeURIComponent(link.slice(hash + 1));
+      const resolved = path.resolve(KIT_ROOT, SKILL_DIR, path.dirname(file), target);
+      assert.ok(fs.existsSync(resolved), `${file}: broken link ${link}`);
+      if (anchor) {
+        assert.ok(headingAnchors(fs.readFileSync(resolved, 'utf8')).has(anchor), `${file}: broken anchor ${link}`);
+      }
     }
   }
   for (const rel of ['scripts/setup.mjs', 'scripts/doctor.mjs', 'scripts/bdd.mjs', 'docs/WORKFLOW.md', 'docs/BDD.md', 'docs/DATABASE.md']) {
@@ -121,7 +158,8 @@ test('the skill is hidden and the kit files it names exist', () => {
   for (const [, command] of readSkill().matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
   // Nothing of the OpenSpec flow is left in what the agents read.
   for (const file of [...skillFiles().map((f) => `${SKILL_DIR}/${f}`), ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
-    // (?<![-\w]) keeps the kit's own references/business-review.md out of it.
+    // (?<![-\w]) skips names with a preceding letter, digit, '_' or '-', keeping
+    // the kit's own references/business-review.md out of it.
     assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|(?<![-\w])review\.md|(?<!canvas_)capabilit/i, file);
   }
 });
@@ -144,12 +182,15 @@ test('every reference file of the skill is linked from the core, and doctor dete
   assert.match(core.replace(/\s+/g, ' '), /Before starting or continuing that step, read its reference file in full/);
   assert.match(core.replace(/\s+/g, ' '), /After a compaction or in a new session, before acting: re-read this core file and the reference file of the current step/);
   const { checkKit } = await import('../scripts/doctor.mjs');
-  const missing = checkKit({
-    kitRoot: KIT_ROOT, kitVersion: 'x', t: (ja, en) => en,
-    exists: (f) => fs.existsSync(f) && !f.replace(/\\/g, '/').endsWith('skills/spec-relay/references/survey.md'),
-  });
-  assert.equal(missing.level, 'fail');
-  assert.match(missing.message, /skills\/spec-relay\/references\/survey\.md/);
+  for (const file of files) {
+    const rel = `${SKILL_DIR}/${file}`;
+    const missing = checkKit({
+      kitRoot: KIT_ROOT, kitVersion: 'x', t: (ja, en) => en,
+      exists: (f) => fs.existsSync(f) && !f.replace(/\\/g, '/').endsWith(rel),
+    });
+    assert.equal(missing.level, 'fail', rel);
+    assert.ok(missing.message.includes(rel), `${rel}: ${missing.message}`);
+  }
 });
 
 test('the person\'s database rule is in the design template, the skill and the implementer', () => {

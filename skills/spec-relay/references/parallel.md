@@ -10,8 +10,8 @@ read the code and write the files.
 - **Who does what.** `spec-relay-analyst` writes survey files, scenarios,
   steps and the old adapter. `spec-relay-checker` checks an analyst's work
   against the source code and writes only its verdict file.
-  `spec-relay-reviewer` reviews finished work at the checkpoints (Reviews at
-  the checkpoints) and writes only its review file.
+  `spec-relay-reviewer` reviews finished work at the checkpoints
+  ([Reviews at the checkpoints](reviews.md)) and writes only its review file.
   `spec-relay-implementer` builds the new system. Delegate also a single task
   that reads many files to write a few lines. A change whose text you already
   know, in one file, is yours. What a script can compute is the script's.

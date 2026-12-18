@@ -17,13 +17,8 @@ evidence and 探したこと; you ask them all at once ([Asking the person](aski
 them. One reviewer task then reviews the draft against the survey and the
 old code (design review) before the questions are shown, and the analyst
 fixes what it finds. Design questions are numbered D1, D2, ... (the survey's are Q1,
-Q2, ...). Before you show any batch of questions (the survey's or the
-design's, or the R questions about the old system), one checker task
-tries to answer each from the code and the settings with other words and
-places; a question it answers becomes a fact in the files instead. The same
-task looks for a recommendation where 推奨 is なし, and checks that each
-推奨 follows from its 根拠 (the same evidence gives the same
-recommendation; [Asking the person](asking.md) item 3). `approve design` refuses unanswered questions. The
+Q2, ...). Before showing the questions, run the checker pass
+([Asking the person](asking.md) item 6). `approve design` refuses unanswered questions. The
 sections:
 
 - **構成**: one module per context by default (Spring Modulith style), how

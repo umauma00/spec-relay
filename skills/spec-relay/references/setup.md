@@ -40,9 +40,11 @@
      language and framework (detected), the source root (detected), the
      target language (the person's words; when they have not named it, this
      is the one setting to ask on its own first), the target root (a new
-     folder named after the target language, such as `java/`), the language
-     of the documents and scenarios (the person's; the review page is
-     Japanese), how many subagents may run at once, and the model and
+     folder named after the target language, such as `java/`), the display
+     language setting (`--language`, `ja` or `en`, recorded in
+     `migration/kit.json` and used by `doctor`; templates, Gherkin scenarios,
+     review pages, the canvas and `finish.md` stay Japanese), how many
+     subagents may run at once, and the model and
      reasoning effort of each subagent role (see [Models of the subagents](models.md):
      recommend `session` for the analyst and the implementer, and for the
      reviewer and the checker a model of another family than this session's
@@ -101,8 +103,8 @@
    Where the host shows the model a subagent ran on (Copilot CLI: its row
    and `/tasks`), compare it with the task's `model`: a host may run a model
    it cannot honor on this session's model without an error, and the trial
-   file cannot tell. Tell the person about any difference (Models of the
-   subagents); where the host does not show it, say that it could not be
+   file cannot tell. Tell the person about any difference
+   ([Models of the subagents](models.md)); where the host does not show it, say that it could not be
    checked. If
    this host cannot start subagents at all, tell the person that the kit needs
    them (Copilot CLI: `/subagents`; VS Code: the Copilot harness) and stop.

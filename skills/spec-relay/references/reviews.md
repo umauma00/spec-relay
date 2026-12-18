@@ -34,8 +34,8 @@ next reader will.
 - **Acting on it.** Give every `必須` and `推奨` finding to one fix task of
   the role that wrote the work (analyst or implementer), except those marked
   `人に確認` and those that would change a person's decision: those you put
-  to the person, with the reviewer's evidence and your recommendation (Asking
-  the person). Then start one new reviewer to recheck what changed: one
+  to the person, with the reviewer's evidence and your recommendation
+  ([Asking the person](asking.md)). Then start one new reviewer to recheck what changed: one
   recheck per checkpoint. Every `必須` finding the recheck lists, still open
   or new, goes to the person; its `推奨` findings are listed to the person in
   one line and do not hold the work up. When you show the work to the person, say in one

@@ -15,8 +15,8 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    `migration/features/<context>/<feature>/<feature>.feature`,
    `tests/bdd/steps/<ID>.mjs`, `tests/bdd/stubs/<name>/<ID>.json` for each
    level 3 or 4 dependency the feature calls, and `tests/bdd/adapters/old.mjs`
-   or `tests/bdd/steps/common.mjs` only when this task holds them (Working in
-   parallel). It reads the code behind every entry point and writes:
+   or `tests/bdd/steps/common.mjs` only when this task holds them
+   ([Working in parallel](parallel.md)). It reads the code behind every entry point and writes:
    - the feature in Japanese Gherkin, first tag `@id:<ID>`, one `ルール` per
      business rule, scenarios with their own `@id:<ID>-NNN`, boundary values
      as a `シナリオテンプレート` with `例` (4,999 and 5,000), a `# 元: path:line`

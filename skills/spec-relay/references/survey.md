@@ -96,8 +96,8 @@ come at once with the code's evidence.
      order of plan.md when it is not obvious.
    Before asking, one reviewer task reviews the survey files, plan.md and
    the questions together ([Reviews at the checkpoints](reviews.md), survey review); the
-   analyst fixes what it finds. Then ask them as in [Asking the person](asking.md) item 6
-   and write the answers into the file yourself. Record the old system's answer with `setup.mjs
+   analyst fixes what it finds. Then run the checker pass and ask them as in
+   [Asking the person](asking.md) item 6, and write the answers into the file yourself. Record the old system's answer with `setup.mjs
    --old-system <answer> --apply` (`bdd.mjs approve survey` refuses while
    kit.json says `unknown` or a question has no answer). Answers that change
    the survey (a feature not used any more, the order) go to an analyst task

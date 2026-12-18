@@ -51,8 +51,10 @@ Most people use this kit on Windows, where your shell is PowerShell.
   `tests/bdd/` and the target root.
 - **Target root**: where the new system goes.
 - **Settings**: `migration/kit.json`, written only by setup.mjs (source and
-  target root and language, the artifact language, subagents at once, the
-  model and the reasoning effort of each subagent role, the hook).
+  target root and language, the `language` setting used as `doctor`'s display
+  language while templates, Gherkin scenarios, review pages, the canvas and
+  `finish.md` stay Japanese, subagents at once, the model and the reasoning
+  effort of each subagent role, the hook).
 - **Survey**: `migration/survey/` (hearing.md, context-map.md, inventory.md,
   dependencies.md, database.md, glossary.md) and `migration/plan.md`.
 - **Context**: a bounded context (Domain-Driven Design) of the system, such as
@@ -156,13 +158,19 @@ background.
 
 - `bdd.mjs status` names the current step. Before starting or continuing
   that step, read its reference file in full, and the cross-cutting file of
-  anything the work involves (a question, a subagent, a checkpoint). When
+  anything the work involves (a question, a subagent, a checkpoint, a
+  correction, the TODO list, something stopped, resuming). When
   features are at different steps at once, read the file of each step you
   touch. A summary, a compaction summary or your memory of an earlier
   session is not a substitute for reading the file.
 - After a compaction or in a new session, before acting: re-read this core
-  file and the reference file of the current step, run the environment
-  check and `bdd.mjs status`, and read `migration/lessons.md`
+  file and the reference file of the current step, the cross-cutting
+  reference file of anything the work involves (a question, a subagent, a
+  checkpoint, a correction, the TODO list, something stopped, resuming),
+  [references/lessons-and-status.md](references/lessons-and-status.md)
+  itself (and [references/setup.md](references/setup.md) when handling
+  environment-check results), run the environment check and `bdd.mjs status`,
+  and read `migration/lessons.md`
   ([Status and resuming](references/lessons-and-status.md)).
 - If a reference file is missing, the kit is incomplete: run the
   environment check, tell the person, and stop. Never reconstruct a step's

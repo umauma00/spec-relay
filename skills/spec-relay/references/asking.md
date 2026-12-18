@@ -32,7 +32,7 @@ so that they can answer in one step.
    business rule, the day of the switch), still recommend what the code and
    the survey suggest, and say in 理由 that it is a guess. 推奨 なし only when
    nothing leans either way, and 理由 says so; a checker task tries to find
-   a recommendation for those first (2. Target design, 1. Survey step 5).
+   a recommendation for those first (item 6, Checker pass before asking).
    **The same evidence gives the same recommendation**: the recommendation
    comes from the kit's table [recommendations.md](../recommendations.md)
    (推奨の決まり; the first row of the 分類 that fits, from the top) when it
@@ -85,14 +85,22 @@ so that they can answer in one step.
    person decides (@変更, @手動), a review answer 「変えたい」「使っていない」
    「分からない」, a difference you cannot place, a contradiction at the
    finish). R numbers go on from the highest in the file and are never
-   reused; only you write migration/questions.md, and the R questions
-   about what the old system does get the same checker pass as the
-   survey's (search first, 探したこと). Never one by one as they
+   reused; only you write migration/questions.md; R questions about what the
+   old system does also follow item 5 (search first, 探したこと) and the
+   checker pass below. Never one by one as they
    come up: write each into its file in the shape of the template (copy
    `templates/migration/questions.md` of the kit when `migration/questions.md`
    is missing; 分類, 質問,
    根拠, 推奨, 理由, 探したこと, 答え （未回答）) and go on with the work that does
    not wait for it (other features); ask when the work needs the answers.
+   - **Checker pass before asking.** Before you show any batch of questions
+     (Q in `hearing.md`, D in `design.md`, or the R questions about what the
+     old system does in `migration/questions.md`), one checker task tries to
+     answer each from the code and the settings with other words and places;
+     a question it answers becomes a fact in the files instead. The same task
+     looks for a recommendation where 推奨 is なし, and checks that each 推奨
+     follows from its 根拠 (the same evidence gives the same recommendation;
+     item 3).
    - **With the canvas**: open it on its questions page (`open_canvas`, view
      `questions`; if it is open, `invoke_canvas_action` `open_questions`) and
      write one short chat message: how many questions wait there, that each
