@@ -751,6 +751,40 @@ const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
 }));
 export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8')); } catch { return {}; } };
 
+// The tests run on databases the kit made for them, never on a shared one: design.md 「テスト用のデータベース」
+// names, for each system, a database whose name ends with _spec_relay (or says it uses none).
+export const TEST_DB_SUFFIX = '_spec_relay';
+// Lower case only: PostgreSQL folds an unquoted name to lower case, and cuts a name past 63 bytes.
+const TEST_DB_NAME = /^(?=.{1,63}$)[a-z0-9][a-z0-9_]*_spec_relay$/;
+export function testDatabaseProblems(design) {
+  const text = String(design ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  if (!/^##\s*テスト用のデータベース/m.test(text)) return ['migration/design.md has no 「## テスト用のデータベース」: copy it from the kit\'s template (templates/migration/design.md) and fill it in; the tests run on databases the kit creates, never on a shared one'];
+  const rows = tableRows(text, /テスト用のデータベース/);
+  const names = rows.find((r) => /データベース名/.test(r[0] ?? ''));
+  if (!names) return ['migration/design.md 「テスト用のデータベース」 has no データベース名 row filled in (the （例） rows do not count)'];
+  const problems = [];
+  for (const [i, side] of [[1, '元のシステム'], [2, '新しいシステム']]) {
+    // Notes go in （…）; the rest of the cell is なし, or one name or several split by 、 or a comma.
+    const raw = String(names[i] ?? '').replace(/`/g, '').trim();
+    let cell = raw;
+    for (let before = ''; before !== cell;) { before = cell; cell = cell.replace(/[（(][^（()）]*[）)]/g, ''); }
+    cell = cell.trim();
+    if (cell === 'なし' || (!cell && /^[（(]なし/.test(raw))) continue;
+    // A connection string such as Server=.;Database=x counts by its database.
+    const named = cell.match(/(?:^|;)\s*(?:database|initial catalog|dbname)\s*=\s*([^;]+)/i);
+    if (named) cell = named[1].trim();
+    const parts = cell.split(/[、,，;；]/).map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) { problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} is empty (a new database whose name ends with ${TEST_DB_SUFFIX}, or なし（DB を使わない）)`); continue; }
+    for (const part of parts) {
+      // A file database (SQLite, Access) counts by its file name without the extension; a connection string by its last path part.
+      const name = part.replace(/[?#].*$/, '').split(/[\\/]/).pop().trim().replace(/\.(db|sqlite3?|mdb|accdb|fdb)$/i, '');
+      if (/\s/.test(name)) problems.push(`migration/design.md 「テスト用のデータベース」: the データベース名 of ${side} 「${part}」 is not one name; write each database name alone (several with 、) and notes in （…）`);
+      else if (!TEST_DB_NAME.test(name)) problems.push(`migration/design.md 「テスト用のデータベース」: the database of ${side} 「${part}」 is not a new name ending with ${TEST_DB_SUFFIX} (lower-case letters, digits and _, at most 63 characters, something before the suffix); the tests use a new database the kit creates and marks, never an existing or shared one`);
+    }
+  }
+  return problems;
+}
+
 // What keeps the survey or the target design from being approved: [] when it may be.
 export function approvalProblems(root, step) {
   const problems = [];
@@ -792,6 +826,7 @@ export function approvalProblems(root, step) {
   if (step === 'design') {
     const a = readApprovals(root).survey;
     if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
+    problems.push(...testDatabaseProblems(readFile(root, 'migration/design.md')));
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;

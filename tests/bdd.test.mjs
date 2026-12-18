@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -465,6 +465,14 @@ test('text from the feature file cannot break out of the page', () => {
 
 // --- the real thing -----------------------------------------------------------------------
 
+// design.md 「テスト用のデータベース」, filled in: the kit's own databases.
+const DB_ROW = '| データベース名（`_spec_relay` で終わる） | （例）sales_spec_relay | |';
+const NAMED_DB = (design) => {
+  assert.ok(design.includes(DB_ROW), 'the design template still has the データベース名 example row');
+  return design.replace(DB_ROW, '| データベース名（`_spec_relay` で終わる） | shop_spec_relay | なし（DB を使わない） |');
+};
+const TEST_DB = '## テスト用のデータベース\n\n| 項目 | 元のシステム | 新しいシステム |\n|---|---|---|\n| データベース名（`_spec_relay` で終わる） | `shop_spec_relay` | `shop_new_spec_relay` |\n';
+
 // The shop of tests/fixtures/bdd-shop for real: the old PHP pages under
 // `php -S`, Playwright driving a browser, the review page answered in that
 // browser, and the new system started by the kit, once broken and once right.
@@ -476,7 +484,7 @@ function documents(root) {
   write(root, 'migration/survey/context-map.md', '# コンテキストの地図\n\n| コンテキスト | 何をするところか | 主なフォルダー・ファイル | 持っているデータ | 使うコンテキスト |\n|---|---|---|---|---|\n| 受注 | 注文を受ける | `old/` | 注文 | |\n');
   write(root, 'migration/survey/inventory.md', '# 入口の一覧\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カートを見る | `old/cart.php` |\n| `/confirm.php` | 画面 | 受注 | 注文を確定する | `old/confirm.php` |\n| `/export.php` | バッチ | 受注 | 注文を書き出す | `old/export.php` |\n');
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
-  write(root, 'migration/design.md', '# 移行先の設計\n\n## 構成\n\n受注モジュール\n');
+  write(root, 'migration/design.md', `# 移行先の設計\n\n## 構成\n\n受注モジュール\n\n${TEST_DB}`);
   write(root, 'migration/survey/hearing.md', '# ヒアリング\n\n## 元のシステムを動かせるか\n\n検証サーバーに写しがある。\n\n## 調査のあとの質問\n');
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
 }
@@ -687,9 +695,15 @@ test('plan.md: backticked ids, a BOM, decisions below the table; inventory table
   // The survey lists DDL: the design's database section must say how the naming rule applies.
   write(root, 'migration/survey/database.md', fs.readFileSync(path.join(KIT, 'templates/migration/survey/database.md'), 'utf8').replace('DDL のファイル：', 'DDL のファイル：`db/schema.sql`'));
   approve(root, 'survey', quietly);
-  write(root, 'migration/design.md', fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8').replace('<!-- 移行先のフォルダーとモジュール。', '受注モジュール <!--'));
+  write(root, 'migration/design.md', NAMED_DB(fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8')).replace('<!-- 移行先のフォルダーとモジュール。', '受注モジュール <!--'));
   assert.match(approve(root, 'design', quietly).problems.join(), /「データベース」 is still the template/);
   write(root, 'migration/design.md', fs.readFileSync(path.join(root, 'migration/design.md'), 'utf8').replace('| （例）`sessions` |', '| `sessions` |'));
+  const ready = fs.readFileSync(path.join(root, 'migration/design.md'), 'utf8');
+  write(root, 'migration/design.md', ready.replace('| shop_spec_relay |', '| shop |'));
+  assert.match(approve(root, 'design', quietly).problems.join(), /「shop」 is not a new name ending with _spec_relay/, 'approve design refuses a database the kit did not make');
+  write(root, 'migration/design.md', ready.replace('## テスト用のデータベース', '## 試験'));
+  assert.match(approve(root, 'design', quietly).problems.join(), /has no 「## テスト用のデータベース」/);
+  write(root, 'migration/design.md', ready);
   assert.equal(approve(root, 'design', quietly).code, 0);
   assert.equal(approve(root, 'constructor', quietly).code, 2);
 });
@@ -700,7 +714,7 @@ test('finish: every feature done in one run of the new system, the names of the 
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php`、`/export.php` |\n\n## 決めたこと\n\n- 2026-12-18 送料の表示は元のまま（営業部）\n');
   write(root, 'migration/survey/database.md', fs.readFileSync(path.join(KIT, 'templates/migration/survey/database.md'), 'utf8').replace('DDL のファイル：', 'DDL のファイル：`db/old.sql`'));
   write(root, 'db/old.sql', 'CREATE TABLE orders (no varchar(10), total int);\n');
-  write(root, 'migration/design.md', fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8').replace('<!-- 移行先のフォルダーとモジュール。', '受注モジュール <!--').replace('| （例）`sessions` |', '| `sessions` |'));
+  write(root, 'migration/design.md', NAMED_DB(fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8')).replace('<!-- 移行先のフォルダーとモジュール。', '受注モジュール <!--').replace('| （例）`sessions` |', '| `sessions` |'));
   write(root, 'tests/bdd/stubs.json', JSON.stringify({ warehouse: { kind: 'http', port: 9101, level: 4 } }));
   assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(approve(root, 'design', quietly).code, 0);
@@ -1119,4 +1133,30 @@ test('the old system cannot run: asked at setup, every scenario read from the co
   fin = finish(root);
   assert.doesNotMatch(fin.problems.join('\n'), /ログインの扱い/);
   assert.match(fs.readFileSync(fin.file, 'utf8'), /## テストのためのログインの差し替え[\s\S]*\| 営業担当 \| 検証環境の開発用ログイン/);
+});
+
+test('the tests run on databases the kit made: design.md names one ending with _spec_relay per system', () => {
+  const template = fs.readFileSync(path.join(KIT, 'templates/migration/design.md'), 'utf8');
+  assert.match(testDatabaseProblems('# 移行先の設計\n').join('\n'), /has no 「## テスト用のデータベース」/);
+  assert.match(testDatabaseProblems(template).join('\n'), /no データベース名 row filled in/, 'the template\'s example does not count');
+  assert.ok(template.includes(DB_ROW));
+  const named = (old, nw) => template.replace(DB_ROW, `| データベース名（\`_spec_relay\` で終わる） | ${old} | ${nw} |`);
+  assert.deepEqual(testDatabaseProblems(named('`sales_spec_relay`', 'sales_new_spec_relay（この PC）')), []);
+  assert.deepEqual(testDatabaseProblems(named('sales_spec_relay、ledger_spec_relay', 'なし（DB を使わない）')), []);
+  assert.deepEqual(testDatabaseProblems(named('（なし。元を動かさない）', 'jdbc:postgresql://localhost/sales_spec_relay?ssl=true')), []);
+  assert.deepEqual(testDatabaseProblems(named('C:\\Program Files\\app\\sales_spec_relay.mdb', 'x_spec_relay')), [], 'a path with spaces counts by its file name');
+  // PostgreSQL folds an unquoted name to lower case and cuts it past 63 bytes; the suffix alone names no database.
+  assert.deepEqual(testDatabaseProblems(named('Server=.\\SQLEXPRESS;Database=sales_spec_relay;Trusted_Connection=True', 'sales_spec_relay（旧（予備））')), [], 'a connection string counts by its database; notes may nest');
+  for (const bad of ['なし、prod', 'なしsales', 'なし（DB を使わない）、prod', '（なし）、prod', 'Server=.;Database=sales']) {
+    assert.ok(testDatabaseProblems(named(bad, 'x_spec_relay')).length >= 1, bad);
+  }
+  for (const bad of ['Sales_Spec_Relay', '_spec_relay', `${'a'.repeat(53)}_spec_relay`, 'sales_spec_relay、sales', 'sales_spec_relay / sales', 'sales_spec_relay sales']) {
+    assert.equal(testDatabaseProblems(named(bad, 'x_spec_relay')).length, 1, bad);
+  }
+  const shared = testDatabaseProblems(named('sales', ''));
+  assert.match(shared.join('\n'), /元のシステム 「sales」 is not a new name ending with _spec_relay/);
+  assert.match(shared.join('\n'), /新しいシステム is empty/);
+  assert.match(testDatabaseProblems(named('sales_spec_relay_old', 'x_spec_relay')).join('\n'), /「sales_spec_relay_old」/);
+  assert.deepEqual(testDatabaseProblems(named('data\\sales_spec_relay.mdb', 'data/sales_spec_relay.sqlite3')), [], 'a file database counts by its file name');
+  assert.match(testDatabaseProblems(named('data/sales.db', 'なし')).join('\n'), /「data\/sales.db」/);
 });
