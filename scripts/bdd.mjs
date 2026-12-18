@@ -548,6 +548,8 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   problems.push(...st.problems);
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
   if (!st.steps.design.approved || st.steps.design.changed.length) problems.push('the target design is not approved as it is now');
+  const openRunning = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example && unanswered(q.answer));
+  if (openRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
   for (const r of st.rows.filter((x) => !x.written)) problems.push(`${r.id}: in plan.md, but no scenarios are written`);
   const lib = gherkinLib(root);
   const { features } = lib.problem ? { features: [] } : readFeatures(root, lib);
@@ -691,14 +693,19 @@ export function tableRows(text, heading, { all = false } = {}) {
 }
 const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
 
-// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, question, evidence, recommendation, reason, answer }].
+// The questions of hearing.md 「調査のあとの質問」: [{ heading, example, category, question, evidence, recommendation, reason, searched, answer }].
 // Each is a ### heading with top-level lines 「- **分類**：…」, 「- **根拠**：…」 and 「- **答え**：…」
 // (a field may go on in indented lines); answer is null without that line, and the list is null
 // when hearing.md has no such section (a 0.92 / 0.93 hearing).
-export function hearingQuestions(text) {
+export function hearingQuestions(text) { return questionsIn(text, '調査のあとの質問'); }
+// design.md 「設計の質問」: the choices of the target design the code could not settle, in the same shape.
+export function designQuestions(text) { return questionsIn(text, '設計の質問'); }
+// migration/questions.md 「進行中の質問」: the person's decisions while the features are built.
+export function runningQuestions(text) { return questionsIn(text, '進行中の質問'); }
+function questionsIn(text, title) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   // Every such section counts (one appended twice must not hide its questions).
-  const sections = [...plain.matchAll(/^##[ \t]*調査のあとの質問[^\n]*(?:\n|$)([\s\S]*?)(?=^##[ \t]|(?![\s\S]))/gm)].map((m) => m[1]);
+  const sections = [...plain.matchAll(new RegExp(`^##[ \\t]*${title}[^\\n]*(?:\\n|$)([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'gm'))].map((m) => m[1]);
   if (!sections.length) return null;
   const fields = (block) => {
     const out = Object.create(null);
@@ -715,7 +722,7 @@ export function hearingQuestions(text) {
   };
   return sections.flatMap((text) => [...text.matchAll(/^###[ \t]*(?!#)(.+)\n?([\s\S]*?)(?=^###(?!#)|(?![\s\S]))/gm)]).map(([, heading, block]) => {
     const f = fields(block);
-    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', question: f['質問'] ?? '', evidence: f['根拠'] ?? '', recommendation: f['推奨'] ?? '', reason: f['理由'] ?? '', answer: f['答え'] ?? null };
+    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f['分類'] ?? '', question: f['質問'] ?? '', evidence: f['根拠'] ?? '', recommendation: f['推奨'] ?? '', reason: f['理由'] ?? '', searched: f['探したこと'] ?? '', answer: f['答え'] ?? null };
   });
 }
 export const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
@@ -738,6 +745,155 @@ export function oldDdlFiles(root) {
   // Paths in backticks when there are any (what follows them is a note); else split on 、 and ,.
   const quoted = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()).filter(Boolean);
   return quoted.length ? quoted : line.split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
+}
+// survey/runtime.md 「動きを決める設定」: the behaviour across the system (sessions, locks, jobs, ...)
+// that the new system keeps. [{ item, key, behaviour, evidence, searched, none, unknown }]; null without the file.
+export const RUNTIME = 'migration/survey/runtime.md';
+export const QUESTIONS = 'migration/questions.md';
+// Only a cell that says nothing else counts as none / unknown: 「なしではなく Redis」 is a behaviour.
+// A note in parentheses may give the reason, but not a setting (a name, a path, a number): that is a behaviour.
+const NONE_CELL = /^[（(]?(?:なし|無し|ない|分からない|わからない|不明|none|n\/a|unknown)[)）]?[。.]?(?:[（(][^）)A-Za-z0-9`/\\]*[)）])?$/i;
+const UNKNOWN_CELL = /^[（(]?(?:分からない|わからない|不明|unknown)/i;
+// The name rows are matched by: NFKC, no spaces or backticks, what comes before the first parenthesis.
+const plainKey = (text) => String(text ?? '').normalize('NFKC').replace(/[`*_\s]/g, '');
+export const itemKey = (item) => plainKey(item).replace(/\(.*$/, '');
+// The table under a level-2 heading with exactly this title (a ### heading that mentions it does not count).
+function sectionRows(text, title) {
+  const plain = String(text ?? '').replace(/<!--[\s\S]*?-->/g, '');
+  const m = plain.match(new RegExp(`^##[ \\t]*${title}[ \\t]*\\n([\\s\\S]*?)(?=^##?[ \\t]|(?![\\s\\S]))`, 'm'));
+  return m ? tableRows(m[1], null) : null;
+}
+export function runtimeRows(root) {
+  const text = readFile(root, RUNTIME);
+  if (text === null) return null;
+  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /^#\s*動きを決める設定/).map(([item, behaviour, evidence, searched]) => {
+    const b = String(behaviour ?? '').replace(/[*_]/g, '').trim();
+    const none = NONE_CELL.test(b);
+    return { item: String(item ?? '').replace(/`/g, '').trim(), key: itemKey(item), behaviour: b, evidence: String(evidence ?? '').trim(), searched: String(searched ?? '').trim(), none, unknown: none && UNKNOWN_CELL.test(b) };
+  }).filter((r) => r.item);
+}
+// A source location: a path in backticks, a path with a folder, name.ext:line, or a build file by name.
+const LOCATION = /`[^`]*[./\\][^`]*`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*\.[A-Za-z]|[\w-]+\.[A-Za-z][A-Za-z0-9]{0,11}:\d+|(?:^|[^\w.])\.?[\w-]*\.(?:php|inc|ctp|ya?ml|json|xml|config|ini|properties|conf|env[\w.]*|example|cs|vb|aspx|java|kt|py|rb|js|ts|go|sql|sh|ps1|toml)\b|\b(?:Dockerfile|Makefile|Jenkinsfile|Procfile|Vagrantfile|Gemfile)\b/;
+// What was searched: a term or a path in backticks, a path, or that only a person can know.
+const SEARCHED = /`[^`]+`|[A-Za-z][\w.-]*[\\/][\w.\/\\-]*|人にしか分からない/;
+export const searchedEnough = (text) => {
+  const t = String(text ?? '').trim();
+  return Boolean(t) && !/^[（(]検索した言葉と場所[)）]$/.test(t) && SEARCHED.test(t);
+};
+// Every question carries the answer the survey points to (推奨), why (理由) and where it was seen (根拠).
+// 推奨 なし is allowed only when nothing in the code or the survey leans either way, said in 理由.
+// 推奨 なし, alone or with a note (「なし：材料がない」「なし（…）」); 「なしのまま」 is an answer.
+const NO_ADVICE = /^[（(]?(?:推奨)?(?:なし|無し|特になし|ない|分からない|わからない|判断できない)(?:$|[)）：:。.、,（(\s—-])|^[（(]?(?:不明|none|n\/a)[)）]?[。.]?$/i;
+// The kit's own placeholders count as nothing written.
+const PLACEHOLDER = /^[（(](?:例|未回答|未記入)[)）]$/;
+// The 分類 the templates offer (hearing.md, design.md, questions.md).
+export const KINDS = ['元のシステムの動かし方', 'テスト用のデータベース', '外部のシステム', 'ログイン', '中身を読めないもの', '動きを決める設定', '使っていない機能', '順番', '構成', '規約', 'データベース', '横断的な動き', '本番の切り替え', 'シナリオ', 'レビューの答え', '新旧の差', '仕上げ', 'そのほか'];
+const kindsOf = (category) => String(category ?? '').normalize('NFKC').split(/[、,・/()]/).map(plainKey).filter(Boolean);
+const plainCell = (text) => String(text ?? '').replace(/[*_]/g, '').trim();
+const filled = (text) => { const t = plainCell(text); return Boolean(t) && !PLACEHOLDER.test(t); };
+export const noAdvice = (q) => filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
+export const hasRecommendation = (q) => filled(q?.recommendation) && !noAdvice(q);
+// 根拠 of a question may also name a survey file (.md) or a scenario (.feature).
+const ADVICE_LOCATION = new RegExp(`${LOCATION.source}|[\\w-]+\\.(?:md|feature)\\b`);
+export function adviceProblems(questions, where) {
+  const problems = [];
+  const name = (list) => `${list.map((q) => q.heading).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
+  const blank = questions.filter((q) => !filled(q.recommendation));
+  if (blank.length) problems.push(`${where} without 「- **推奨**：」: ${name(blank)}; recommend the answer the survey and the code point to, with 理由 and 根拠 (推奨 なし only when nothing leans either way, and 理由 says why)`);
+  const why = questions.filter((q) => filled(q.recommendation) && !filled(q.reason));
+  if (why.length) problems.push(`${where} without 「- **理由**：」 for its 推奨: ${name(why)}; say why, from what the survey found`);
+  const source = questions.filter((q) => hasRecommendation(q) && !ADVICE_LOCATION.test(String(q.evidence ?? '')));
+  if (source.length) problems.push(`${where} whose 「- **根拠**：」 names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
+  const kind = questions.filter((q) => { const k = kindsOf(q.category); return !k.length || k.some((x) => !KINDS.includes(x)); });
+  if (kind.length) problems.push(`${where} whose 「- **分類**：」 is empty or not one the template lists (${KINDS.join('、')}): ${name(kind)}`);
+  return problems;
+}
+// The kit's table of recommendations (skills/spec-relay/recommendations.md): the same evidence gives the
+// same recommendation. A question of a 分類 the table covers starts its 理由 with 決まり <番号>：,
+// 決まりから外す（<番号>）： or 決まりなし：.
+export const RULES_FILE = path.join(KIT, 'skills', 'spec-relay', 'recommendations.md');
+export function recommendationRules(file = RULES_FILE) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  return tableRows(text.replace(/<!--[\s\S]*?-->/g, ''), /^#\s*推奨の決まり/).map(([id, category, when, recommendation]) => ({ id: plainKey(id), category: plainKey(category), when, recommendation: String(recommendation ?? '') })).filter((r) => r.id && r.category);
+}
+const RULE_CITED = /^(?:決まりなし[：:]|決まりから外す[（(](?<off>[^）)]+)[)）][：:]?|決まり[：:]?(?<id>[^：:（()）。\s]+)[：:])/;
+// The 段階 and @tags of a rule's recommendation; the question recommends the same.
+const ruleTokens = (text) => String(text ?? '').normalize('NFKC').match(/段階\s*[1-4]|@[^\s、。，,（()）]+/g)?.map((t) => t.replace(/\s/g, '')) ?? [];
+export function ruleProblems(questions, where, rules = recommendationRules()) {
+  if (!rules?.length) return [`the kit's ${path.relative(KIT, RULES_FILE).replace(/\\/g, '/')} is missing or empty: reinstall the kit`];
+  const categories = new Set(rules.map((r) => r.category));
+  const ids = new Map(rules.map((r) => [r.id, r]));
+  // The 分類 field, or the heading's 「### Q1 <分類>：」 when it is empty; a 分類 may name several, split by 、・/ and parentheses.
+  const kinds = (q) => {
+    const raw = String(q.category ?? '').trim() || String(q.heading ?? '').replace(/^[QDR]\d+\s*/, '').split(/[：:]/)[0];
+    return kindsOf(raw).filter((k) => categories.has(k));
+  };
+  const uncited = [];
+  const unknown = [];
+  const mismatch = [];
+  for (const q of questions) {
+    const mine = kinds(q);
+    if (!mine.length) continue;
+    const m = plainKey(q.reason).match(RULE_CITED);
+    if (!m) { uncited.push(q); continue; }
+    const cited = (m.groups.id ?? m.groups.off ?? '').split(/[、,]/).filter(Boolean);
+    const bad = cited.filter((id) => !mine.includes(ids.get(id)?.category));
+    if (bad.length) { unknown.push(`${q.heading} (${bad.join(', ')})`); continue; }
+    // Following a rule (not leaving it) means its 段階 or tag is the recommendation's too.
+    if (m.groups.id) {
+      const have = String(q.recommendation ?? '').normalize('NFKC').replace(/\s/g, '');
+      const want = cited.flatMap((id) => ruleTokens(ids.get(id).recommendation));
+      if (want.length && !want.some((t) => have.includes(t))) mismatch.push(`${q.heading} (${cited.join(', ')}: ${want.join(' / ')})`);
+    }
+  }
+  const problems = [];
+  const name = (list) => `${list.map((q) => q.heading ?? q).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
+  if (uncited.length) problems.push(`${where}: 理由 does not start with 決まり <番号>：, 決まりから外す（<番号>）： or 決まりなし： (the kit's skills/spec-relay/recommendations.md covers its 分類): ${name(uncited)}`);
+  if (unknown.length) problems.push(`${where}: 理由 names a rule that the kit's skills/spec-relay/recommendations.md does not have for that 分類: ${name(unknown)}`);
+  if (mismatch.length) problems.push(`${where}: 推奨 does not follow the rule its 理由 names (write the rule's 段階 or tag, or start 理由 with 決まりから外す（<番号>）： and why): ${name(mismatch)}`);
+  return problems;
+}
+// The template as copied, of this kit or another: nothing filled in yet.
+export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return rows !== null && rows.every((r) => !r.behaviour && !r.evidence && !r.searched); };
+export function runtimeProblems(root, questions = []) {
+  const rows = runtimeRows(root);
+  if (rows === null) return [`${RUNTIME} is missing: copy it from the kit's template (templates/migration/survey/runtime.md) and fill it in from the code`];
+  if (runtimeUntouched(root)) return [`${RUNTIME} is not filled in yet: write each row from the code and the settings`];
+  const problems = [];
+  let fixed = [];
+  try { fixed = tableRows(fs.readFileSync(path.join(KIT, 'templates', 'migration', 'survey', 'runtime.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, ''), /^#\s*動きを決める設定/).map((r) => String(r[0] ?? '').trim()); } catch { /* no template */ }
+  const have = new Set(rows.map((r) => r.key));
+  const gone = fixed.filter((item) => !have.has(itemKey(item)));
+  if (gone.length) problems.push(`${RUNTIME} lost rows the kit asks for: ${gone.join(', ')} (keep each row; write なし with what you searched when it does not apply)`);
+  const empty = rows.filter((r) => !r.behaviour);
+  if (empty.length) problems.push(`${RUNTIME}: 元の動き is empty for ${empty.map((r) => r.item).join(', ')} (read the code and the settings; なし or 分からない only with 探したこと)`);
+  // The old code or settings, not a document or a scenario of this migration.
+  const unproven = rows.filter((r) => r.behaviour && !r.none && !LOCATION.test(r.evidence.replace(/`[^`]*\.(?:md|feature)`/gi, '')));
+  if (unproven.length) problems.push(`${RUNTIME}: no 根拠 for ${unproven.map((r) => r.item).join(', ')} (a file in backticks, a path, or name.ext:line)`);
+  const unsearched = rows.filter((r) => r.none && !searchedEnough(r.searched));
+  if (unsearched.length) problems.push(`${RUNTIME}: なし or 分からない without 探したこと (the words searched in backticks and the folders or files) for ${unsearched.map((r) => r.item).join(', ')}; search the code before saying it is not there`);
+  // What stays unknown after searching is asked: a question of 分類 動きを決める設定 that names the row.
+  const about = (r) => questions.filter((q) => plainKey(q.category).includes('動きを決める設定') && r.key.length >= 2 && [plainKey(q.heading), plainKey(q.question)].some((t) => t.includes(r.key)));
+  const unasked = rows.filter((r) => r.unknown && !about(r).length);
+  if (unasked.length) problems.push(`${RUNTIME}: 分からない with no question in hearing.md 「調査のあとの質問」 (分類 動きを決める設定) naming it: ${unasked.map((r) => r.item).join(', ')} (ask it, then write the answer back into the row)`);
+  // An answer the person gave goes back into the row.
+  const unwritten = rows.filter((r) => r.unknown && about(r).some((q) => !unanswered(q.answer) && !/^[（(]?(?:分からない|わからない|不明)/.test(q.answer.trim())));
+  if (unwritten.length) problems.push(`${RUNTIME}: still 分からない though the person answered: ${unwritten.map((r) => r.item).join(', ')} (write the answer into 元の動き, with its source when the code shows it)`);
+  return problems;
+}
+// design.md 「横断的な動き」: how the new system keeps each behaviour of runtime.md.
+export function crossCuttingProblems(root) {
+  const rows = runtimeRows(root);
+  // A survey approved before 0.99.0: no runtime.md, or the template a later setup added.
+  if (rows === null || runtimeUntouched(root)) return [];
+  const kept = rows.filter((r) => r.behaviour && !r.none);
+  if (!kept.length) return [];
+  const table = sectionRows(readFile(root, 'migration/design.md'), '横断的な動き');
+  if (table === null) return ['migration/design.md has no 「## 横断的な動き」: copy it from the kit\'s template and say, for each behaviour of survey/runtime.md, how the new system keeps it'];
+  const plan = new Map(table.map(([item, , how]) => [itemKey(item), String(how ?? '').trim()]));
+  const missing = kept.filter((r) => !plan.get(r.key));
+  return missing.length ? [`migration/design.md 「横断的な動き」 does not say how the new system keeps: ${missing.map((r) => `「${r.item}」`).join(', ')} (one row each, its 項目 as in survey/runtime.md, 新しいシステムでの再現 filled in; the old behaviour is kept unless the person decided otherwise)`] : [];
 }
 const STEP_FILES = {
   survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
@@ -805,6 +961,15 @@ export function approvalProblems(root, step) {
     const questions = parsed ?? [];
     // A 0.92 / 0.93 hearing asked these before the survey in its own tables; any other hearing keeps the section.
     if (parsed === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
+    // A survey first approved before 0.99.0 keeps its answered questions as they were.
+    const before = readApprovals(root).survey;
+    const legacy = Boolean(before) && (before.first ?? before.kit ?? LEGACY) === LEGACY;
+    const runtimeMissing = runtimeRows(root) === null || runtimeUntouched(root);
+    if (!(legacy && runtimeMissing)) problems.push(...runtimeProblems(root, questions.filter((q) => !q.example)));
+    const unsearched = questions.filter((q) => !q.example && !searchedEnough(q.searched) && !(legacy && !unanswered(q.answer)));
+    if (unsearched.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 without a real 「- **探したこと**：」 (the words searched in backticks and the folders or files, or 人にしか分からない and why): ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}${unsearched.length > 12 ? ` and ${unsearched.length - 12} more` : ''}; search the code before asking the person`);
+    const advised = questions.filter((q) => !q.example && !(legacy && !unanswered(q.answer)));
+    problems.push(...adviceProblems(advised, 'migration/survey/hearing.md 「調査のあとの質問」'), ...ruleProblems(advised, 'migration/survey/hearing.md 「調査のあとの質問」'));
     if (questions.some((q) => q.example)) problems.push('migration/survey/hearing.md 「調査のあとの質問」 still has the kit\'s example question （例）: delete it');
     const open = questions.filter((q) => !q.example && unanswered(q.answer));
     if (open.length) problems.push(`migration/survey/hearing.md 「調査のあとの質問」 not answered yet (its top-level 「- **答え**：」 line is empty or （未回答）; a longer answer goes on in indented lines): ${open.map((q) => q.heading).slice(0, 12).join(', ')}${open.length > 12 ? ` and ${open.length - 12} more` : ''}; ask the person and write the answers`);
@@ -827,6 +992,13 @@ export function approvalProblems(root, step) {
     const a = readApprovals(root).survey;
     if (!a) problems.push('the survey is not approved yet (bdd.mjs approve survey)');
     problems.push(...testDatabaseProblems(readFile(root, 'migration/design.md')));
+    problems.push(...crossCuttingProblems(root));
+    const asked = (designQuestions(readFile(root, 'migration/design.md')) ?? []).filter((q) => !q.example);
+    const openDesign = asked.filter((q) => unanswered(q.answer));
+    if (openDesign.length) problems.push(`migration/design.md 「設計の質問」 not answered yet: ${openDesign.map((q) => q.heading).slice(0, 12).join(', ')}${openDesign.length > 12 ? ` and ${openDesign.length - 12} more` : ''}; ask the person (all at once) and write the answers`);
+    const unsearchedDesign = asked.filter((q) => !searchedEnough(q.searched));
+    if (unsearchedDesign.length) problems.push(`migration/design.md 「設計の質問」 without a real 「- **探したこと**：」 (terms in backticks and where, or 人にしか分からない and why): ${unsearchedDesign.map((q) => q.heading).slice(0, 12).join(', ')}; search the old code and settings before asking`);
+    problems.push(...adviceProblems(asked, 'migration/design.md 「設計の質問」'), ...ruleProblems(asked, 'migration/design.md 「設計の質問」'));
     // With DDL, the person's naming rule has to be applied, its exceptions listed.
     if (oldDdlFiles(root).length) {
       const section = (text) => (text ?? '').match(/^## データベース\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim() ?? null;
@@ -840,12 +1012,18 @@ export function approvalProblems(root, step) {
   return problems;
 }
 
+const LEGACY = 'before 0.99.0';
+const isKitTemplate = (root, rel) => {
+  try { return readFile(root, rel) === fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { return false; }
+};
 // Whether an approval still holds: { approved, changed: [files changed since] }.
 export function approvalState(root, step) {
   const a = readApprovals(root)[step];
   if (!a) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
-  return { approved: true, at: a.at, changed: lockChanges(a.files, now) };
+  // A file a later kit's setup added, still its template (runtime.md after 0.99.0), changes nothing that was approved.
+  const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
+  return { approved: true, at: a.at, changed: lockChanges(a.files, now).filter((rel) => !added(rel)) };
 }
 
 export function approve(root, step, { out = console.log } = {}) {
@@ -853,7 +1031,9 @@ export function approve(root, step, { out = console.log } = {}) {
   const problems = approvalProblems(root, step);
   if (problems.length) return { code: 1, problems };
   const all = readApprovals(root);
-  all[step] = { at: now(), files: filesHash(root, STEP_FILES[step](root)) };
+  // first: the kit that approved it first (an approval from before 0.99.0 recorded no kit), kept on every approval after.
+  const prior = all[step];
+  all[step] = { at: now(), kit: kitVersion(), first: prior ? prior.first ?? prior.kit ?? LEGACY : kitVersion(), files: filesHash(root, STEP_FILES[step](root)) };
   fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
   fs.writeFileSync(path.join(root, APPROVALS), `${JSON.stringify(all, null, 2)}\n`);
   out(`${step}: approved (${Object.keys(all[step].files).length} file(s)). A later change to them shows in bdd.mjs status; approve again after the person has read it.`);
@@ -912,7 +1092,7 @@ export function status(root) {
   let next = null;
   if (!steps.survey.approved) next = 'survey: fill in migration/survey/ and migration/plan.md, ask the person the questions of survey/hearing.md 「調査のあとの質問」 at once, then the person reviews them (bdd.mjs approve survey)';
   else if (steps.survey.changed.length) next = `survey: changed after the approval (${steps.survey.changed.join(', ')}); the person reads the change and approves again (bdd.mjs approve survey)`;
-  else if (!steps.design.approved) next = 'target design: fill in migration/design.md, then the person reviews it (bdd.mjs approve design)';
+  else if (!steps.design.approved) next = 'target design: fill in migration/design.md (the old behaviour kept; what only the person decides in 「設計の質問」, asked at once), then the person reviews it (bdd.mjs approve design)';
   else if (steps.design.changed.length) next = 'target design: migration/design.md changed after the approval; the person reads the change and approves again (bdd.mjs approve design)';
   else if (rows.some((r) => !r.done)) next = rows.find((r) => !r.done).id;
   else if (rows.length) {
@@ -921,7 +1101,25 @@ export function status(root) {
     const runs = new Set(rows.map((r) => readRun(root, 'new', r.id)?.run ?? null));
     next = fin?.ok && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
   }
-  return { oldSystem: oldSystem(root), steps, rows, problems, next };
+  // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
+  // Each is checked before it is shown: a recommendation with its reason and source, the rule, what was searched.
+  const current = (step) => steps[step].approved && !steps[step].changed.length;
+  const sources = [
+    [current('survey') ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? [], 'migration/survey/hearing.md 「調査のあとの質問」'],
+    [current('design') ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? [], 'migration/design.md 「設計の質問」'],
+    [runningQuestions(readFile(root, QUESTIONS)) ?? [], `${QUESTIONS} 「進行中の質問」`],
+  ];
+  const waitingList = [];
+  for (const [list, where] of sources) {
+    const open = list.filter((q) => !q.example && unanswered(q.answer));
+    if (!open.length) continue;
+    waitingList.push(...open);
+    problems.push(...adviceProblems(open, where), ...ruleProblems(open, where));
+    const unsearched = open.filter((q) => !searchedEnough(q.searched));
+    if (unsearched.length) problems.push(`${where} without a real 「- **探したこと**：」: ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the survey and the runs before asking`);
+  }
+  const waiting = { questions: waitingList.map((q) => q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
+  return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting };
 }
 
 // --- the command line ---------------------------------------------------------------------
@@ -1034,6 +1232,7 @@ export async function main(argv) {
     for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : 'not approved'}`);
     if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
     for (const x of r.rows) console.log(x.written ? `${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new} | next: ${x.next}${x.planned ? '' : ' (not in plan.md)'}` : `${x.id}  ${x.name}  | next: ${x.next}`);
+    if (r.waiting.questions.length) console.log(`Questions waiting for the person: ${r.waiting.questions.join(', ')}${r.waiting.withoutRecommendation ? ` (${r.waiting.withoutRecommendation} without a recommendation)` : ''}; ask them together (the canvas's questions page, or one list in the chat)`);
     if (r.next) console.log(`Next: ${r.next}`);
     return r.problems.length ? 1 : 0;
   }

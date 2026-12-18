@@ -67,8 +67,10 @@ person is asked:
 - **Questions**: every question is one only a person can answer (the code
   does not settle it), carries evidence paths and a recommendation with its
   reason; one question per outside system; a call that cannot be undone is
-  recommended level 4; the sign-in method in 根拠 is the one the code shows.
-  A question the code already answers is a `必須` finding (直し方: write it
+  recommended level 4; the sign-in method in 根拠 is the one the code shows;
+  its 推奨 follows the row of the kit's `skills/spec-relay/recommendations.md`
+  that fits its 根拠 (理由 starts with 決まり <番号>：, 決まりから外す（<番号>）：
+  or 決まりなし：), and it has 探したこと. A question the code already answers is a `必須` finding (直し方: write it
   as a fact with its path).
 
 ## Design review
@@ -86,7 +88,11 @@ person is asked its choices:
 - ログインの扱い covers every sign-in of hearing.md and never points a test
   at a production IdP or AD; 日時の扱い says how each system is set to a
   date when behavior depends on it;
-- every open choice has a recommendation and a reason; versions in 規約 are
+- every row of survey/runtime.md with a behaviour has its row in 横断的な
+  動き, kept as the old system does unless the person decided otherwise;
+- every question of 設計の質問 (D1, ...) is one only a person can decide, with
+  推奨, 理由 (from recommendations.md where it covers the 分類), 根拠 and
+  探したこと; versions in 規約 are
   named (not "latest"). You cannot look up releases: a version that looks
   old to you is `人に確認`, never `必須`.
 

@@ -70,8 +70,8 @@ test('the questions page shows each question with its evidence and recommendatio
   ]);
   assert.equal(r.ok, true);
   assert.equal(r.count, 2);
-  assert.match(r.prompt, /^\[canvas\] 調査のあとの質問に、本人が canvas で答えました/);
-  assert.match(r.prompt, /調査の承認ではなく/);
+  assert.match(r.prompt, /^\[canvas\] 質問に、本人が canvas で答えました/);
+  assert.match(r.prompt, /調査や設計の承認ではなく/);
   assert.match(r.prompt, /^- Q1（hearing\.md「調査のあとの質問」の、（例）を除いて 1 番目）：推奨どおり（推奨の中身は hearing\.md から写す）$/m);
   assert.match(r.prompt, /^- Q2（hearing\.md「調査のあとの質問」の、（例）を除いて 2 番目）：本人のことば：管理者は ない$/m);
   assert.doesNotMatch(r.prompt, /Q3|Q9|段階4|外部のシステム：その1/, 'no text from the file but the short name');
@@ -83,6 +83,28 @@ test('the questions page shows each question with its evidence and recommendatio
   assert.match(pageHtml(dir, 'questions'), /data-index="1" data-heading="Q2 ログイン：その2" data-default="other"/);
   assert.equal(answersPrompt(dir, []).ok, false);
   assert.equal(answersPrompt(dir, 'x').ok, false);
+  // The target design's questions come after the survey's, numbered in their own file.
+  write(dir, 'migration/design.md', `# 移行先の設計\n\n## 設計の質問\n${question(1, '本番の切り替え', '再ログイン')}`);
+  const both = pageHtml(dir, 'questions');
+  assert.match(both, /<span class="tag">移行先の設計<\/span><span class="tag">本番の切り替え<\/span>Q1 本番の切り替え：その1/);
+  const d = answersPrompt(dir, [{ index: 3, heading: 'Q1 本番の切り替え：その1', choice: 'recommended' }]);
+  assert.match(d.prompt, /^- Q1（design\.md「設計の質問」の、（例）を除いて 1 番目）：推奨どおり（推奨の中身は design\.md から写す）$/m);
+  // Questions that come up while the features are built (migration/questions.md) come last.
+  write(dir, 'migration/questions.md', `# 進行中の質問\n\n## 進行中の質問\n${question(1, '元で確かめられない', '@手動').replace('### Q1', '### R1')}`);
+  const all = pageHtml(dir, 'questions');
+  assert.match(all, /<span class="tag">進行中<\/span><span class="tag">元で確かめられない<\/span>R1 元で確かめられない：その1/);
+  const running = answersPrompt(dir, [{ index: 4, heading: 'R1 元で確かめられない：その1', choice: 'other', text: '自動で' }]);
+  assert.match(running.prompt, /^- R1（questions\.md「進行中の質問」の、（例）を除いて 1 番目）：本人のことば：自動で$/m);
+  // Open questions first; the answered ones are folded after them.
+  const folded = all.indexOf('<details class="answered">');
+  assert.ok(folded > all.indexOf('R1 元で確かめられない') && folded < all.indexOf('Q3 順番'), 'answered questions are folded after the open ones');
+  assert.match(all, /<summary>答えたもの（1 件）<\/summary>/);
+  // 推奨 なし (with a note) preselects 違う答え and says なし; the send button counts the recommended ones.
+  write(dir, 'migration/questions.md', `# 進行中の質問\n\n## 進行中の質問\n${question(1, '元で確かめられない', 'なし（材料がない）').replace('### Q1', '### R1')}`);
+  const none = pageHtml(dir, 'questions');
+  assert.match(none, /data-heading="R1 元で確かめられない：その1" data-default="other"/);
+  assert.match(none, /<dt>推奨<\/dt><dd>なし（材料がない）<\/dd>/);
+  assert.match(none, /うち推奨どおり \{r\} 件/);
 });
 
 test('the progress page shows the approvals, the features and what comes next', () => {

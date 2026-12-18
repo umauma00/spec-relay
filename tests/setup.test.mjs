@@ -38,7 +38,7 @@ test('--apply writes the settings, the documents to fill in and the scenario too
     models: { analyst: 'session', checker: 'claude-opus-5.5', reviewer: 'session', implementer: 'session' },
     efforts: { analyst: 'session', checker: 'session', reviewer: 'high', implementer: 'session' }, hooks: 'off', oldSystem: 'unknown',
   });
-  for (const rel of ['migration/plan.md', 'migration/design.md', 'migration/survey/inventory.md', 'migration/survey/context-map.md', 'migration/survey/dependencies.md', 'migration/survey/database.md', 'migration/survey/glossary.md', 'migration/survey/hearing.md']) {
+  for (const rel of ['migration/plan.md', 'migration/design.md', 'migration/survey/inventory.md', 'migration/survey/context-map.md', 'migration/survey/dependencies.md', 'migration/survey/database.md', 'migration/survey/glossary.md', 'migration/survey/hearing.md', 'migration/survey/runtime.md', 'migration/questions.md']) {
     assert.equal(read(dir, rel), fs.readFileSync(path.join(KIT_ROOT, 'templates', rel), 'utf8'), rel);
   }
   for (const rel of ['tests/bdd/package.json', 'tests/bdd/package-lock.json', 'tests/bdd/playwright.config.mjs', 'tests/bdd/support.mjs', 'tests/bdd/adapters/old.mjs', 'tests/bdd/adapters/new.mjs']) {

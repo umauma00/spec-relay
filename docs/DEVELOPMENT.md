@@ -9,7 +9,7 @@ plugin.json                     プラグイン定義（Agent Plugins 1.0）
 .github/plugin/marketplace.json マーケットプレイス定義
 com.github.copilot/agents/      オーケストレーター・解析担当・照合担当・レビュー担当・実装担当
 com.github.copilot/hooks/       実行前に保護されたファイルへの書き込みを拒否するフック（既定は無効）
-com.github.copilot/extensions/  任意の canvas（調査のあとの質問と進み具合。SDK に触れるのはここだけ）
+com.github.copilot/extensions/  canvas（人に聞く質問 Q・D・R と進み具合。SDK に触れるのはここだけ）
 skills/spec-relay/SKILL.md      オーケストレーターの手順
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
@@ -26,7 +26,7 @@ scripts/system.mjs              アドレスの確かめ（本番らしいアド
 scripts/run.mjs                 コマンドの実行（Windows では PowerShell）、プロセスの後片付け、コマンドの連結の確かめ
 scripts/command.mjs             コマンドの見つけ方（npm.cmd などのシムを node で直接起動する）
 scripts/hook.mjs                フックの本体
-scripts/canvas.mjs              canvas の中身（質問と進み具合のページ、127.0.0.1 のサーバー、答えをチャットへ渡す文）
+scripts/canvas.mjs              canvas の中身（hearing.md・design.md・questions.md の質問と進み具合のページ、127.0.0.1 のサーバー、答えをチャットへ渡す文）
 templates/migration/            移行するリポジトリの migration/ に置く文書のひな形（日本語）
 templates/bdd/                  移行するリポジトリの tests/bdd/ に置く、playwright-bdd と Playwright の版を固定したテンプレート（PHP のメールをフォルダーに置く sendmail.cjs も）
 tests/                          node:test のテスト。tests/fixtures/bdd-shop は PHP の見本の店（新旧）

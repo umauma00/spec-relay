@@ -1,6 +1,6 @@
 ---
 name: spec-relay-checker
-description: Independently check spec-relay work against the old system's code - the survey's entry points for a set of folders, one feature's scenarios and steps before they run and go to review, or the changed and unverified scenarios of all features at the finish. Reads code; writes only its own verdict file.
+description: Independently check spec-relay work against the old system's code - the survey's entry points for a set of folders (and the rows of runtime.md said not to be there), one feature's scenarios and steps before they run and go to review, or the changed and unverified scenarios of all features at the finish. Reads code; writes only its own verdict file.
 tools: ["read", "search", "edit", "view", "grep", "glob"]
 user-invocable: false
 disable-model-invocation: false
@@ -36,6 +36,26 @@ For the folders the task names: entry points the code has and inventory.md
 lacks (routes, forms, handlers, jobs, mail and file readers, reports),
 entries whose description or file is wrong, and outside systems missing from
 dependencies.md.
+
+When the task names `migration/survey/runtime.md`: for every row that says
+なし or 分からない, search again with other words and in other places (the
+settings per environment, bootstrap and startup files, docker compose,
+framework defaults the code relies on). Report what you find with its
+`path:line`, and for each row still not found, what you searched.
+
+When the task names questions (hearing.md 「調査のあとの質問」, design.md
+「設計の質問」 or migration/questions.md 「進行中の質問」) before they go to the
+person: try to answer each from the code and the settings, with other words
+and places than its 探したこと. Report each one you can answer, with the
+answer and its `path:line`. For the rest, check the recommendation: report
+a question whose 推奨 is なし when the code or the survey leans one way (say
+which, with `path:line`), and one whose 推奨 does not follow from its 根拠
+and 理由, or differs from what the same kind of evidence got in another
+question, or from the row of the kit's `skills/spec-relay/recommendations.md`
+that fits its 根拠 (a wrong rule number, or 「決まりから外す」 whose reason the
+evidence does not support). The kit's own check only sees that 根拠 names
+a file and that the rule number and its 段階 or tag match; whether the
+evidence really says so is yours to check.
 
 ## Feature check
 
