@@ -29,7 +29,7 @@ export const ROLES = ['analyst', 'checker', 'reviewer', 'implementer'];
 const each = (value) => Object.fromEntries(ROLES.map((role) => [role, value]));
 export const DEFAULTS = { sourceRoot: '.', targetRoot: '', sourceLanguage: '', targetLanguage: '', language: 'ja', parallel: 4, models: each('session'), efforts: { ...each('session'), reviewer: 'high' }, hooks: 'off', oldSystem: 'unknown' };
 // Reasoning efforts a model may offer; a model that lacks the one asked for runs on its own default.
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 // What the person said about running the old system (a test copy, never production).
 export const OLD_SYSTEM = ['runs', 'partly', 'none', 'unknown'];
 
@@ -52,7 +52,9 @@ export function withRoles(config) {
     const value = saved && typeof saved === 'object' && typeof saved[role] === 'string' ? saved[role].trim() : '';
     return [role, !value ? defaults[role] : value.toLowerCase() === 'session' ? 'session' : value];
   }));
-  return { ...config, models: fill(config.models, DEFAULTS.models), efforts: fill(config.efforts, DEFAULTS.efforts) };
+  const efforts = fill(config.efforts, DEFAULTS.efforts);
+  for (const role of ROLES) efforts[role] = efforts[role].toLowerCase();
+  return { ...config, models: fill(config.models, DEFAULTS.models), efforts };
 }
 
 // The repository at or above `start` that spec-relay set up, or null.

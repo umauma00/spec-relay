@@ -137,6 +137,9 @@ test('the subagent roles of the settings, the trial and the agents are the same'
   const config = await import('../scripts/config.mjs');
   const doctor = await import('../scripts/doctor.mjs');
   assert.deepEqual(doctor.ROLES, config.ROLES);
+  assert.deepEqual(doctor.DEFAULT_EFFORT, config.DEFAULTS.efforts);
+  // The docs that list the roles name the reviewer too.
+  for (const doc of ['docs/SETUP.md', 'docs/WORKFLOW.md', 'docs/DEVELOPMENT.md', 'docs/SAFEGUARDS.md']) assert.match(read(doc), /レビュー担当/, doc);
   for (const role of config.ROLES) assert.ok(fs.existsSync(path.join(KIT_ROOT, `com.github.copilot/agents/spec-relay-${role}.agent.md`)), role);
   const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
   for (const role of config.ROLES) assert.ok(skill.includes(`spec-relay-${role}`), `the skill names spec-relay-${role}`);
@@ -151,7 +154,7 @@ test('the reviewer: the checkpoints of the skill, a clean context, one review fi
     assert.match(agent, new RegExp(`^## ${section}$`, 'm'), section);
     assert.ok(skill.toLowerCase().includes(section.toLowerCase()), `the skill names the ${section.toLowerCase()}`);
   }
-  for (const file of ['migration/.work/review/survey.md', 'migration/.work/review/design.md', 'migration/.work/<ID>/review-scenarios.md', 'migration/.work/<ID>/review-new.md', 'migration/.work/<ID>/review-stuck.md']) {
+  for (const file of ['migration/.work/review/survey.md', 'migration/.work/review/design.md', 'migration/.work/<ID>/review-scenarios.md', 'migration/.work/<ID>/review-new.md', 'migration/.work/<ID>/review-stuck-old.md', 'migration/.work/<ID>/review-stuck-new.md']) {
     assert.ok(skill.includes(`\`${file}\``), file);
   }
   assert.match(skill, /Start a new reviewer task for every review and every recheck/);

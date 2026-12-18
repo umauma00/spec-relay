@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { main, plan, settings, parseArgs, installed } from '../scripts/setup.mjs';
-import { KIT_ROOT, KIT_VERSION, readConfig } from '../scripts/config.mjs';
+import { DEFAULTS, KIT_ROOT, KIT_VERSION, readConfig, withRoles } from '../scripts/config.mjs';
 import { tempDir, write, quiet } from './helpers.mjs';
 
 const BASE = ['--source-language', 'PHP', '--target-language', 'Java', '--target-root', 'app', '--skip-install'];
@@ -100,7 +100,7 @@ test('the efforts: session, the reviewer high, one for all, one per role', () =>
   assert.deepEqual(settings(opts([]), null).efforts, { analyst: 'session', checker: 'session', reviewer: 'high', implementer: 'session' });
   assert.deepEqual(settings(opts(['--subagent-effort', 'Medium']), null).efforts, { analyst: 'medium', checker: 'medium', reviewer: 'medium', implementer: 'medium' });
   assert.deepEqual(settings(opts(['--subagent-effort', 'low', '--reviewer-effort', 'max']), null).efforts, { analyst: 'low', checker: 'low', reviewer: 'max', implementer: 'low' });
-  assert.throws(() => settings(opts(['--reviewer-effort', 'extreme']), null), /--reviewer-effort must be one of low, medium, high, xhigh, max or session/);
+  assert.throws(() => settings(opts(['--reviewer-effort', 'extreme']), null), /--reviewer-effort must be one of none, minimal, low, medium, high, xhigh, max or session/);
 });
 
 test('a later run changes only what it names: a model of one role, without installing again', () => {
@@ -181,4 +181,30 @@ test('notes: files of spec-relay 0.x, and a source root that is not there', () =
   const p = plan(parseArgs(['--target', dir, ...BASE, '--source-root', 'legacy']));
   assert.ok(p.notes.some((n) => /spec-relay 0\.x/.test(n)));
   assert.ok(p.notes.some((n) => /legacy\/ does not exist/.test(n)));
+});
+
+test('a hand-edited kit.json: odd model and effort values read as session or the default', () => {
+  const config = withRoles({ models: { analyst: 3, checker: null, reviewer: ' Session ', implementer: ' gpt-5.5 ' }, efforts: { analyst: 'HIGH', checker: ['x'], reviewer: '' } });
+  assert.deepEqual(config.models, { analyst: 'session', checker: 'session', reviewer: 'session', implementer: 'gpt-5.5' });
+  assert.deepEqual(config.efforts, { analyst: 'high', checker: 'session', reviewer: 'high', implementer: 'session' });
+  assert.deepEqual(withRoles({ models: 'gpt-5.5' }).models, DEFAULTS.models);
+});
+
+test('setup --apply does not run npm ci again when tests/bdd already has what its lockfile names', () => {
+  const dir = tempDir();
+  assert.equal(run(dir, [...BASE, '--apply']), 0);
+  // What npm ci would have left: each locked package at its version, and npm's own record.
+  const lock = JSON.parse(read(dir, 'tests/bdd/package-lock.json'));
+  const have = {};
+  for (const [key, value] of Object.entries(lock.packages).filter(([k]) => k.startsWith('node_modules/'))) {
+    write(dir, `tests/bdd/${key}/package.json`, JSON.stringify({ version: value.version }));
+    have[key] = { version: value.version };
+  }
+  write(dir, 'tests/bdd/node_modules/.package-lock.json', JSON.stringify({ packages: have }));
+  // No --skip-install: an npm ci would fail here (no network, a fake node_modules); it must not start.
+  const { code, text } = output(() => main(['--target', dir, '--reviewer-model', 'claude-opus-5.5', '--apply']));
+  assert.equal(code, 0, text);
+  assert.match(text, /npm ci was not run again/);
+  assert.match(text, /reviewer claude-opus-5\.5 \/ high/);
+  assert.equal(readConfig(dir).models.reviewer, 'claude-opus-5.5');
 });

@@ -224,7 +224,13 @@ of a feature starts only after its agreement.
    shorten or translate nothing) to its `agent`, with its `model` and
    `effort` as Models of the subagents says. When all have returned, run
    `node "<kit>/scripts/doctor.mjs" --trial-check --client <client> --json`.
-   On a `fail`, tell the person what that subagent replied and the `fix`. If
+   On a `fail`, tell the person what that subagent replied and the `fix`.
+   Where the host shows the model a subagent ran on (Copilot CLI: its row
+   and `/tasks`), compare it with the task's `model`: a host may run a model
+   it cannot honor on this session's model without an error, and the trial
+   file cannot tell. Tell the person about any difference (Models of the
+   subagents); where the host does not show it, say that it could not be
+   checked. If
    this host cannot start subagents at all, tell the person that the kit needs
    them (Copilot CLI: `/subagents`; VS Code: the Copilot harness) and stop.
 6. Commit nothing on your own. Suggest a commit when setup and the trial are
@@ -329,8 +335,13 @@ reasoning effort of each subagent role are in `migration/kit.json`
   CLI shows it in the task list and `/tasks`), tell the person once, run the
   task on `session` only if they agree, and suggest setting the role to a
   model their plan offers. When this session's model is Auto (or Copilot
-  Fusion), the subagents may run on what Auto picked instead: say so when
-  the person chose models for the subagents.
+  Fusion), the subagents may run on what Auto picked instead: if you can
+  tell, say so when the person chose models for the subagents.
+- **Where it works.** Copilot CLI documents the model and the effort named
+  in the call. In VS Code (Copilot harness) and the Copilot app a model or
+  effort named in the call is not documented, so it may be ignored: compare
+  what the host shows, as above. There `session` means the model of this
+  conversation.
 - **Changing them later.** When the person asks to change a role's model or
   effort (「レビューは別のモデルで」), run `node "<kit>/scripts/setup.mjs"
   --target . --<role>-model "<model>" --<role>-effort <effort>` (or
@@ -339,8 +350,9 @@ reasoning effort of each subagent role are in `migration/kit.json`
   `--apply`; setup keeps every other setting. Never edit kit.json yourself.
   The environment check then reports `trial` as `warn`: run the trial
   again before the next task, so that the new model is known to start.
-- Efforts are `low`, `medium`, `high`, `xhigh` and `max`; a model without
-  the one asked for runs on its own default (Copilot shows which).
+- Efforts are `none`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`;
+  a model without the one asked for runs on its own default (Copilot CLI
+  shows which).
 
 ## Reviews at the checkpoints
 
@@ -363,18 +375,25 @@ next reader will.
   bind it (hearing.md answers, plan.md 決めたこと), and the path of its
   review file. Never give it the writer's report, your summary or what you
   expect it to find.
-- **Review files**: `migration/.work/review/survey.md`,
-  `migration/.work/review/design.md`, `migration/.work/<ID>/review-scenarios.md`,
-  `migration/.work/<ID>/review-new.md` and
-  `migration/.work/<ID>/review-stuck.md`; a recheck adds `-2` (and names the
-  earlier file).
+- **Review files** (under `migration/.work/`, never `migration/review/`):
+  `migration/.work/review/survey.md`, `migration/.work/review/design.md`,
+  `migration/.work/<ID>/review-scenarios.md`,
+  `migration/.work/<ID>/review-new.md`,
+  `migration/.work/<ID>/review-stuck-old.md` and
+  `migration/.work/<ID>/review-stuck-new.md`; a recheck adds `-2` (and names
+  the earlier file).
 - **Acting on it.** Give every `必須` and `推奨` finding to one fix task of
   the role that wrote the work (analyst or implementer), except those marked
   `人に確認` and those that would change a person's decision: those you put
   to the person, with the reviewer's evidence and your recommendation (Asking
-  the person). Then start a new reviewer on what changed. After two rounds
-  on the same finding, put it to the person. When you show the work to the
-  person, say in one line what the review found and what was fixed.
+  the person). Then start one new reviewer to recheck what changed: one
+  recheck per checkpoint. A `必須` finding still open after it goes to the
+  person; open `推奨` findings are listed to the person in one line and do
+  not hold the work up. When you show the work to the person, say in one
+  line what the review found and what was fixed.
+- **A stuck review that blames an agreed scenario** (step 6): only the
+  person can decide to change it; tell them, with the evidence, and run
+  `bdd.mjs reopen` only when they decide it (step 5).
 
 ## 1. Survey: map the old system
 
@@ -596,7 +615,8 @@ yourself. It is a test copy, never production.
   something else, the scenario must say what it does.
 - If a scenario still fails after two rounds, start one reviewer task for
   the stuck review (the printed lines, the record, the scenario, its steps,
-  `adapters/old.mjs` and the code behind it) and give its finding to the
+  `adapters/old.mjs` and the code behind it;
+  `migration/.work/<ID>/review-stuck-old.md`) and give its finding to the
   third round. If it still fails after three rounds, ask the person whether
   it is `@元で未確認` (cannot run here, the review shows it as unchecked) or
   `@手動`.
@@ -700,7 +720,8 @@ design.md 新しいシステムの動かし方. Then, for a feature whose status
    command>" --reset "<reset command>" --feature <ID>`. Give failures, and
    the system log the run names when there is one, to one implementer fix
    task, then run again. When the same scenario fails after two rounds, a
-   reviewer's stuck review comes before the third. If the implementer
+   reviewer's stuck review (`migration/.work/<ID>/review-stuck-new.md`)
+   comes before the third. If the implementer
    reports that a scenario cannot pass without changing it, that is a
    question for the person, not a change it may make.
    When every scenario passes, one reviewer task reviews the feature's new
@@ -788,5 +809,8 @@ would no longer be a checked specification and offer what the kit allows
 
 After a compaction or in a new session: re-read this skill, run the
 environment check, run `node "<kit>/scripts/bdd.mjs" status`, read
-lessons.md, and continue with the first step it names. Tell the person in one
-or two lines where the migration stands.
+lessons.md, and continue with the first step it names. Before you start or
+skip a review of Reviews at the checkpoints, look for its review file under
+`migration/.work/`: a checkpoint whose file is missing (another machine, a
+cleaned folder) is reviewed. Tell the person in one or two lines where the
+migration stands.

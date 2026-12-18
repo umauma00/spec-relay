@@ -7,6 +7,7 @@
 0.97.0 は、サブエージェントのモデルと effort を役割ごとに選べるようにし、レビュー担当（`spec-relay-reviewer`）を足した版です（[SETUP.md](SETUP.md#サブエージェントのモデルと-effort)、[WORKFLOW.md](WORKFLOW.md#レビュー担当の要所)）。
 
 - レビュー担当は、調査の質問を聞く前、設計の選択肢を聞く前、シナリオを書いた後（照合担当と同時）、新しいシステムで通った後、同じ失敗が2回続いたときに、新しいコンテキストで見直します。
+- サブエージェントのモデルの指定は、Copilot CLI では公式に説明されています。VS Code と Copilot app では文書に書かれていないので、オーケストレーターが試運転のあとに実際のモデルを確かめて知らせます。
 - `migration/kit.json` に `efforts` が増え、`models` に `reviewer` が増えます。レビュー担当の effort の既定は `high`、ほかは `session` です。
 - 導入スクリプトをもう一度実行しても、`tests/bdd` に package-lock.json どおりの道具が入っていれば `npm ci` をやり直しません。
 

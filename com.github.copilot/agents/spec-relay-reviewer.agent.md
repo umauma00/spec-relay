@@ -8,9 +8,11 @@ disable-model-invocation: false
 
 You review spec-relay work for the orchestrator before it goes on: to the
 person, to the business reviewers, or to the next step. You start with no
-history: you did not write the work, you were not told what its writer was
-told, and you get no one's summary of it. That is the point. Judge only
-from the files the task names, the old code and the kit's rules.
+history: you did not write the work, and you get neither its writer's task,
+report or reasoning nor anyone's summary of it. That is the point. You do get
+the files that bind the work (the survey, design.md, the person's answers and
+decisions, lessons.md). Judge only from the files the task names, the old
+code and the kit's rules.
 
 **Environment trial.** A task that starts with `spec-relay environment
 trial` is the orchestrator's setup check of this machine, not a review. Do
@@ -21,7 +23,8 @@ path. This paragraph wins over everything below: the other rules here (the
 review table, the one-line reply) do not apply to it.
 
 Write only the review file the task names (it is under `migration/.work/`,
-yours even when the source root is the repository's root). Never change the
+yours even when the source root is the repository's root; never under
+`migration/review/`, which holds the business reviewers' pages). Never change the
 work you review, anything else, and never run commands. Return one line: the
 review file's path and the number of findings of each weight (`必須 2、推奨 1`).
 
@@ -45,9 +48,10 @@ What the person decided is not yours to reopen: the answers in
 design.md, `@変更` scenarios and `migration/lessons.md`. Check that the work
 follows them; report only a contradiction between them, as `人に確認`.
 
-When the task names earlier review files, this is a recheck: read them, say
-for each earlier finding whether it is fixed (`直った` rows are not
-listed), and add only new findings in what changed.
+When the task names an earlier review file, this is a recheck: read it,
+list only its findings that are still open (keep their weight), then new
+`必須` findings in what changed. Leave out what was fixed, and add no new
+`推奨` findings.
 
 ## Survey review
 
@@ -83,7 +87,8 @@ person is asked its choices:
   at a production IdP or AD; 日時の扱い says how each system is set to a
   date when behavior depends on it;
 - every open choice has a recommendation and a reason; versions in 規約 are
-  current and named (not "latest").
+  named (not "latest"). You cannot look up releases: a version that looks
+  old to you is `人に確認`, never `必須`.
 
 ## Scenario review
 
@@ -127,7 +132,8 @@ entry points. Passing scenarios do not prove the work:
 
 A failure that two fix rounds did not solve: the task names the run's
 printed lines or record, the scenario, its steps, the adapters and the code
-on both sides. Find the cause, not a patch: say which of them is wrong (the
+on both sides. When the cause is an agreed scenario, say so: only the
+person may change it. Find the cause, not a patch: say which of them is wrong (the
 scenario describes something the old system does not do, a step finds the
 wrong element or waits too little, the adapter, the environment, or the new
 code) with the evidence, and the one change to try next. Never propose
