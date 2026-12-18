@@ -192,6 +192,20 @@ export async function joinSession(config) { globalThis.__canvas = { config }; re
     assert.notEqual(new URL(c.url).port, new URL(a.url).port, 'another repository gets its own server');
     assert.deepEqual(await action('open_questions')({ instanceId: 'i1', workingDirectory: dir, session }), { ok: true, shown: 'questions' });
     assert.equal((await action('get_questions')({ instanceId: 'i1', workingDirectory: dir, session })).questions.filter((q) => q.open).length, 2);
+    // A broken questions.json is surfaced in both questionsHtml and get_questions.
+    write(dir, 'migration/questions.json', '{ broken');
+    const brokenHtml = pageHtml(dir, 'questions');
+    assert.match(brokenHtml, /role="alert"/);
+    assert.match(brokenHtml, /questions\.json is not JSON/);
+    const brokenRes = await action('get_questions')({ instanceId: 'i1', workingDirectory: dir, session });
+    assert.match((brokenRes.problems ?? []).join('\n'), /questions\.json is not JSON/);
+    // A 5-digit question number is still captured in the prompt label.
+    fs.rmSync(path.join(dir, 'migration/questions.json'));
+    write(dir, 'migration/questions.md', '# 進行中の質問\n\n## 進行中の質問\n' + question(10000, 'そのほか', '案').replace('### Q10000', '### R10000'));
+    const fiveDigit = questions(dir).find((q) => q.heading.startsWith('R10000'));
+    const fivePrompt = answersPrompt(dir, [{ index: fiveDigit.index, heading: fiveDigit.heading, choice: 'recommended' }]);
+    assert.equal(fivePrompt.ok, true);
+    assert.match(fivePrompt.prompt, /^- R10000（questions\.md「進行中の質問」/m);
     const base = b.url.replace(/\/questions$/, '');
     await fetch(`${base}/answers`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: [{ index: 1, heading: 'Q2 ログイン：その2', choice: 'recommended' }] }) });
     assert.equal(sent.at(-1).mode, 'enqueue');

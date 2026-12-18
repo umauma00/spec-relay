@@ -14,8 +14,9 @@ skills/spec-relay/SKILL.md      オーケストレーターの手順
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
-scripts/bdd.mjs                 init・run old/new・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・status
+scripts/bdd.mjs                 init・run old/new・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・questions migrate/sync・status
 scripts/bdd-model.mjs           feature ファイルの読み取り（Gherkin）、シナリオのハッシュ、テストの固定、回答と合意の判定
+scripts/questions.mjs           進行中の質問（migration/questions.json）の検証・読み込み・questions.md の生成と同期
 scripts/bdd-review.mjs          業務レビュー用の単一 HTML（scripts/bdd-review/ の CSS と JS を埋め込む）
 scripts/bdd-trail.mjs           実行の記録から、画面の流れ図、gaps（通らない入口・確かめない「ならば」）、新旧の違いを出す
 scripts/bdd-compare.mjs         compare の新旧を並べる HTML（最後の画面の画素の比較つき）

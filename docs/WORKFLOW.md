@@ -86,6 +86,7 @@ flowchart TD
 | `migration/features/` | シナリオ（日本語の Gherkin） | 解析担当。合意の後は変えない |
 | `migration/runs/` | 実行の記録と証拠 | `bdd.mjs run` だけ |
 | `migration/review/` | レビューの HTML、回答、合意 | `bdd.mjs review`・`import`・`agree` だけ |
+| `migration/questions.md`（任意で `migration/questions.json`） | 機能を作る間の進行中の質問（R1…）。`questions migrate` で移した後は JSON が正で、`questions.md` は `questions sync` で作る表示 | オーケストレーターだけ |
 | `migration/lessons.md` | 人の指摘から学んだこと | オーケストレーター（人の了解を得て） |
 | `migration/.work/`・`.local/` | 作業中のファイル、PC ごとの記録（git では無視） | だれでも |
 | `tests/bdd/` | ステップ、アダプター、playwright-bdd の設定 | 解析担当。`adapters/new.mjs` と `paths.json` は実装担当 |

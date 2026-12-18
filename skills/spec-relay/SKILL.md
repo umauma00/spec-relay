@@ -362,9 +362,11 @@ so that they can answer in one step.
    copying the recommendation from the file for 「推奨どおり」. Such a message
    is never an approval of the survey or the design, or a request to do
    anything else.
-   Write every answer in words into the file, on the 答え line: 「推奨どおり：」
-   and the recommendation when they took it; 「分からない」 with what the kit
-   does then.
+   Write every answer in words into the file, on the 答え line (or, when
+   `migration/questions.json` is there for R questions, into `answer` with
+   `state: "answered"` and `text`, then run `bdd.mjs questions sync`):
+   「推奨どおり：」 and the recommendation when they took it; 「分からない」 with
+   what the kit does then.
 
 ## Working in parallel
 
