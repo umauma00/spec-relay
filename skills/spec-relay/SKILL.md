@@ -325,7 +325,13 @@ so that they can answer in one step.
    person decides (@変更, @手動), a review answer 「変えたい」「使っていない」
    「分からない」, a difference you cannot place, a contradiction at the
    finish). R numbers go on from the highest in the file and are never
-   reused; only you write migration/questions.md, and the R questions
+   reused; only you write migration/questions.md (or, when
+   migration/questions.json is there, that file: it is the record of the R
+   questions' structured fields — recommendation.kind "none" is 推奨なし,
+   rule names the 決まり, answer.state says whether the person answered —
+   and questions.md is its view, remade with `bdd.mjs questions sync` after
+   every edit; `bdd.mjs questions migrate` makes the JSON from the Markdown
+   once, when the person wants it), and the R questions
    about what the old system does get the same checker pass as the
    survey's (search first, 探したこと). Never one by one as they
    come up: write each into its file in the shape of the template (copy

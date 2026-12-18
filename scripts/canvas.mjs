@@ -24,7 +24,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { status, hearingQuestions, designQuestions, runningQuestions, unanswered, hasRecommendation, noAdvice } from './bdd.mjs';
+import { status, hearingQuestions, designQuestions, runningQuestionsFrom, unanswered, hasRecommendation, noAdvice } from './bdd.mjs';
+import { QUESTIONS_JSON } from './questions.mjs';
 import { readConfig } from './config.mjs';
 
 export const HEARING = 'migration/survey/hearing.md';
@@ -34,7 +35,7 @@ export const RUNNING = 'migration/questions.md';
 const SOURCES = [
   { file: HEARING, name: 'hearing.md', section: '調査のあとの質問', step: '調査', read: hearingQuestions },
   { file: DESIGN, name: 'design.md', section: '設計の質問', step: '移行先の設計', read: designQuestions },
-  { file: RUNNING, name: 'questions.md', section: '進行中の質問', step: '進行中', read: runningQuestions },
+  { file: RUNNING, name: 'questions.md', section: '進行中の質問', step: '進行中', read: null },
 ];
 export const VIEWS = ['questions', 'progress'];
 const MAX_BODY = 200_000;
@@ -48,7 +49,10 @@ const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, r
 // The questions as the page shows them, numbered by position (the heading names them in the answers).
 // Each carries its file and its place there, counted without the （例） questions.
 export function questions(root) {
-  const all = SOURCES.flatMap((src) => (src.read(readText(root, src.file)) ?? []).filter((q) => !q.example).map((q, n) => ({ ...q, source: src, n })));
+  // The running questions come from questions.json when it is there (its
+  // structured fields are the record; questions.md is its view).
+  const running = runningQuestionsFrom(root);
+  const all = SOURCES.flatMap((src) => ((src.read ? src.read(readText(root, src.file)) : running.questions) ?? []).filter((q) => !q.example).map((q, n) => ({ ...q, source: src.read ? src : { ...src, json: running.source === 'json' }, n })));
   return all.map((q, i) => ({ ...q, index: i, open: unanswered(q.answer) }));
 }
 
@@ -82,7 +86,7 @@ const OLD_JA = { runs: '動かせる', partly: '一部だけ動かせる', none:
 // Kept for a moment per repository, so several panels polling cost one status(); a change to the
 // files people and the orchestrator write (the questions, the plan, the approvals) shows at once.
 const cache = new Map();
-const WATCHED = [HEARING, DESIGN, RUNNING, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
+const WATCHED = [HEARING, DESIGN, RUNNING, QUESTIONS_JSON, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
 const fingerprint = (root) => WATCHED.map((rel) => { try { const s = fs.statSync(path.join(root, rel)); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } }).join('|');
 export function state(root, { fresh = false } = {}) {
   const hit = cache.get(root);
@@ -137,7 +141,7 @@ export function answersPrompt(root, answers) {
   }
   if (!lines.length) return { ok: false, problem: 'none of these questions is open any more; the page reloads' };
   const prompt = [
-    '[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。hearing.md は migration/survey/、design.md と questions.md は migration/）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。',
+    '[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。hearing.md は migration/survey/、design.md と questions.md は migration/）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。' + (accepted.some((i) => all[i].source.json) ? '進行中の質問（R）は migration/questions.json が正です：答えはその answer（state: "answered"、text に答え）に書き、bdd.mjs questions sync で questions.md を作り直してください。' : ''),
     'このメッセージは質問への答えだけです。調査や設計の承認ではなく、ほかの操作の指示も含みません。',
     '',
     ...lines,

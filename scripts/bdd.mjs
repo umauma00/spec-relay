@@ -76,6 +76,12 @@
 //   node bdd.mjs check ID
 //        whether the feature is done: agreed, and every scenario passed on the
 //        new system with the same tests that passed on the old one
+//   node bdd.mjs questions migrate|sync
+//        migrate: move the structured fields of the running questions
+//        (migration/questions.md) into migration/questions.json, which is
+//        then their source of truth, and render questions.md as its view;
+//        sync: render the view again after the JSON was edited. Without
+//        the JSON file, questions.md is read as before
 //   node bdd.mjs status [--json]
 //        the survey and the design, every feature of plan.md (and any other
 //        feature file) and how far it is, and what comes next
@@ -93,6 +99,7 @@ import { compareRuns, differenceLines, findGaps } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside, startOutside } from './outside.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
+import { QUESTIONS_JSON, loadRunningQuestions, renderQuestionsMarkdown, syncQuestionsMarkdown, writeQuestionsJson } from './questions.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
   featureDirs, gherkinLib, lockChanges, openFiles, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, runFile, runImages, safeName, sha, tagFilter, testsLock,
@@ -548,8 +555,9 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   problems.push(...st.problems);
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
   if (!st.steps.design.approved || st.steps.design.changed.length) problems.push('the target design is not approved as it is now');
-  const openRunning = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example && unanswered(q.answer));
-  if (openRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
+  const running = runningQuestionsFrom(root);
+  const openRunning = running.questions.filter((q) => !q.example && unanswered(q.answer));
+  if (openRunning.length) problems.push(`${running.source === 'json' ? QUESTIONS_JSON : QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
   for (const r of st.rows.filter((x) => !x.written)) problems.push(`${r.id}: in plan.md, but no scenarios are written`);
   const lib = gherkinLib(root);
   const { features } = lib.problem ? { features: [] } : readFeatures(root, lib);
@@ -702,6 +710,10 @@ export function hearingQuestions(text) { return questionsIn(text, '調査のあ�
 export function designQuestions(text) { return questionsIn(text, '設計の質問'); }
 // migration/questions.md 「進行中の質問」: the person's decisions while the features are built.
 export function runningQuestions(text) { return questionsIn(text, '進行中の質問'); }
+// The running questions of a repository, from migration/questions.json when
+// it is there (the structured fields' source of truth), else from
+// questions.md as before: { source, questions, problems } (scripts/questions.mjs).
+export function runningQuestionsFrom(root) { return loadRunningQuestions(root, runningQuestions); }
 function questionsIn(text, title) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   // Every such section counts (one appended twice must not hide its questions).
@@ -791,8 +803,10 @@ export const KINDS = ['元のシステムの動かし方', 'テスト用のデ�
 const kindsOf = (category) => String(category ?? '').normalize('NFKC').split(/[、,・/()]/).map(plainKey).filter(Boolean);
 const plainCell = (text) => String(text ?? '').replace(/[*_]/g, '').trim();
 const filled = (text) => { const t = plainCell(text); return Boolean(t) && !PLACEHOLDER.test(t); };
-export const noAdvice = (q) => filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
-export const hasRecommendation = (q) => filled(q?.recommendation) && !noAdvice(q);
+// A question from questions.json says so in recommendationKind; one read from
+// Markdown is judged by its words (推奨 なし and its spellings).
+export const noAdvice = (q) => q?.recommendationKind ? q.recommendationKind === 'none' : filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
+export const hasRecommendation = (q) => q?.recommendationKind ? q.recommendationKind === 'recommended' && filled(q.recommendation) : filled(q?.recommendation) && !noAdvice(q);
 // 根拠 of a question may also name a survey file (.md) or a scenario (.feature).
 const ADVICE_LOCATION = new RegExp(`${LOCATION.source}|[\\w-]+\\.(?:md|feature)\\b`);
 export function adviceProblems(questions, where) {
@@ -835,13 +849,16 @@ export function ruleProblems(questions, where, rules = recommendationRules()) {
   for (const q of questions) {
     const mine = kinds(q);
     if (!mine.length) continue;
-    const m = plainKey(q.reason).match(RULE_CITED);
-    if (!m) { uncited.push(q); continue; }
-    const cited = (m.groups.id ?? m.groups.off ?? '').split(/[、,]/).filter(Boolean);
+    // A question from questions.json names its rule in the rule field; one
+    // read from Markdown at the start of its 理由.
+    const structured = q.rule !== undefined;
+    const m = structured ? null : plainKey(q.reason).match(RULE_CITED);
+    if (structured ? !q.rule : !m) { uncited.push(q); continue; }
+    const cited = structured ? (q.rule.ids ?? []).map((id) => plainKey(id)) : (m.groups.id ?? m.groups.off ?? '').split(/[、,]/).filter(Boolean);
     const bad = cited.filter((id) => !mine.includes(ids.get(id)?.category));
     if (bad.length) { unknown.push(`${q.heading} (${bad.join(', ')})`); continue; }
     // Following a rule (not leaving it) means its 段階 or tag is the recommendation's too.
-    if (m.groups.id) {
+    if (structured ? q.rule.kind === 'rule' : m.groups.id) {
       const have = String(q.recommendation ?? '').normalize('NFKC').replace(/\s/g, '');
       const want = cited.flatMap((id) => ruleTokens(ids.get(id).recommendation));
       if (want.length && !want.some((t) => have.includes(t))) mismatch.push(`${q.heading} (${cited.join(', ')}: ${want.join(' / ')})`);
@@ -854,6 +871,44 @@ export function ruleProblems(questions, where, rules = recommendationRules()) {
   if (mismatch.length) problems.push(`${where}: 推奨 does not follow the rule its 理由 names (write the rule's 段階 or tag, or start 理由 with 決まりから外す（<番号>）： and why): ${name(mismatch)}`);
   return problems;
 }
+// Move the running questions' structured fields from questions.md into
+// questions.json, once: the words are read with the legacy rules this last
+// time (推奨 なし, the rule at the start of 理由, （未回答）) and written as
+// enums; questions.md is rendered back as the JSON's view. A repository
+// without the JSON file keeps working as before, and one that has it is
+// refused here so answers are never overwritten by an older view.
+export function migrateQuestions(root) {
+  if (fs.existsSync(path.join(root, QUESTIONS_JSON))) return { code: 1, problems: [`${QUESTIONS_JSON} is already there; it is the record (edit it, then \`bdd.mjs questions sync\`)`] };
+  const text = readFile(root, QUESTIONS);
+  const parsed = text === null ? [] : runningQuestions(text);
+  if (parsed === null) return { code: 1, problems: [`${QUESTIONS} has no 「## 進行中の質問」 section; copy it from the kit's template (templates/migration/questions.md) first, or delete the file to start from an empty ${QUESTIONS_JSON}`] };
+  const used = new Set(parsed.map((q) => q.heading.match(/^R\d+/)?.[0]).filter(Boolean));
+  let next = 1;
+  const freshId = () => { while (used.has(`R${next}`)) next += 1; const id = `R${next}`; used.add(id); return id; };
+  const questions = parsed.filter((q) => !q.example).map((q) => {
+    const id = q.heading.match(/^R\d+/)?.[0] ?? freshId();
+    const category = q.category || q.heading.replace(/^R\d+\s*/, '').split(/[：:]/)[0].trim();
+    const title = q.heading.replace(/^R\d+\s*/, '').replace(new RegExp(`^${category.replace(/[.*+?^${'{}'}()|[\]\\]/g, '\\$&')}[：:]\s*`), '').trim();
+    const none = noAdvice(q);
+    const cited = plainKey(q.reason).match(RULE_CITED);
+    const rule = !cited ? null
+      : cited[0].startsWith('決まりなし') ? { kind: 'none' }
+        : cited.groups.off ? { kind: 'off', ids: cited.groups.off.split(/[、,]/).filter(Boolean) }
+          : { kind: 'rule', ids: cited.groups.id.split(/[、,]/).filter(Boolean) };
+    const reason = q.reason.replace(/^決まりなし[：:]\s*|^決まりから外す[（(][^）)]+[)）][：:]?\s*|^決まり\s*[：:]?\s*[^：:（()）。\s]+[：:]\s*/, '');
+    return {
+      id, title, category, question: q.question, evidence: q.evidence,
+      recommendation: none ? { kind: 'none', text: plainCell(q.recommendation).replace(/^[（(]?(?:推奨)?(?:なし|無し|特になし)[)）]?[：:。.、,\s—-]*/, '').replace(/^[（(](.*)[)）]$/, '$1').trim() } : { kind: 'recommended', text: q.recommendation },
+      reason, rule, searched: q.searched,
+      answer: unanswered(q.answer) ? { state: 'open', text: '' } : { state: 'answered', text: q.answer },
+    };
+  });
+  const data = { kind: 'spec-relay-questions', version: 1, questions };
+  writeQuestionsJson(root, data);
+  fs.writeFileSync(path.join(root, QUESTIONS), renderQuestionsMarkdown(data));
+  return { code: 0, problems: [], count: questions.length };
+}
+
 // The template as copied, of this kit or another: nothing filled in yet.
 export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return rows !== null && rows.every((r) => !r.behaviour && !r.evidence && !r.searched); };
 export function runtimeProblems(root, questions = []) {
@@ -1104,11 +1159,13 @@ export function status(root) {
   // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
   // Each is checked before it is shown: a recommendation with its reason and source, the rule, what was searched.
   const current = (step) => steps[step].approved && !steps[step].changed.length;
+  const running = runningQuestionsFrom(root);
   const sources = [
     [current('survey') ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? [], 'migration/survey/hearing.md 「調査のあとの質問」'],
     [current('design') ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? [], 'migration/design.md 「設計の質問」'],
-    [runningQuestions(readFile(root, QUESTIONS)) ?? [], `${QUESTIONS} 「進行中の質問」`],
+    [running.questions, `${running.source === 'json' ? QUESTIONS_JSON : QUESTIONS} 「進行中の質問」`],
   ];
+  problems.push(...running.problems);
   const waitingList = [];
   for (const [list, where] of sources) {
     const open = list.filter((q) => !q.example && unanswered(q.answer));
@@ -1236,6 +1293,22 @@ export async function main(argv) {
     if (r.next) console.log(`Next: ${r.next}`);
     return r.problems.length ? 1 : 0;
   }
+  if (command === 'questions') {
+    if (rest[0] === 'migrate') {
+      const r = migrateQuestions(root);
+      if (r.problems?.length) say(r.problems);
+      else console.log(`Wrote ${QUESTIONS_JSON} (${r.count} question(s)) and rendered ${QUESTIONS} from it. The JSON is now the record: edit it, then run \`bdd.mjs questions sync\`.`); 
+      return r.code;
+    }
+    if (rest[0] === 'sync') {
+      const r = syncQuestionsMarkdown(root);
+      if (r.problems?.length) say(r.problems);
+      else console.log(`Rendered ${QUESTIONS} from ${QUESTIONS_JSON} (${r.count} question(s)).`);
+      return r.code;
+    }
+    say(['questions migrate or questions sync']);
+    return 2;
+  }
   if (command === 'approve') {
     const r = approve(root, rest[0]);
     if (r.problems?.length) say([`${rest[0] ?? ''} cannot be approved yet:`, ...r.problems.map((p) => `  ${p}`)]);
@@ -1247,7 +1320,7 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }
 

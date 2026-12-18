@@ -109,7 +109,7 @@ export function checkNode(ctx) {
 
 export function checkKit(ctx) {
   const needed = [
-    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail'].map((s) => `scripts/${s}.mjs`),
+    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-model', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail', 'questions'].map((s) => `scripts/${s}.mjs`),
     'com.github.copilot/hooks/hooks.json',
     ...['orchestrator', ...ROLES].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
     'skills/spec-relay/SKILL.md', 'skills/spec-relay/recommendations.md',

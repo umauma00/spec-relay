@@ -35,7 +35,7 @@ export const EDIT_TOOLS = ['edit', 'create', 'str_replace_editor', 'apply_patch'
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'new_path', 'newPath', 'old_path', 'oldPath'];
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 // What the kit's scripts write, as a shell command could name it.
-const RECORDS = String.raw`migration[\\/]+(?:kit\.json|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
+const RECORDS = String.raw`migration[\\/]+(?:kit\.json|approvals\.json|questions\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
 const WRITE_VERBS = String.raw`(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)`;
 const RECORD_WRITES = [
   new RegExp(String.raw`(?:^|[\s;&|(])${WRITE_VERBS}\b[^;|&]*${RECORDS}`, 'i'),
