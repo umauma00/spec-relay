@@ -55,6 +55,39 @@ test('agents have names matching their files and valid relative links', () => {
   }
 });
 
+// The trial's tasks break the agents' usual rules (paths, formats, replies), so
+// each definition must say that a trial task is done as written (0.90.0 lost this).
+test('every subagent definition carries the environment-trial exception with its paths', () => {
+  const paths = {
+    analyst: ['migration/.work/trial/analyst.md'],
+    checker: ['migration/.work/trial/checker.md'],
+    implementer: ['spec-relay-trial.md', 'migration/.work/trial/implementer.md'],
+  };
+  for (const [role, files] of Object.entries(paths)) {
+    const text = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
+    assert.match(text, /A task that starts with `spec-relay environment trial`/, role);
+    assert.match(text, /reply `done`/, role);
+    // Before the role's own rules, so that a model reads the exception first.
+    const raw = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`);
+    const body = raw.slice(raw.indexOf('\n---\n') + 5);
+    const first = body.search(/\n(?:## |- )/);
+    assert.ok(body.indexOf('spec-relay environment') < (first < 0 ? Infinity : first), `${role}: the exception comes first`);
+    assert.match(text, /wins over everything below/, role);
+    for (const file of files) assert.ok(text.includes(`\`${file}\``), `${role}: ${file}`);
+  }
+});
+
+// What the skill hands a subagent must be allowed by that subagent's own rules,
+// or a literal model refuses it (as the trial did in 0.90.0 to 0.93.0).
+test('the subagents allow what the skill gives them: source root ".", the skeleton, the replies', () => {
+  const text = (role) => read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
+  for (const role of ['analyst', 'implementer']) assert.match(text(role), /When the source root is (?:the repository's root )?\(`\.`\), the old code is everything outside `migration\/`, `tests\/bdd\/` and the target root/, role);
+  assert.match(text('implementer'), /\*\*The skeleton\.\*\* A task that says it builds the skeleton/);
+  assert.match(read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
+  assert.match(text('analyst'), /`tests\/bdd\/stubs\/<name>\/<ID>\.json`/);
+  assert.match(text('checker'), /under `migration\/\.work\/`/);
+});
+
 test('the skill is hidden and the kit files it names exist', () => {
   const text = read('skills/spec-relay/SKILL.md');
   const meta = frontmatter(text);

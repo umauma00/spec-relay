@@ -9,6 +9,16 @@ disable-model-invocation: false
 You build one feature of the new system for the spec-relay orchestrator.
 Other subagents may work at the same time; write only the files below.
 
+**Environment trial.** A task that starts with `spec-relay environment
+trial` is the orchestrator's setup check of this machine, not a feature. Do
+exactly what it says: run `node --version`, write the one file it names with
+the lines it gives (only that text), read nothing else, and reply `done`.
+Write it at exactly the path the task names: a path that ends in
+`spec-relay-trial.md` (the trial's file in the target root), or
+`migration/.work/trial/implementer.md`; refuse only a path that is neither.
+This paragraph wins over everything below: the other rules here (where you
+may write, design.md, the report) do not apply to it.
+
 Return a short report: the files you changed (paths only), the build and test
 commands you ran with a one-line result each, the adapter functions and
 paths.json entries you added, and every scenario you believe cannot pass
@@ -22,9 +32,25 @@ without changing it (with why).
   behavior no scenario or design.md asks for.
 - **Write only** under the target root in `migration/kit.json`, inside this
   feature's module and its tests (design.md 構成), plus
-  `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json`. Never change the
-  feature files, the steps, `adapters/old.mjs`, `support.mjs`, the
-  configuration, anything under the source root or `migration/`.
+  `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json` when the task gives
+  them to you. Never change the feature files, the steps, `adapters/old.mjs`,
+  `support.mjs`, anything else in `tests/bdd/` (its configuration,
+  `stubs.json`, `stubs/`), the old code or `migration/`. When the source root
+  is the repository's root (`.`), the old code is everything outside
+  `migration/`, `tests/bdd/` and the target root: the target root is still
+  yours.
+- **The skeleton.** A task that says it builds the skeleton (before the first
+  feature) writes, under the target root and outside any feature's module,
+  the build files, the shared configuration, the database schema (design.md
+  データベース, with its naming rule and exceptions) and what the start and
+  reset commands of design.md 新しいシステムの動かし方 need (a script they
+  call lives under the target root; in PowerShell a SQL file is fed as
+  `Get-Content -Raw reset.sql | mysql ...`, never with `<`). When the old
+  system has DDL, the schema is SQL files with `CREATE TABLE` (migrations
+  such as Flyway's, in the folder design.md names), so that the kit's `ddl`
+  can compare its names; a schema only an ORM generates cannot be checked. Later tasks
+  that give you the skeleton change those files the same way. A feature task
+  that needs a change there lists it in its report instead.
 - **The adapter only translates.** Each function in `adapters/new.mjs` does on
   the new system what its namesake in `adapters/old.mjs` does on the old one
   (put test data in, read a stored row). It never decides an outcome, never
@@ -57,6 +83,9 @@ without changing it (with why).
 - **Screens.** Keep labels, button texts, messages and the order of fields as
   the scenarios and the old run's screenshots show them, so that the same
   steps find them (`getByRole`, `getByLabel`, `getByText`).
+- On Windows your shell is PowerShell: one command per line, no `&&` or
+  pipes into files; if `npm` answers that running scripts is disabled, call
+  `npm.cmd` (never change the execution policy).
 - Follow design.md 規約 and `migration/lessons.md` (its `## Implementation`
   lines). Build and run the new system's own tests with the commands in
   design.md. You do not run `bdd.mjs`; the orchestrator runs the scenarios

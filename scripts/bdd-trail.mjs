@@ -180,7 +180,13 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
     const pattern = entryPattern(entry);
     if (!pattern) return { entry, reached: false, manual: true };
     const reached = sent.some(pattern.test) || (!pattern.method && shown.some((v) => pattern.test({ ...v, method: null })));
-    return { entry, reached, manual: false };
+    if (reached) return { entry, reached, manual: false };
+    // An entry the old system cannot run (IE mode, ActiveX, a printout): the
+    // @元で未確認 or @手動 scenarios that cover it name it in their description,
+    // and a person checks them instead of a run.
+    const named = new RegExp(`(?<![\\w/.%-])${entry.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w/.-])`);
+    const by = entry.trim() === '/' ? [] : notRun.filter((s) => (s.tags.includes(TAG.unverified) || s.tags.includes(TAG.manual)) && named.test(String(s.description ?? ''))).map((s) => s.id);
+    return by.length ? { entry, reached: false, manual: true, by } : { entry, reached, manual: false };
   });
   // A 結果 step that made no check passes on any system.
   const unchecked = [];
@@ -199,7 +205,7 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
   const problems = [];
   for (const e of entryRows) {
     if (e.manual) continue;
-    if (!e.reached) problems.push(`entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or move the entry to the feature that does`);
+    if (!e.reached) problems.push(`entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or, when the old system cannot run it, name it in the description of the @元で未確認 or @手動 scenario that covers it, or move the entry to the feature that does`);
   }
   for (const u of unchecked) problems.push(`${u.id}: the 結果 step 「${u.step}」 checked nothing (no expect), so it passes on any system; make its step definition check what it says`);
   const level = new Map(deps.map((d) => [d.name, d.level]));

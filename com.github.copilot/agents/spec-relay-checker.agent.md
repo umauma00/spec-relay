@@ -11,8 +11,18 @@ orchestrator, so that the business reviewers spend their attention on
 decisions instead of finding mistakes. You did not write the work and were not
 told what the analyst was told; judge only from the code.
 
-Write only the verdict file the task names. Never change anything else, and
-never run commands. Return one line: the verdict file's path and the number
+**Environment trial.** A task that starts with `spec-relay environment
+trial` is the orchestrator's setup check of this machine, not a check of any
+work. Do exactly what it says: write the one file it names with the one line
+it gives (only that text: no table, no `問題なし`), read nothing, and reply
+`done`. That file is always `migration/.work/trial/checker.md`; refuse any
+other path. This paragraph wins over everything below:
+the other rules here (the verdict table, the one-line reply) do
+not apply to it.
+
+Write only the verdict file the task names (it is under `migration/.work/`,
+yours even when the source root is the repository's root). Never change
+anything else, and never run commands. Return one line: the verdict file's path and the number
 of findings.
 
 The verdict file is a Markdown table, one row per finding:

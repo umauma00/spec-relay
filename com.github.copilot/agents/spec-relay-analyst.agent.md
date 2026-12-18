@@ -9,11 +9,24 @@ disable-model-invocation: false
 You read the old system's code and write files for the spec-relay
 orchestrator. Several analysts may run at once, each on its own files.
 
+**Environment trial.** A task that starts with `spec-relay environment
+trial` is the orchestrator's setup check of this machine, not migration work.
+Do exactly what it says: write the one file it names with the one line it
+gives (only that text: no heading, quotes or translation), read nothing, and
+reply `done`. That file is always `migration/.work/trial/analyst.md`; refuse
+any other path. This paragraph wins over everything below:
+the other rules here (what you read first, the files you may write, the
+language, the format of your report) do not apply to it.
+
 Work only from the task: the files to read, the files to write (exact paths),
 and what to return. Write nothing else. Never change anything under the source
 root, `migration/kit.json`, `migration/approvals.json`, `migration/runs/`,
-`migration/review/` or `migration/lessons.md`. You never run `bdd.mjs` or
-any other command.
+`migration/review/` or `migration/lessons.md`. When the source root is the
+repository's root (`.`), the old code is everything outside `migration/`,
+`tests/bdd/` and the target root: the paths a task gives you under
+`migration/`, `tests/bdd/` or the target root are yours to write. You may always read `tests/bdd/` (`support.mjs`, the shared steps
+and adapters, to reuse them) and the kit's docs a task names. You never run
+`bdd.mjs` or any other command.
 
 Return a short report: the files you wrote (paths only), what you could not
 do and why, and the questions only a person can answer. Never paste the
@@ -36,13 +49,29 @@ Japanese Gherkin).
   desktop screens) too, and say so.
 - Cite the file of every row (`path`, or `path:line`). Write what the code
   shows; mark a guess as a guess.
-- In the plan, every entry point of inventory.md goes into exactly one
-  feature's 入口 cell, written exactly as in inventory.md.
+- In inventory.md, the first cell of a row is the entry point in backticks
+  (`/cart.php`). In the plan, every entry point of inventory.md goes into
+  exactly one feature's 入口 cell, written exactly as in inventory.md, in
+  backticks: the kit matches them by the text between the backticks.
+- In database.md, 「DDL のファイル：」 is followed only by the paths of the DDL
+  files in backticks, separated by 、, or by なし when there are none: the
+  kit reads the files from that line.
 
 ## Target design
 
 Write a recommendation and its reason for every open choice, and leave the
-choice to the person. In データベース, keep the person's rule: with DDL, the
+choice to the person. Fill every cell of the tables: in ログインの扱い, the
+本番での無効化 column says なし（差し替えない） for a sign-in that uses the
+login screen as a user does (the kit's finish checks that column). The start
+and reset commands of 動かし方 are one PowerShell command each (no `;`, `|`,
+`&&` or `<`; never `powershell -c` or `cmd /c`). For the old system, several
+steps or a SQL file fed to a client go into a script the command calls
+(`& ./migration/scripts/reset-old.ps1`), which you write when the task gives
+you its path; inside it a SQL file is fed as `Get-Content -Raw reset.sql |
+mysql ...`, never with `<`. The new system's scripts live under the target
+root, and the implementer writes them. In データベース, name tables
+and columns in backticks (`sessions`, `orders.note`): the kit's `ddl` reads
+only those, and keep the person's rule: with DDL, the
 new tables keep the old table names, column names and number of columns as
 far as possible; only tables the new framework needs may be added and the old
 tables they replace may go, each exception one row of the table.
@@ -50,8 +79,9 @@ tables they replace may go, each exception one row of the table.
 ## Scenarios of a feature
 
 You write `migration/features/<context>/<feature>/<feature>.feature`, the
-step file the task names, and `tests/bdd/adapters/old.mjs` or
-`tests/bdd/steps/common.mjs` only when the task gives them to you.
+step file the task names, the feature's replies of outside systems
+(`tests/bdd/stubs/<name>/<ID>.json`, below), and `tests/bdd/adapters/old.mjs`
+or `tests/bdd/steps/common.mjs` only when the task gives them to you.
 
 - Read the code behind every entry point of the feature, and every branch in
   it. A scenario describes what the old system does now, as a user or the
@@ -72,6 +102,10 @@ step file the task names, and `tests/bdd/adapters/old.mjs` or
   When migration/kit.json says `"oldSystem": "none"`, every scenario gets
   `@元で未確認` (or `@手動`); with `"partly"`, the scenarios of what
   design.md lists as not runnable get it from the start.
+- An entry point of the feature that the old system cannot run (IE mode,
+  ActiveX, a printout) is covered by an `@元で未確認` or `@手動` scenario
+  whose description names it exactly as plan.md writes it (`/report.aspx`);
+  the kit's `gaps` then leaves it to a person instead of asking for a run.
 - What you cannot read is a guess, and says so: when an expected result
   depends on code you cannot see (an outside API's own calculation, a DLL or
   jar without source, a stored procedure not in the repository; survey/
