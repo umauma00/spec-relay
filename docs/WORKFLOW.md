@@ -16,17 +16,19 @@ spec-relay の進め方と、そう決めた理由です。コマンドとシナ
 ```mermaid
 flowchart TD
   E[0. 環境チェックと導入<br/>doctor.mjs・setup.mjs] --> S[1. 調査<br/>migration/survey/・plan.md]
-  S -->|人が承認<br/>approve survey| D[2. 移行先の設計<br/>migration/design.md]
-  D -->|人が承認<br/>approve design| W
+  S --> SR[レビュー担当が見直す]
+  SR -->|人が承認<br/>approve survey| D[2. 移行先の設計<br/>migration/design.md]
+  D --> DR[レビュー担当が見直す]
+  DR -->|人が承認<br/>approve design| W
   subgraph 機能ごと
-    W[3. シナリオを書く<br/>解析担当] --> C[照合担当が元のコードと突き合わせ]
+    W[3. シナリオを書く<br/>解析担当] --> C[照合担当が元のコードと突き合わせ<br/>レビュー担当が読み手の目で見直す]
     C --> O[4. 元のシステムで実行<br/>run old]
     O -->|失敗 = シナリオの誤り| W
     O --> G[抜けの確認<br/>gaps]
     G -->|通らない入口・確かめない結果| W
     G --> R[5. レビューの HTML<br/>review → import → agree]
     R -->|変えたい・分からない| W
-    R --> N[6. 新しいシステムを作る<br/>実装担当・run new・check・compare・ddl]
+    R --> N[6. 新しいシステムを作る<br/>実装担当・run new・レビュー担当・check・compare・ddl]
   end
   N --> F[7. 仕上げ<br/>全機能を1回で run new → finish]
 ```
@@ -34,12 +36,12 @@ flowchart TD
 | 工程 | だれが | 成果物 | 終わりの条件 |
 |---|---|---|---|
 | 0. 導入 | オーケストレーター | 人に聞くのは2つだけ（検出した設定をまとめて確認、元を動かせるか。移行先の言語を言っていなければ、その前に1つ）。答えを `migration/kit.json` と `migration/survey/hearing.md` に、`migration/` のひな形、`tests/bdd/` | 環境チェックに FAIL がなく、サブエージェントの試運転が通る |
-| 1. 調査 | 解析担当（並列）、照合担当、オーケストレーター（質問） | `migration/survey/`（コンテキストの地図・入口の一覧・外部とのつながり・データベース・用語集・動きを決める設定 runtime.md。「無い」と書くのは探した後だけで、探したことを書く）、`migration/plan.md`（機能の一覧と順番）、`hearing.md`「調査のあとの質問」（コードで分からなかったことを根拠と推奨つきでまとめて聞き、答えを書く。Copilot app では canvas でも答えられる、[CANVAS.md](CANVAS.md)） | 人がチャットで承認し、`bdd.mjs approve survey` が通る（どの入口もどれか1つの機能に入っている、質問がすべて答えられている） |
-| 2. 移行先の設計 | 解析担当が元のコードと設定も読んで書く（元の動きはそのまま再現）、人が決めることだけ「設計の質問」にまとめて聞く | `migration/design.md`（「横断的な動き」で runtime.md の各行の再現の仕方） | 人が承認し、`bdd.mjs approve design` が通る（横断的な動きに漏れがない、設計の質問がすべて答えられている） |
-| 3. シナリオを書く | 解析担当、照合担当 | `migration/features/<コンテキスト>/<機能>/<機能>.feature`、`tests/bdd/steps/`、`tests/bdd/adapters/old.mjs` | 照合担当の指摘が片付く |
+| 1. 調査 | 解析担当（並列）、照合担当、レビュー担当、オーケストレーター（質問） | `migration/survey/`（コンテキストの地図・入口の一覧・外部とのつながり・データベース・用語集・動きを決める設定 runtime.md。「無い」と書くのは探した後だけで、探したことを書く）、`migration/plan.md`（機能の一覧と順番）、`hearing.md`「調査のあとの質問」（コードで分からなかったことを根拠と推奨つきでまとめて聞き、答えを書く。Copilot app では canvas でも答えられる、[CANVAS.md](CANVAS.md)） | 人がチャットで承認し、`bdd.mjs approve survey` が通る（どの入口もどれか1つの機能に入っている、質問がすべて答えられている） |
+| 2. 移行先の設計 | 解析担当が元のコードと設定も読んで書く（元の動きはそのまま再現）、レビュー担当が見直し、人が決めることだけ「設計の質問」にまとめて聞く | `migration/design.md`（「横断的な動き」で runtime.md の各行の再現の仕方） | 人が承認し、`bdd.mjs approve design` が通る（横断的な動きに漏れがない、設計の質問がすべて答えられている） |
+| 3. シナリオを書く | 解析担当、照合担当、レビュー担当 | `migration/features/<コンテキスト>/<機能>/<機能>.feature`、`tests/bdd/steps/`、`tests/bdd/adapters/old.mjs` | 照合担当とレビュー担当の指摘が片付く |
 | 4. 元のシステムで実行 | オーケストレーター（実行）、解析担当（直す） | `migration/runs/old/<ID>.json`（結果と画面写真などの証拠、通った画面、確認の回数、データの変化） | 元で実行するシナリオがすべて通り、`bdd.mjs gaps` が何も挙げない |
 | 5. レビュー | 業務の人 | `migration/review/<ID>/`（HTML、回答、`agreed.json`） | `bdd.mjs agree` が通る |
-| 6. 新しいシステム | 実装担当 | 移行先のコード、`tests/bdd/adapters/new.mjs`、`paths.json`、`migration/runs/new/<ID>.json`、`migration/runs/compare/<ID>.html` | `bdd.mjs check` が通り、`compare` の違いが直るか人がわざとと決め、人が adapters/new.mjs と paths.json を確かめる。DDL があれば `ddl` が通る |
+| 6. 新しいシステム | 実装担当、レビュー担当 | 移行先のコード、`tests/bdd/adapters/new.mjs`、`paths.json`、`migration/runs/new/<ID>.json`、`migration/runs/compare/<ID>.html` | `bdd.mjs check` が通り、`compare` の違いが直るか人がわざとと決め、人が adapters/new.mjs と paths.json を確かめる。DDL があれば `ddl` が通る |
 | 7. 仕上げ | オーケストレーター、照合担当 | 全機能の新しいシステムでの1回の実行、`migration/finish.md`（完了報告） | `bdd.mjs finish` が通り、照合担当が `@変更`・`@元で未確認` どうしの食い違いを見て、人が完了報告を読む |
 
 人に聞く質問は、工程ごとにファイルにまとめます（調査のあとは hearing.md の Q1…、設計は design.md の D1…、機能を作る間は `migration/questions.md`「進行中の質問」の R1…）。どれも根拠・推奨・理由・探したことつきで、1問ずつではなく、答えが要るときにまとめて聞きます。canvas があれば質問の画面で答え（[CANVAS.md](CANVAS.md)）、なければチャットで一覧を見せて1回で聞きます。
@@ -53,15 +55,32 @@ flowchart TD
 | `spec-relay-orchestrator` | 人と話し、コマンドを実行し、サブエージェントに作業を割り当てる | 計画の決めたこと、lessons.md（人の言葉から） |
 | `spec-relay-analyst`（解析担当） | 元のコードを読んで調査のファイル、計画、設計の案、シナリオとステップを書く | 割り当てられたファイルだけ |
 | `spec-relay-checker`（照合担当） | 書いた本人でない立場で、元のコードと突き合わせる（入口の漏れ、シナリオの抜け、確かめていないステップ） | 自分の判定のファイルだけ |
+| `spec-relay-reviewer`（レビュー担当） | 要所で、出来上がったものを次に読む人の目で、新しいコンテキストから見直す | 自分のレビューのファイルだけ |
 | `spec-relay-implementer`（実装担当） | 合意したシナリオが通るように新しいシステムを作る | 移行先のコード、adapters/new.mjs、paths.json |
 
 照合担当には、解析担当への指示や lessons.md を渡しません。同じ思い込みで見落とさないためです。
+
+サブエージェントのモデルと effort は役割ごとに選べます（[SETUP.md](SETUP.md#サブエージェントのモデルと-effort)）。照合担当とレビュー担当は、オーケストレーターと別系統のモデルにすると効果が上がります。
+
+### レビュー担当の要所
+
+レビュー担当は、書いた担当の報告もオーケストレーターの考えも受け取らず、毎回新しい呼び出しで、ファイルと元のコードだけから判断します（クリーンなコンテキスト）。照合担当が「シナリオと元のコードが合っているか」を見るのに対し、レビュー担当は「次に読む人や工程にとって正しく、十分か」を見ます。
+
+| 要所 | いつ | 見ること | 書くファイル |
+|---|---|---|---|
+| 調査 | 調査のあとの質問を人に聞く前 | コンテキストと機能の分け方、ファイルどうしの食い違い、コードで分かることを聞いていないか、推奨と根拠 | `migration/.work/review/survey.md` |
+| 移行先の設計 | 設計の選択肢を人に聞く前 | 調査との対応（モジュール、外部とのつながりと段階）、DB の名前の決まり、コマンドの形、ログインと日時 | `migration/.work/review/design.md` |
+| シナリオ | 照合担当と同時、元で実行する前 | 業務の人が読んで判断できるか（業務の言葉、1ルール1文、結果を言う名前、`@推定` の説明） | `migration/.work/<ID>/review-scenarios.md` |
+| 新しいコード | 新しいシステムで全シナリオが通った後 | テストだけ通す作り（テストのデータを見分ける、決まった値を返す）、元のコードにあってシナリオが確かめない処理の漏れ、設計との違い、危険な書き方 | `migration/.work/<ID>/review-new.md` |
+| 行き詰まり | 同じシナリオが2回直しても通らないとき | 原因はシナリオ・ステップ・アダプター・環境・新しいコードのどれか、次に試す1つ | `migration/.work/<ID>/review-stuck-old.md`（元）・`review-stuck-new.md`（新） |
+
+指摘は「必須」と「推奨」だけで、書き方の好みは挙げません。オーケストレーターは指摘を書いた担当に直させ、新しいレビュー担当に直した所を1回だけ見直させます。それでも残る「必須」は人に聞き、残った「推奨」は一行で人に伝えて先へ進みます（レビューが終わらなくなるのを防ぐため）。人が決めたこと（質問の答え、決めたこと、設計の選択、`@変更`、lessons.md）はレビュー担当が覆さず、食い違いだけを人に確かめます。
 
 ## 置き場所
 
 | 場所 | 中身 | 書くもの |
 |---|---|---|
-| `migration/kit.json` | 設定（元と移行先のフォルダーと言語、並列数、モデル、フック） | setup.mjs だけ |
+| `migration/kit.json` | 設定（元と移行先のフォルダーと言語、並列数、役割ごとのモデルと effort、フック） | setup.mjs だけ |
 | `migration/survey/`・`plan.md`・`design.md` | 調査、計画、移行先の設計 | 解析担当とオーケストレーター |
 | `migration/approvals.json` | 調査と設計の承認（ファイルごとのハッシュ） | `bdd.mjs approve` だけ |
 | `migration/features/` | シナリオ（日本語の Gherkin） | 解析担当。合意の後は変えない |

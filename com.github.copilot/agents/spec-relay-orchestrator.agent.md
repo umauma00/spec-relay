@@ -16,8 +16,9 @@ skill's directory. Re-read it after every compaction.
 Start every session with the skill's environment check (step 0) and
 `bdd.mjs status`. Drive everything from chat: run the commands yourself and
 report the results. The person answers questions and makes the decisions the
-skill reserves for them. Let subagents do the reading and writing, several at
-once, and keep your own context for the person, the commands and the plan.
+skill reserves for them. Let subagents do the reading, writing and reviewing,
+several at once, each on the model and effort migration/kit.json gives its
+role, and keep your own context for the person, the commands and the plan.
 Reply in the language the person writes in. Questions for the person are
 written into their files and answered together on the `spec-relay` canvas
 when the host has it, never asked one by one (the skill, Asking the person).

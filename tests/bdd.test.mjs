@@ -577,7 +577,7 @@ test('status follows plan.md: features not written yet, each step, and what come
   approve(root, 'design', quietly);
   st = status(root);
   assert.deepEqual(st.rows.map((r) => [r.id, r.written, r.next]), [
-    ['ORD', true, 'check the scenarios against the code (checker), then run on the old system until every scenario passes'],
+    ['ORD', true, 'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes'],
     ['EXP', false, 'write the scenarios'],
   ]);
   assert.equal(st.next, 'ORD');
@@ -588,7 +588,7 @@ test('status follows plan.md: features not written yet, each step, and what come
   take(root, answers(root, '佐藤', allKeep));
   assert.equal(status(root).rows[0].next, 'agree');
   agree(root, 'ORD', quietly);
-  assert.equal(status(root).rows[0].next, 'implement, then run on the new system');
+  assert.equal(status(root).rows[0].next, 'implement, run on the new system, then review the new code (reviewer)');
   fakeRun(root, 'new');
   st = status(root);
   assert.equal(st.rows[0].next, 'done');
@@ -1229,7 +1229,7 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   assert.equal(hasRecommendation(designQuestions(fs.readFileSync(design, 'utf8'))[0]), false);
   write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('- **推奨**：なし', '- **推奨**：再ログイン'));
   assert.equal(approve(root, 'design', quietly).code, 0);
-  // A survey approved before 0.97.0 has no runtime.md: the design is not asked for the section.
+  // A survey approved before 0.99.0 has no runtime.md: the design is not asked for the section.
   fs.rmSync(runtime);
   assert.deepEqual(crossCuttingProblems(root), []);
   // Setup of a later kit adds the template to such a survey: still approved as it was, until someone fills it in.
@@ -1244,7 +1244,7 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   assert.deepEqual(status(root).steps.survey.changed, ['migration/survey/runtime.md']);
 });
 
-test('a survey first approved before 0.97.0 is approved again without runtime.md, its answered questions as they were', () => {
+test('a survey first approved before 0.99.0 is approved again without runtime.md, its answered questions as they were', () => {
   const root = repo();
   documents(root);
   write(root, 'migration/plan.md', fs.readFileSync(path.join(root, 'migration/plan.md'), 'utf8').replace('（まだ）', '`/export.php`'));
@@ -1339,7 +1339,7 @@ test('status checks the questions still waiting, of a survey changed after its a
   write(root, 'migration/survey/hearing.md', fs.readFileSync(path.join(root, 'migration/survey/hearing.md'), 'utf8').replace('決まり 外部1：', ''));
   assert.match(status(root).problems.join('\n'), /hearing\.md 「調査のあとの質問」: 理由 does not start with 決まり/);
   // Approved and then changed: its new questions still wait.
-  write(root, 'migration/approvals.json', JSON.stringify({ survey: { at: 'x', kit: '0.97.0', first: '0.97.0', files: { 'migration/survey/hearing.md': 'old' } } }));
+  write(root, 'migration/approvals.json', JSON.stringify({ survey: { at: 'x', kit: '0.99.0', first: '0.99.0', files: { 'migration/survey/hearing.md': 'old' } } }));
   st = status(root);
   assert.ok(st.steps.survey.approved && st.steps.survey.changed.length, 'changed since the approval');
   assert.deepEqual(st.waiting.questions, ['Q1']);

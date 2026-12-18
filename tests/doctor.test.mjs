@@ -243,23 +243,27 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   assert.equal(plan.code, 0);
   assert.equal(fs.existsSync(path.join(dir, `${TRIAL_DIR}/analyst.md`)), false);
   const tasks = plan.json.tasks;
-  assert.deepEqual(tasks.map((t) => [t.agent, t.model]), [['spec-relay-analyst', 'session'], ['spec-relay-checker', 'claude-opus-5.5'], ['spec-relay-implementer', 'session']]);
+  assert.deepEqual(tasks.map((t) => [t.agent, t.model, t.effort]), [['spec-relay-analyst', 'session', 'session'], ['spec-relay-checker', 'claude-opus-5.5', 'session'], ['spec-relay-reviewer', 'session', 'high'], ['spec-relay-implementer', 'session', 'session']]);
+  assert.equal(tasks[2].file, `${TRIAL_DIR}/reviewer.md`);
   // The implementer writes where it writes during a port, and runs a command.
-  assert.equal(tasks[2].file, 'ts/spec-relay-trial.md');
-  assert.match(tasks[2].task, /node --version/);
+  assert.equal(tasks[3].file, 'ts/spec-relay-trial.md');
+  assert.match(tasks[3].task, /node --version/);
   for (const t of tasks) assert.ok(t.task.startsWith('spec-relay environment trial') && t.task.includes(t.file) && t.task.includes(t.line));
 
   const check = (client = 'cli', extra) => doctor(['--target', dir, '--trial-check', '--client', client, '--json', '--lang', 'en'], machine(dir, extra));
   write(dir, tasks[0].file, `${tasks[0].line}\n`);
   // A checker that did its usual job instead of the trial: its own verdict, not the line.
   write(dir, tasks[1].file, '問題なし\n');
-  write(dir, tasks[2].file, `${tasks[2].line}\r\n`);
+  write(dir, tasks[2].file, `${tasks[2].line}\n`);
+  write(dir, tasks[3].file, `${tasks[3].line}\r\n`);
   let result = await check();
   assert.equal(result.code, 1);
-  assert.deepEqual(result.json.checks.map((c) => c.level), ['ok', 'fail', 'fail']);
+  assert.deepEqual(result.json.checks.map((c) => c.level), ['ok', 'fail', 'ok', 'fail']);
   assert.match(result.json.checks[1].message, /unexpected content/);
   assert.match(result.json.checks[1].fix, /--checker-model session/);
-  assert.match(result.json.checks[2].message, /node --version/);
+  assert.match(result.json.checks[1].fix, /--checker-effort session/);
+  assert.match(result.json.checks[2].message, /model: session, effort: high/);
+  assert.match(result.json.checks[3].message, /node --version/);
   assert.equal(fs.existsSync(path.join(dir, TRIAL_RECORD)), false);
   // A failed trial is cleaned up too; the next one starts with --trial.
   assert.equal(fs.existsSync(path.join(dir, 'ts')), false);
@@ -268,12 +272,14 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   // A model may wrap the line (quotes, a heading, a period); the trial checks that it wrote, not how it copies.
   write(dir, tasks[0].file, `"${tasks[0].line}".\n`);
   write(dir, tasks[1].file, `# ${tasks[1].line}\n`);
-  write(dir, tasks[2].file, `${tasks[2].line}\r\n\`v22.12.0\`\r\n`);
+  write(dir, tasks[2].file, `「${tasks[2].line}」\n`);
+  write(dir, tasks[3].file, `${tasks[3].line}\r\n\`v22.12.0\`\r\n`);
   result = await check();
   assert.equal(result.code, 0, JSON.stringify(result.json));
   const runs = JSON.parse(fs.readFileSync(path.join(dir, TRIAL_RECORD), 'utf8')).runs;
   assert.deepEqual(Object.keys(runs), ['test-machine/cli']);
   assert.equal(runs['test-machine/cli'].models.checker, 'claude-opus-5.5');
+  assert.equal(runs['test-machine/cli'].efforts.reviewer, 'high');
   // migration/.gitignore keeps the record out of git.
   assert.match(fs.readFileSync(path.join(dir, 'migration/.gitignore'), 'utf8'), /^\.local\/$/m);
   // The trial leaves nothing behind, not even the target root it created.
@@ -300,6 +306,32 @@ test('the subagent trial: tasks, check, record, and when to run it again', async
   const config = path.join(dir, 'migration/kit.json');
   fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('"checker": "claude-opus-5.5"', '"checker": "session"'));
   assert.equal(await trial(['--client', 'cli']), 'warn');
+  // So does another effort.
+  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('"checker": "session"', '"checker": "claude-opus-5.5"'));
+  assert.equal(await trial(['--client', 'cli']), 'ok');
+  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('"reviewer": "high"', '"reviewer": "max"'));
+  assert.equal(await trial(['--client', 'cli']), 'warn');
+});
+
+// A repository set up before 0.98.0: kit.json and the trial record
+// have no reviewer and no efforts. The new role must run the trial once.
+test('a trial made before 0.98.0 asks for the new reviewer once', async () => {
+  const dir = setUpRepo(SETUP);
+  installed(dir);
+  const config = path.join(dir, 'migration/kit.json');
+  const saved = JSON.parse(fs.readFileSync(config, 'utf8'));
+  delete saved.efforts;
+  delete saved.models.reviewer;
+  fs.writeFileSync(config, `${JSON.stringify(saved, null, 2)}\n`);
+  fs.mkdirSync(path.join(dir, 'migration/.local'), { recursive: true });
+  const models = { analyst: 'session', checker: 'session', implementer: 'session' };
+  fs.writeFileSync(path.join(dir, TRIAL_RECORD), JSON.stringify({ runs: { 'test-machine/cli': { date: '2026-12-01', kit: '0.95.0', client: 'cli', models } } }));
+  const result = (await doctor(['--target', dir, '--client', 'cli', '--json', '--lang', 'en'], machine(dir))).json;
+  assert.equal(byId(result, 'trial').level, 'warn');
+  assert.match(byId(result, 'trial').message, /new subagent role \(reviewer\)/);
+  assert.match(byId(result, 'trial').fix, /4 tiny tasks/);
+  const plan = await doctor(['--target', dir, '--trial'], machine(dir));
+  assert.deepEqual(plan.json.tasks.map((t) => t.effort), ['session', 'session', 'high', 'session']);
 });
 
 test('the trial removes only the folders it created', async () => {
@@ -307,7 +339,7 @@ test('the trial removes only the folders it created', async () => {
   const java = { 'java -version': { found: true, status: 0, stderr: 'openjdk version "21.0.2"' }, 'javac -version': { found: true, status: 0, stdout: 'javac 21.0.2' } };
   const plan = await doctor(['--target', dir, '--trial'], machine(dir, { exec: tools(java) }));
   for (const t of plan.json.tasks) write(dir, t.file, `${t.line}\nv22.12.0\n`);
-  assert.equal(plan.json.tasks[2].file, 'apps/new/spec-relay-trial.md');
+  assert.equal(plan.json.tasks[3].file, 'apps/new/spec-relay-trial.md');
   assert.equal((await doctor(['--target', dir, '--trial-check', '--json'], machine(dir))).code, 0);
   assert.equal(fs.existsSync(path.join(dir, 'apps')), false);
 

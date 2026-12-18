@@ -885,7 +885,7 @@ export function runtimeProblems(root, questions = []) {
 // design.md 「横断的な動き」: how the new system keeps each behaviour of runtime.md.
 export function crossCuttingProblems(root) {
   const rows = runtimeRows(root);
-  // A survey approved before 0.97.0: no runtime.md, or the template a later setup added.
+  // A survey approved before 0.99.0: no runtime.md, or the template a later setup added.
   if (rows === null || runtimeUntouched(root)) return [];
   const kept = rows.filter((r) => r.behaviour && !r.none);
   if (!kept.length) return [];
@@ -961,7 +961,7 @@ export function approvalProblems(root, step) {
     const questions = parsed ?? [];
     // A 0.92 / 0.93 hearing asked these before the survey in its own tables; any other hearing keeps the section.
     if (parsed === null && !/^##\s*(外部のシステム|ログイン|中身を読めないもの)/m.test(hearingText.replace(/<!--[\s\S]*?-->/g, ''))) problems.push('migration/survey/hearing.md has no 「## 調査のあとの質問」: copy that section from the kit\'s template (templates/migration/survey/hearing.md) and write the questions the survey left');
-    // A survey first approved before 0.97.0 keeps its answered questions as they were.
+    // A survey first approved before 0.99.0 keeps its answered questions as they were.
     const before = readApprovals(root).survey;
     const legacy = Boolean(before) && (before.first ?? before.kit ?? LEGACY) === LEGACY;
     const runtimeMissing = runtimeRows(root) === null || runtimeUntouched(root);
@@ -1012,7 +1012,7 @@ export function approvalProblems(root, step) {
   return problems;
 }
 
-const LEGACY = 'before 0.97.0';
+const LEGACY = 'before 0.99.0';
 const isKitTemplate = (root, rel) => {
   try { return readFile(root, rel) === fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { return false; }
 };
@@ -1021,7 +1021,7 @@ export function approvalState(root, step) {
   const a = readApprovals(root)[step];
   if (!a) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
-  // A file a later kit's setup added, still its template (runtime.md after 0.97.0), changes nothing that was approved.
+  // A file a later kit's setup added, still its template (runtime.md after 0.99.0), changes nothing that was approved.
   const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
   return { approved: true, at: a.at, changed: lockChanges(a.files, now).filter((rel) => !added(rel)) };
 }
@@ -1031,7 +1031,7 @@ export function approve(root, step, { out = console.log } = {}) {
   const problems = approvalProblems(root, step);
   if (problems.length) return { code: 1, problems };
   const all = readApprovals(root);
-  // first: the kit that approved it first (an approval from before 0.97.0 recorded no kit), kept on every approval after.
+  // first: the kit that approved it first (an approval from before 0.99.0 recorded no kit), kept on every approval after.
   const prior = all[step];
   all[step] = { at: now(), kit: kitVersion(), first: prior ? prior.first ?? prior.kit ?? LEGACY : kitVersion(), files: filesHash(root, STEP_FILES[step](root)) };
   fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
@@ -1075,9 +1075,9 @@ export function status(root) {
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
     const next = done ? 'done'
-      : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker), then run on the old system until every scenario passes')
+      : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes')
         : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
-          : 'implement, then run on the new system';
+          : 'implement, run on the new system, then review the new code (reviewer)';
     return {
       id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length,
       old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,

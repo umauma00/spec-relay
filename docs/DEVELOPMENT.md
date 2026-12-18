@@ -7,7 +7,7 @@
 ```text
 plugin.json                     プラグイン定義（Agent Plugins 1.0）
 .github/plugin/marketplace.json マーケットプレイス定義
-com.github.copilot/agents/      オーケストレーター・解析担当・照合担当・実装担当
+com.github.copilot/agents/      オーケストレーター・解析担当・照合担当・レビュー担当・実装担当
 com.github.copilot/hooks/       実行前に保護されたファイルへの書き込みを拒否するフック（既定は無効）
 com.github.copilot/extensions/  canvas（人に聞く質問 Q・D・R と進み具合。SDK に触れるのはここだけ）
 skills/spec-relay/SKILL.md      オーケストレーターの手順
