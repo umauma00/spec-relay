@@ -10,6 +10,9 @@
 //   - any agent edit of what the kit's scripts write: migration/kit.json,
 //     migration/approvals.json, migration/runs/ and migration/review/
 //     (the answers, the agreements, the review pages);
+//   - a subagent's edit or shell write of migration/questions.json or
+//     migration/questions.md (only the orchestrator writes them; the
+//     orchestrator edits questions.json and runs `bdd.mjs questions sync`);
 //   - edits of an agreed feature's folder under migration/features/ (bdd.mjs
 //     reopen sets the agreement aside first, and the reviewers are asked again);
 //   - a subagent's run of bdd.mjs approve, import, agree or reopen, which record
@@ -36,16 +39,21 @@ const PATH_KEYS = ['path', 'file_path', 'filePath', 'new_path', 'newPath', 'old_
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 // What the kit's scripts write, as a shell command could name it.
 const RECORDS = String.raw`migration[\\/]+(?:kit\.json|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
+// Running questions are edited by the orchestrator (never subagents).
+const QUESTIONS_FILES = String.raw`migration[\\/]+questions\.(?:json|md)(?![\w.-])`;
 const WRITE_VERBS = String.raw`(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)`;
-const RECORD_WRITES = [
-  new RegExp(String.raw`(?:^|[\s;&|(])${WRITE_VERBS}\b[^;|&]*${RECORDS}`, 'i'),
-  new RegExp(String.raw`>>?\s*["']?[^\s;|&]*${RECORDS}`, 'i'),
-  new RegExp(String.raw`\[(?:system\.)?io\.file\]::\w+\([^)]*${RECORDS}`, 'i'),
-  new RegExp(String.raw`(?:^|[\s;&|(])(?:node|python3?|py|perl|ruby|php)(?:\.exe)?\b[^;|&]*\s-(?:e|p|c|r)\b[^;|&]*${RECORDS}`, 'i'),
+const writePatternsFor = (target) => [
+  new RegExp(String.raw`(?:^|[\s;&|(])${WRITE_VERBS}\b[^;|&]*${target}`, 'i'),
+  new RegExp(String.raw`>>?\s*["']?[^\s;|&]*${target}`, 'i'),
+  new RegExp(String.raw`\[(?:system\.)?io\.file\]::\w+\([^)]*${target}`, 'i'),
+  new RegExp(String.raw`(?:^|[\s;&|(])(?:node|python3?|py|perl|ruby|php)(?:\.exe)?\b[^;|&]*\s-(?:e|p|c|r)\b[^;|&]*${target}`, 'i'),
   // git can put back an older record too.
-  new RegExp(String.raw`(?:^|[\s;&|(])git(?:\.exe)?\s+(?:checkout|restore|reset|mv|rm|apply|stash)\b[^;|&]*${RECORDS}`, 'i'),
+  new RegExp(String.raw`(?:^|[\s;&|(])git(?:\.exe)?\s+(?:checkout|restore|reset|mv|rm|apply|stash)\b[^;|&]*${target}`, 'i'),
 ];
+const RECORD_WRITES = writePatternsFor(RECORDS);
+const QUESTION_WRITES = writePatternsFor(QUESTIONS_FILES);
 export const writesRecord = (command) => RECORD_WRITES.some((pattern) => pattern.test(command));
+export const writesQuestions = (command) => QUESTION_WRITES.some((pattern) => pattern.test(command));
 // The bdd.mjs commands that record the person's decisions.
 // Options may come before the command (bdd.mjs --root . approve survey).
 const OPTION = String.raw`--[\w-]+(?:=\S+|\s+(?!--)(?:"[^"]*"|'[^']*'|\S+))?`;
@@ -98,7 +106,7 @@ function agreedFolders(root) {
 }
 
 // Why an agent may not write this path, or null.
-export function protectedPath(root, file, { pluginRoot = KIT_ROOT } = {}) {
+export function protectedPath(root, file, { pluginRoot = KIT_ROOT, subagent = false } = {}) {
   for (const kit of new Set([pluginRoot, KIT_ROOT].filter(Boolean))) {
     const k = relTo(path.resolve(kit), file);
     if (k === '' || inside(k)) return 'it is part of the spec-relay kit, which agents never change';
@@ -110,6 +118,7 @@ export function protectedPath(root, file, { pluginRoot = KIT_ROOT } = {}) {
   const target = folder(config.targetRoot);
   if (fold(rel) === 'migration/kit.json') return 'migration/kit.json holds the person\'s settings; ask the person to change it themselves';
   if (fold(rel) === 'migration/approvals.json') return 'only bdd.mjs approve writes approvals.json, after the person approved in the chat';
+  if (subagent && (fold(rel) === 'migration/questions.json' || fold(rel) === 'migration/questions.md')) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
   if (under(rel, 'migration/runs')) return 'only bdd.mjs run writes the run records; run the scenarios again instead';
   if (under(rel, 'migration/review')) return 'only bdd.mjs writes the review pages, the answers and the agreements (review, import, agree)';
   for (const dir of agreedFolders(root)) {
@@ -154,6 +163,7 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
       const root = findRoot(dir);
       if (!root || !enforced(root)) continue;
       if (writesRecord(command)) return 'migration/kit.json, approvals.json, runs/ and review/ are written only by the kit\'s scripts (setup.mjs and bdd.mjs); run the script instead';
+      if (subagent && writesQuestions(command)) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
       if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, agree and reopen: they record the person\'s decisions';
     }
     return null;
@@ -164,7 +174,7 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
     const file = path.resolve(cwd, p);
     const root = findRoot(path.dirname(file)) ?? findRoot(cwd);
     if (!root || !enforced(root)) continue;
-    const why = protectedPath(root, file, { pluginRoot });
+    const why = protectedPath(root, file, { pluginRoot, subagent });
     if (why) return `spec-relay does not let agents write ${relTo(root, file) || p}: ${why}.`;
   }
   return null;

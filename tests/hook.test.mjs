@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { decide, main, editPaths, writesRecord, recordsDecision, SHELL_TOOLS, EDIT_TOOLS } from '../scripts/hook.mjs';
+import { decide, main, editPaths, writesRecord, writesQuestions, recordsDecision, SHELL_TOOLS, EDIT_TOOLS } from '../scripts/hook.mjs';
 import { KIT_ROOT } from '../scripts/config.mjs';
 import { tempDir, write, setUpRepo } from './helpers.mjs';
 
@@ -141,7 +141,32 @@ test('patches: every file they touch is checked', () => {
 
 test('writesRecord reads the usual ways to write a file', () => {
   for (const yes of ['tee migration/runs/x', 'cp a migration/kit.json', 'Out-File -FilePath migration/review/a', 'python -c "open(\'migration/approvals.json\',\'w\')"']) assert.ok(writesRecord(yes), yes);
-  for (const no of ['cat migration/kit.json', 'node bdd.mjs review ORD', 'git add migration/review']) assert.equal(writesRecord(no), false, no);
+  for (const no of ['cat migration/kit.json', 'node bdd.mjs review ORD', 'git add migration/review', 'Set-Content migration/questions.json x']) assert.equal(writesRecord(no), false, no);
+  for (const yes of ['Set-Content migration/questions.json x', 'echo x > migration/questions.md', 'node -e "require(\'fs\').writeFileSync(\'migration/questions.json\',\'{}\')"', 'git checkout -- migration/questions.md']) assert.ok(writesQuestions(yes), yes);
+  for (const no of ['cat migration/questions.json', 'Get-Content migration/questions.md', 'node bdd.mjs questions sync', 'Set-Content migration/questions.json.bak x']) assert.equal(writesQuestions(no), false, no);
+});
+
+test('only the orchestrator writes migration/questions.json and migration/questions.md (edit and shell)', () => {
+  const dir = on();
+  const orch = { agentType: 'spec-relay-orchestrator' };
+  for (const file of ['migration/questions.json', 'migration/questions.md']) {
+    assert.equal(edit(dir, file), null, `default agent edit ${file}`);
+    assert.equal(edit(dir, file, orch), null, `orchestrator edit ${file}`);
+    assert.match(edit(dir, file, sub), /only the orchestrator writes/, `subagent edit ${file}`);
+    const patch = `*** Begin Patch\n*** Update File: ${file}\n*** End Patch`;
+    assert.equal(decide({ cwd: dir, toolName: 'apply_patch', toolArgs: patch, ...orch }), null, `orchestrator patch ${file}`);
+    assert.match(decide({ cwd: dir, toolName: 'apply_patch', toolArgs: patch, ...sub }), /only the orchestrator writes/, `subagent patch ${file}`);
+    for (const cmd of [
+      `Set-Content -Path ${file} -Value "x"`,
+      `echo x > ${file}`,
+      `node -e "require('fs').writeFileSync('${file}', 'x')"`,
+    ]) {
+      assert.equal(shell(dir, cmd), null, `default agent shell ${cmd}`);
+      assert.equal(shell(dir, cmd, orch), null, `orchestrator shell ${cmd}`);
+      assert.match(shell(dir, cmd, sub), /only the orchestrator writes/, `subagent shell ${cmd}`);
+    }
+    assert.equal(shell(dir, `Get-Content ${file}`, sub), null, `subagent read ${file}`);
+  }
 });
 
 test('main prints an ASCII deny, nothing otherwise, and survives bad input', () => {
