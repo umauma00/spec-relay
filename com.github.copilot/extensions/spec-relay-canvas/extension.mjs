@@ -1,5 +1,5 @@
 // spec-relay canvas: the questions for the person (hearing.md, design.md,
-// questions.md) and the progress, next to the chat. The person answers the
+// questions.md / questions.json) and the progress, next to the chat. The person answers the
 // questions there; the answers reach the chat as one "[canvas]" message, and the
 // orchestrator writes them into their files. Neither the canvas nor its actions write a file.
 //
@@ -68,13 +68,13 @@ await joinSession({
     createCanvas({
       id: 'spec-relay',
       displayName: 'spec-relay の質問と進み具合',
-      description: 'Shows the spec-relay questions for the person (Q: migration/survey/hearing.md, D: migration/design.md 設計の質問, R: migration/questions.md 進行中の質問; each with evidence and recommendation) and the migration progress next to the chat. This is where the person answers them, many at once, instead of one question tool call each. The answers arrive in the chat as one message starting with "[canvas]", in the person\'s words; write each into its file as an answer typed in the chat. It writes no file and cannot approve anything.',
+      description: 'Shows the spec-relay questions for the person (Q: migration/survey/hearing.md, D: migration/design.md 設計の質問, R: migration/questions.md 進行中の質問 or migration/questions.json when migrated; each with evidence and recommendation) and the migration progress next to the chat. This is where the person answers them, many at once, instead of one question tool call each. The answers arrive in the chat as one message starting with "[canvas]", in the person\'s words; write each into its file as an answer typed in the chat. It writes no file and cannot approve anything.',
       inputSchema: { type: 'object', additionalProperties: false, properties: { view: { type: 'string', enum: VIEWS, description: 'questions (default) or progress.' } } },
       actions: [
         {
           name: 'get_questions',
-          description: 'The questions (Q, D and R) as the canvas shows them (open ones have no answer yet).',
-          handler: (ctx) => { const s = state(servers.get(instances.get(ctx.instanceId))?.root ?? rootOf(ctx)); return { questions: s.questions, next: s.next }; },
+          description: 'The questions (Q, D and R) as the canvas shows them (open ones have no answer yet), plus any problems reading questions.json.',
+          handler: (ctx) => { const s = state(servers.get(instances.get(ctx.instanceId))?.root ?? rootOf(ctx)); return { questions: s.questions, next: s.next, problems: s.questionProblems }; },
         },
         { name: 'open_questions', description: 'Show the questions page in the open canvas.', handler: show('questions') },
         { name: 'open_progress', description: 'Show the progress page in the open canvas.', handler: show('progress') },

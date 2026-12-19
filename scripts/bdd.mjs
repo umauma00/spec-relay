@@ -77,6 +77,12 @@
 //   node bdd.mjs check ID
 //        whether the feature is done: agreed, and every scenario passed on the
 //        new system with the same tests that passed on the old one
+//   node bdd.mjs questions migrate|sync
+//        migrate: move the structured fields of the running questions
+//        (migration/questions.md) into migration/questions.json, which is
+//        then their source of truth, and render questions.md as its view;
+//        sync: render the view again after the JSON was edited. Without
+//        the JSON file, questions.md is read as before
 //   node bdd.mjs status [--json]
 //        the survey and the design, every feature of plan.md (and any other
 //        feature file) and how far it is, and what comes next
@@ -91,6 +97,7 @@ import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
 import { invokedDirectly, posix } from './util.mjs';
+import { QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, loadRunningQuestions, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
   gherkinLib, lockChanges, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, safeName, sha, testsLock,
@@ -324,8 +331,9 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   problems.push(...st.problems);
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
   if (!st.steps.design.approved || st.steps.design.changed.length) problems.push('the target design is not approved as it is now');
-  const openRunning = (runningQuestions(readFile(root, QUESTIONS)) ?? []).filter((q) => !q.example && unanswered(q.answer));
-  if (openRunning.length) problems.push(`${QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
+  const running = runningQuestionsFrom(root);
+  const openRunning = running.questions.filter((q) => !q.example && isOpenQuestion(q));
+  if (openRunning.length) problems.push(`${running.source === 'json' ? QUESTIONS_JSON : QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
   for (const r of st.rows.filter((x) => !x.written)) problems.push(`${r.id}: in plan.md, but no scenarios are written`);
   const lib = gherkinLib(root);
   const { features } = lib.problem ? { features: [] } : readFeatures(root, lib);
@@ -478,6 +486,10 @@ export function hearingQuestions(text) { return questionsIn(text, '調査のあ�
 export function designQuestions(text) { return questionsIn(text, '設計の質問'); }
 // migration/questions.md 「進行中の質問」: the person's decisions while the features are built.
 export function runningQuestions(text) { return questionsIn(text, '進行中の質問'); }
+// The running questions of a repository, from migration/questions.json when
+// it is there (the structured fields' source of truth), else from
+// questions.md as before: { source, questions, problems } (scripts/questions.mjs).
+export function runningQuestionsFrom(root) { return loadRunningQuestions(root, runningQuestions); }
 function questionsIn(text, title) {
   const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   // Every such section counts (one appended twice must not hide its questions).
@@ -567,21 +579,68 @@ export const KINDS = ['元のシステムの動かし方', 'テスト用のデ�
 const kindsOf = (category) => String(category ?? '').normalize('NFKC').split(/[、,・/()]/).map(plainKey).filter(Boolean);
 const plainCell = (text) => String(text ?? '').replace(/[*_]/g, '').trim();
 const filled = (text) => { const t = plainCell(text); return Boolean(t) && !PLACEHOLDER.test(t); };
-export const noAdvice = (q) => filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
-export const hasRecommendation = (q) => filled(q?.recommendation) && !noAdvice(q);
+// A question from questions.json says so in recommendationKind; one read from
+// Markdown is judged by its words (推奨 なし and its spellings).
+export const noAdvice = (q) => q?.recommendationKind ? q.recommendationKind === 'none' : filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
+export const hasRecommendation = (q) => q?.recommendationKind ? q.recommendationKind === 'recommended' && filled(q.recommendation) : filled(q?.recommendation) && !noAdvice(q);
 // 根拠 of a question may also name a survey file (.md) or a scenario (.feature).
 const ADVICE_LOCATION = new RegExp(`${LOCATION.source}|[\\w-]+\\.(?:md|feature)\\b`);
-export function adviceProblems(questions, where) {
+const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Balance-aware stripping of outer parentheses: （なし）（補足） is left alone
+// because the first （ closes before the end, whereas （なし（補足）） unwraps.
+function stripOuterParens(text) {
+  let s = text.trim();
+  for (;;) {
+    if (!/^[（(]/.test(s) || !/[)）]$/.test(s)) break;
+    let depth = 0;
+    let wrapsAll = true;
+    for (let i = 0; i < s.length; i += 1) {
+      if (s[i] === '(' || s[i] === '（') depth += 1;
+      else if (s[i] === ')' || s[i] === '）') depth -= 1;
+      if (depth === 0 && i < s.length - 1) { wrapsAll = false; break; }
+    }
+    if (!wrapsAll || depth !== 0) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+const NO_ADVICE_WORDS = String.raw`(?:推奨)?(?:特になし|なし|無し|ない|分からない|わからない|判断できない|不明|none|n\/a)`;
+const NO_ADVICE_HEAD = new RegExp(`^${NO_ADVICE_WORDS}`, 'i');
+const NO_ADVICE_WRAPPED_HEAD = new RegExp(String.raw`^[（(](${NO_ADVICE_WORDS})[)）][：:。.、,\s—-]*(.*)$`, 'i');
+function normalizeNoneRecommendation(raw) {
+  let s = stripOuterParens(plainCell(raw));
+  const wrapped = s.match(NO_ADVICE_WRAPPED_HEAD);
+  if (wrapped) s = wrapped[2];
+  else if (NO_ADVICE_HEAD.test(s)) s = s.replace(new RegExp(String.raw`${NO_ADVICE_HEAD.source}[：:。.、,\s—-]*`, 'i'), '');
+  return stripOuterParens(s).trim();
+}
+// Walk the raw 理由 string mirroring plainKey() so spaces before the colon,
+// spaces after commas, backticks, * and _ never leave the rule prefix behind
+// to be doubled by reasonText().
+function stripRulePrefix(raw, matchedKey) {
+  const s = String(raw ?? '');
+  let kept = 0;
+  let i = 0;
+  while (i < s.length && kept < matchedKey.length) {
+    const ch = String.fromCodePoint(s.codePointAt(i));
+    kept += ch.normalize('NFKC').replace(/[`*_\s]/g, '').length;
+    i += ch.length;
+  }
+  // Drop closing emphasis directly before whitespace/end without eating a
+  // backtick that opens the reason body (e.g. "`foo.php` のせい").
+  return s.slice(i).replace(/^(?:[*_`]+(?=\s|$))?\s*/, '');
+}
+export function adviceProblems(questions, where, { json = false } = {}) {
   const problems = [];
   const name = (list) => `${list.map((q) => q.heading).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
   const blank = questions.filter((q) => !filled(q.recommendation));
-  if (blank.length) problems.push(`${where} without 「- **推奨**：」: ${name(blank)}; recommend the answer the survey and the code point to, with 理由 and 根拠 (推奨 なし only when nothing leans either way, and 理由 says why)`);
-  const why = questions.filter((q) => filled(q.recommendation) && !filled(q.reason));
-  if (why.length) problems.push(`${where} without 「- **理由**：」 for its 推奨: ${name(why)}; say why, from what the survey found`);
+  if (blank.length) problems.push(`${where} without ${json ? '"recommendation.text"' : '「- **推奨**：」'}: ${name(blank)}; recommend the answer the survey and the code point to, with ${json ? '"reason" and "evidence"' : '理由 and 根拠'} (推奨なし only when nothing leans either way, and ${json ? '"reason"' : '理由'} says why)`);
+  const why = questions.filter((q) => filled(q.recommendation) && !filled(q.reasonBody !== undefined ? q.reasonBody : q.reason));
+  if (why.length) problems.push(`${where} without ${json ? '"reason"' : '「- **理由**：」'} for its ${json ? 'recommendation' : '推奨'}: ${name(why)}; say why, from what the survey found`);
   const source = questions.filter((q) => hasRecommendation(q) && !ADVICE_LOCATION.test(String(q.evidence ?? '')));
-  if (source.length) problems.push(`${where} whose 「- **根拠**：」 names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
+  if (source.length) problems.push(`${where} whose ${json ? '"evidence"' : '「- **根拠**：」'} names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
   const kind = questions.filter((q) => { const k = kindsOf(q.category); return !k.length || k.some((x) => !KINDS.includes(x)); });
-  if (kind.length) problems.push(`${where} whose 「- **分類**：」 is empty or not one the template lists (${KINDS.join('、')}): ${name(kind)}`);
+  if (kind.length) problems.push(`${where} whose ${json ? '"category"' : '「- **分類**：」'} is empty or not one the template lists (${KINDS.join('、')}): ${name(kind)}`);
   return problems;
 }
 // The kit's table of recommendations (skills/spec-relay/recommendations.md): the same evidence gives the
@@ -596,28 +655,36 @@ export function recommendationRules(file = RULES_FILE) {
 const RULE_CITED = /^(?:決まりなし[：:]|決まりから外す[（(](?<off>[^）)]+)[)）][：:]?|決まり[：:]?(?<id>[^：:（()）。\s]+)[：:])/;
 // The 段階 and @tags of a rule's recommendation; the question recommends the same.
 const ruleTokens = (text) => String(text ?? '').normalize('NFKC').match(/段階\s*[1-4]|@[^\s、。，,（()）]+/g)?.map((t) => t.replace(/\s/g, '')) ?? [];
-export function ruleProblems(questions, where, rules = recommendationRules()) {
+export function ruleProblems(questions, where, rules = recommendationRules(), { json = false } = {}) {
   if (!rules?.length) return [`the kit's ${path.relative(KIT, RULES_FILE).replace(/\\/g, '/')} is missing or empty: reinstall the kit`];
   const categories = new Set(rules.map((r) => r.category));
   const ids = new Map(rules.map((r) => [r.id, r]));
   // The 分類 field, or the heading's 「### Q1 <分類>：」 when it is empty; a 分類 may name several, split by 、・/ and parentheses.
   const kinds = (q) => {
-    const raw = String(q.category ?? '').trim() || String(q.heading ?? '').replace(/^[QDR]\d+\s*/, '').split(/[：:]/)[0];
+    const raw = String(q.category ?? '').trim() || String(q.heading ?? '').replace(/^[QDR]\d+(?=$|[\s：:])\s*/, '').split(/[：:]/)[0];
     return kindsOf(raw).filter((k) => categories.has(k));
   };
   const uncited = [];
   const unknown = [];
   const mismatch = [];
+  const noneWithRule = [];
   for (const q of questions) {
+    const structured = q.rule !== undefined;
+    if (structured && (q.rule?.kind === 'rule' || q.rule?.kind === 'off') && q.recommendationKind === 'none') {
+      noneWithRule.push(`${q.heading} (${(q.rule.ids ?? []).join(', ')})`);
+      continue;
+    }
     const mine = kinds(q);
     if (!mine.length) continue;
-    const m = plainKey(q.reason).match(RULE_CITED);
-    if (!m) { uncited.push(q); continue; }
-    const cited = (m.groups.id ?? m.groups.off ?? '').split(/[、,]/).filter(Boolean);
+    // A question from questions.json names its rule in the rule field; one
+    // read from Markdown at the start of its 理由.
+    const m = structured ? null : plainKey(q.reason).match(RULE_CITED);
+    if (structured ? !q.rule : !m) { uncited.push(q); continue; }
+    const cited = structured ? (q.rule.ids ?? []).map((id) => plainKey(id)) : (m.groups.id ?? m.groups.off ?? '').split(/[、,，]/).filter(Boolean);
     const bad = cited.filter((id) => !mine.includes(ids.get(id)?.category));
     if (bad.length) { unknown.push(`${q.heading} (${bad.join(', ')})`); continue; }
     // Following a rule (not leaving it) means its 段階 or tag is the recommendation's too.
-    if (m.groups.id) {
+    if (structured ? q.rule.kind === 'rule' : m.groups.id) {
       const have = String(q.recommendation ?? '').normalize('NFKC').replace(/\s/g, '');
       const want = cited.flatMap((id) => ruleTokens(ids.get(id).recommendation));
       if (want.length && !want.some((t) => have.includes(t))) mismatch.push(`${q.heading} (${cited.join(', ')}: ${want.join(' / ')})`);
@@ -625,11 +692,203 @@ export function ruleProblems(questions, where, rules = recommendationRules()) {
   }
   const problems = [];
   const name = (list) => `${list.map((q) => q.heading ?? q).slice(0, 12).join(', ')}${list.length > 12 ? ` and ${list.length - 12} more` : ''}`;
-  if (uncited.length) problems.push(`${where}: 理由 does not start with 決まり <番号>：, 決まりから外す（<番号>）： or 決まりなし： (the kit's skills/spec-relay/recommendations.md covers its 分類): ${name(uncited)}`);
-  if (unknown.length) problems.push(`${where}: 理由 names a rule that the kit's skills/spec-relay/recommendations.md does not have for that 分類: ${name(unknown)}`);
-  if (mismatch.length) problems.push(`${where}: 推奨 does not follow the rule its 理由 names (write the rule's 段階 or tag, or start 理由 with 決まりから外す（<番号>）： and why): ${name(mismatch)}`);
+  if (uncited.length) problems.push(json
+    ? `${where}: "rule" is null (set "rule" to { "kind": "rule" | "off", "ids": [...] } or { "kind": "none" }, from the kit's skills/spec-relay/recommendations.md): ${name(uncited)}`
+    : `${where}: 理由 does not start with 決まり <番号>：, 決まりから外す（<番号>）： or 決まりなし： (the kit's skills/spec-relay/recommendations.md covers its 分類): ${name(uncited)}`);
+  if (unknown.length) problems.push(`${where}: ${json ? '"rule.ids"' : '理由'} names a rule that the kit's skills/spec-relay/recommendations.md does not have for that ${json ? '"category"' : '分類'}: ${name(unknown)}`);
+  if (mismatch.length) problems.push(json
+    ? `${where}: "recommendation.text" does not follow the rule its "rule" names (write the rule's 段階 or tag, or set "rule.kind" to "off" and explain why in "reason"): ${name(mismatch)}`
+    : `${where}: 推奨 does not follow the rule its 理由 names (write the rule's 段階 or tag, or start 理由 with 決まりから外す（<番号>）： and why): ${name(mismatch)}`);
+  if (noneWithRule.length) problems.push(`${where}: "recommendation.kind" is "none" while "rule.kind" is "rule" or "off" (use "rule": { "kind": "none" } when there is no recommendation, or give a recommendation): ${name(noneWithRule)}`);
   return problems;
 }
+const QUESTION_FIELDS = new Set(['分類', '質問', '根拠', '推奨', '理由', '探したこと', '答え']);
+const TEMPLATE_COMMENTS = (() => {
+  const comments = new Set([QUESTIONS_VIEW_COMMENT.trim()]);
+  try {
+    const tpl = fs.readFileSync(path.join(KIT, 'templates', 'migration', 'questions.md'), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+    for (const m of tpl.matchAll(/<!--[\s\S]*?-->/g)) comments.add(m[0].trim());
+  } catch { /* template unavailable */ }
+  return comments;
+})();
+const HEADING_ID = /^(R\d+)(?=$|[\s：:])/;
+const normalizeIdNum = (id) => id.slice(1).replace(/^0+/, '') || '0';
+
+// Elements in the old questions.md that migration to JSON would drop: HTML
+// comments outside the template default and rendered view comment, sections
+// other than 「## 進行中の質問」, bullets other than the 7 fields, and extra
+// content outside （例） question blocks.
+function questionsMigrationLossProblems(text) {
+  const normalized = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const problems = [];
+  let withoutComments = '';
+  let pos = 0;
+  for (const m of normalized.matchAll(/<!--[\s\S]*?-->/g)) {
+    withoutComments += normalized.slice(pos, m.index);
+    const comment = m[0].trim();
+    // The kit's own comments, of this template or an earlier one, start with "spec-relay:".
+    if (!TEMPLATE_COMMENTS.has(comment) && !/^<!--\s*spec-relay:/.test(comment)) {
+      problems.push(`${QUESTIONS}: HTML comment would be lost by migration: ${comment.replace(/\s+/g, ' ').slice(0, 60)}`);
+    }
+    withoutComments += '\n'.repeat((m[0].match(/\n/g) ?? []).length);
+    pos = m.index + m[0].length;
+  }
+  withoutComments += normalized.slice(pos);
+  if (withoutComments.includes('<!--')) {
+    problems.push(`${QUESTIONS}: unclosed HTML comment ("<!--") would hide or lose content during migration`);
+    return problems;
+  }
+  const lines = withoutComments.split('\n');
+  let seenTitle = false;
+  let inRunningSection = false;
+  let inExample = false;
+  let inQuestion = false;
+  let inKnownField = false;
+  let seenFields = new Set();
+  lines.forEach((line, idx) => {
+    const lineNo = idx + 1;
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (/^##[ \t]*進行中の質問[ \t]*$/.test(line)) {
+      inRunningSection = true;
+      inQuestion = false;
+      inExample = false;
+      inKnownField = false;
+      return;
+    }
+    if (/^##(?!#)[ \t]*/.test(line)) {
+      problems.push(`${QUESTIONS}:${lineNo}: section "${trimmed}" would be lost by migration (only "## 進行中の質問" is migrated)`);
+      inRunningSection = false;
+      inQuestion = false;
+      inExample = false;
+      inKnownField = false;
+      return;
+    }
+    if (/^#(?!#)[ \t]*/.test(line)) {
+      if (!inRunningSection && !seenTitle && /^#[ \t]*進行中の質問[ \t]*$/.test(line)) {
+        seenTitle = true;
+        return;
+      }
+      problems.push(`${QUESTIONS}:${lineNo}: heading "${trimmed}" would be lost by migration`);
+      inRunningSection = false;
+      inQuestion = false;
+      inExample = false;
+      inKnownField = false;
+      return;
+    }
+    if (!inRunningSection) {
+      problems.push(`${QUESTIONS}:${lineNo}: content outside "## 進行中の質問" would be lost by migration: ${trimmed.slice(0, 60)}`);
+      return;
+    }
+    if (/^###[ \t]*(?!#)(.+)$/.test(line)) {
+      seenFields = new Set();
+      inQuestion = true;
+      inExample = /[（(]例[)）]/.test(line);
+      inKnownField = false;
+      return;
+    }
+    if (/^#{4,}[ \t]*/.test(line)) {
+      if (!inExample) problems.push(`${QUESTIONS}:${lineNo}: subheading "${trimmed}" would be lost by migration`);
+      inKnownField = false;
+      return;
+    }
+    if (!inQuestion) {
+      problems.push(`${QUESTIONS}:${lineNo}: content before the first question heading would be lost by migration: ${trimmed.slice(0, 60)}`);
+      return;
+    }
+    if (inExample) return;
+    const fieldMatch = line.match(/^[-*][ \t]*(?:\*\*)?([^*：:]+?)(?:\*\*)?[ \t]*[：:](.*)$/);
+    if (fieldMatch) {
+      const name = fieldMatch[1].trim();
+      if (!QUESTION_FIELDS.has(name)) {
+        problems.push(`${QUESTIONS}:${lineNo}: bullet "${name}" is not one of the 7 migrated fields (${[...QUESTION_FIELDS].join('、')}) and would be lost`);
+        inKnownField = false;
+      } else if (seenFields.has(name)) {
+        problems.push(`${QUESTIONS}:${lineNo}: 「${name}」 appears twice in this question; only one would be migrated (keep one)`);
+        inKnownField = false;
+      } else {
+        seenFields.add(name);
+        inKnownField = true;
+      }
+      return;
+    }
+    if (/^[-*][ \t]+/.test(line)) {
+      problems.push(`${QUESTIONS}:${lineNo}: bullet without a field name would be lost by migration: ${trimmed.slice(0, 60)}`);
+      inKnownField = false;
+      return;
+    }
+    if (/^\S/.test(line)) {
+      problems.push(`${QUESTIONS}:${lineNo}: extra content outside the 7 question fields would be lost by migration: ${trimmed.slice(0, 60)}`);
+      inKnownField = false;
+      return;
+    }
+    if (!inKnownField) {
+      problems.push(`${QUESTIONS}:${lineNo}: extra indented content outside the 7 question fields would be lost by migration: ${trimmed.slice(0, 60)}`);
+    } else if (/^(?:[-*+][ \t]|\d+[.)][ \t]|```|~~~|\|)/.test(trimmed)) {
+      problems.push(`${QUESTIONS}:${lineNo}: a nested list, code block or table in a field would be joined into one line by migration: ${trimmed.slice(0, 60)}`);
+    }
+  });
+  return problems;
+}
+// Move the running questions' structured fields from questions.md into
+// questions.json, once: the words are read with the legacy rules this last
+// time (推奨 なし, the rule at the start of 理由, （未回答）) and written as
+// enums; questions.md is rendered back as the JSON's view. A repository
+// without the JSON file keeps working as before, and one that has it is
+// refused here so answers are never overwritten by an older view.
+export function migrateQuestions(root) {
+  if (fs.existsSync(path.join(root, QUESTIONS_JSON))) return { code: 1, problems: [`${QUESTIONS_JSON} is already there; it is the record (edit it, then \`bdd.mjs questions sync\`)`] };
+  const text = readFile(root, QUESTIONS);
+  const parsed = text === null ? [] : runningQuestions(text);
+  if (parsed === null) return { code: 1, problems: [`${QUESTIONS} has no 「## 進行中の質問」 section; copy it from the kit's template (templates/migration/questions.md) first, or delete the file to start from an empty ${QUESTIONS_JSON}`] };
+  const lossProblems = text === null ? [] : questionsMigrationLossProblems(text);
+  if (lossProblems.length) return { code: 1, problems: lossProblems };
+  const usedNums = new Set(parsed.map((q) => q.heading.match(HEADING_ID)?.[1]).filter(Boolean).map(normalizeIdNum));
+  let next = 1;
+  const freshId = () => { while (usedNums.has(String(next))) next += 1; const id = `R${next}`; usedNums.add(String(next)); return id; };
+  const seenNums = new Set();
+  const idProblems = [];
+  const questions = parsed.filter((q) => !q.example).map((q) => {
+    const headingId = q.heading.match(HEADING_ID)?.[1] ?? null;
+    const id = headingId ?? freshId();
+    if (headingId) {
+      const norm = normalizeIdNum(headingId);
+      if (norm !== '0' && seenNums.has(norm)) idProblems.push(`${QUESTIONS}: duplicate question id "${headingId}" (numeric id ${norm}); R numbers are never reused`);
+      else if (norm !== '0') seenNums.add(norm);
+    }
+    const rawBody = headingId ? q.heading.slice(headingId.length).trim() : q.heading.trim();
+    const category = q.category || rawBody.split(/[：:]/)[0].trim();
+    const title = (category
+      ? rawBody.replace(new RegExp(String.raw`^${escapeRegExp(category)}(?:[：:]\s*|$)`), '')
+      : rawBody.replace(/^[：:]\s*/, '')
+    ).trim();
+    const none = noAdvice(q);
+    const cited = plainKey(q.reason).match(RULE_CITED);
+    const rule = !cited ? null
+      : cited[0].startsWith('決まりなし') ? { kind: 'none' }
+        : cited.groups.off ? { kind: 'off', ids: cited.groups.off.split(/[、,，]/).filter(Boolean) }
+          : { kind: 'rule', ids: cited.groups.id.split(/[、,，]/).filter(Boolean) };
+    const reason = cited ? stripRulePrefix(q.reason, cited[0]) : q.reason;
+    return {
+      id, title, category, question: q.question, evidence: q.evidence,
+      recommendation: none ? { kind: 'none', text: normalizeNoneRecommendation(q.recommendation) } : { kind: 'recommended', text: q.recommendation },
+      reason, rule, searched: q.searched,
+      answer: unanswered(q.answer) ? { state: 'open', text: '' } : { state: 'answered', text: q.answer },
+    };
+  });
+  const data = { kind: 'spec-relay-questions', version: 1, questions };
+  const validationProblems = [...idProblems, ...validateQuestionsJson(data)];
+  if (validationProblems.length) return { code: 1, problems: [...new Set(validationProblems)] };
+  writeQuestionsJson(root, data);
+  try {
+    fs.writeFileSync(path.join(root, QUESTIONS), renderQuestionsMarkdown(data));
+  } catch (error) {
+    try { fs.rmSync(path.join(root, QUESTIONS_JSON), { force: true }); } catch { /* best-effort rollback */ }
+    return { code: 1, problems: [`could not write ${QUESTIONS} (${error.message}); removed ${QUESTIONS_JSON} so nothing was migrated`] };
+  }
+  return { code: 0, problems: [], count: questions.length };
+}
+
 // The template as copied, of this kit or another: nothing filled in yet.
 export const runtimeUntouched = (root) => { const rows = runtimeRows(root); return Boolean(rows?.every((r) => !r.behaviour && !r.evidence && !r.searched)); };
 export function runtimeProblems(root, questions = []) {
@@ -880,21 +1139,23 @@ export function status(root) {
   // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
   // Each is checked before it is shown: a recommendation with its reason and source, the rule, what was searched.
   const current = (step) => steps[step].approved && !steps[step].changed.length;
+  const running = runningQuestionsFrom(root);
   const sources = [
-    [current('survey') ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? [], 'migration/survey/hearing.md 「調査のあとの質問」'],
-    [current('design') ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? [], 'migration/design.md 「設計の質問」'],
-    [runningQuestions(readFile(root, QUESTIONS)) ?? [], `${QUESTIONS} 「進行中の質問」`],
+    [current('survey') ? [] : hearingQuestions(readFile(root, 'migration/survey/hearing.md') ?? '') ?? [], 'migration/survey/hearing.md 「調査のあとの質問」', false],
+    [current('design') ? [] : designQuestions(readFile(root, 'migration/design.md')) ?? [], 'migration/design.md 「設計の質問」', false],
+    [running.questions, `${running.source === 'json' ? QUESTIONS_JSON : QUESTIONS} 「進行中の質問」`, running.source === 'json'],
   ];
+  problems.push(...running.problems);
   const waitingList = [];
-  for (const [list, where] of sources) {
-    const open = list.filter((q) => !q.example && unanswered(q.answer));
+  for (const [list, where, json] of sources) {
+    const open = list.filter((q) => !q.example && isOpenQuestion(q));
     if (!open.length) continue;
     waitingList.push(...open);
-    problems.push(...adviceProblems(open, where), ...ruleProblems(open, where));
+    problems.push(...adviceProblems(open, where, { json }), ...ruleProblems(open, where, recommendationRules(), { json }));
     const unsearched = open.filter((q) => !searchedEnough(q.searched));
-    if (unsearched.length) problems.push(`${where} without a real 「- **探したこと**：」: ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the survey and the runs before asking`);
+    if (unsearched.length) problems.push(`${where} without a real ${json ? '"searched"' : '「- **探したこと**：」'}: ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the survey and the runs before asking`);
   }
-  const waiting = { questions: waitingList.map((q) => q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
+  const waiting = { questions: waitingList.map((q) => (typeof q.id === 'string' && q.id ? q.id : null) ?? q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
   return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting };
 }
 

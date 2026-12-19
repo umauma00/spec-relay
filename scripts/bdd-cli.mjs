@@ -7,9 +7,10 @@ import { differenceLines } from './bdd-trail.mjs';
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
-  FINISH_REPORT, agree, approve, check, ddl, finish, gaps, importAnswers, init,
-  parseArgs, reopen, run, status,
+  FINISH_REPORT, QUESTIONS, agree, approve, check, ddl, finish, gaps, importAnswers, init,
+  migrateQuestions, parseArgs, reopen, run, status,
 } from './bdd.mjs';
+import { QUESTIONS_JSON, syncQuestionsMarkdown } from './questions.mjs';
 
 
 // --- the command line ---------------------------------------------------------------------
@@ -126,6 +127,22 @@ export async function main(argv) {
     if (r.next) console.log(`Next: ${r.next}`);
     return r.problems.length ? 1 : 0;
   }
+  if (command === 'questions') {
+    if (rest[0] === 'migrate') {
+      const r = migrateQuestions(root);
+      if (r.problems?.length) say(r.problems);
+      else console.log(`Wrote ${QUESTIONS_JSON} (${r.count} question(s)) and rendered ${QUESTIONS} from it. The JSON is now the record: edit it, then run \`bdd.mjs questions sync\`.`);
+      return r.code;
+    }
+    if (rest[0] === 'sync') {
+      const r = syncQuestionsMarkdown(root);
+      if (r.problems?.length) say(r.problems);
+      else console.log(`Rendered ${QUESTIONS} from ${QUESTIONS_JSON} (${r.count} question(s)).`);
+      return r.code;
+    }
+    say(['questions migrate or questions sync']);
+    return 2;
+  }
   if (command === 'approve') {
     const r = approve(root, rest[0]);
     if (r.problems?.length) say([`${rest[0] ?? ''} cannot be approved yet:`, ...r.problems.map((p) => `  ${p}`)]);
@@ -137,6 +154,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

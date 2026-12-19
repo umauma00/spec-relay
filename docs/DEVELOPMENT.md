@@ -15,11 +15,12 @@ skills/spec-relay/references/   工程ごとの手順（0〜7、質問、並行�
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
-scripts/bdd.mjs                 init・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・status と、質問・推奨・承認の判定
+scripts/bdd.mjs                 init・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・questions migrate/sync・status と、質問・推奨・承認の判定
 scripts/bdd-cli.mjs             bdd.mjs のコマンドライン（オプションと振り分け。直接実行したときだけ読む）
 scripts/bdd-run.mjs             run old/new（システムと外部の代わりの起動、シナリオの実行、記録）
 scripts/util.mjs                スクリプト共通の小物（posix パス、HTML エスケープ、直接実行の判定、環境変数。doctor.mjs は単体で診断するため使わない）
 scripts/bdd-model.mjs           feature ファイルの読み取り（Gherkin）、シナリオのハッシュ、テストの固定、回答と合意の判定
+scripts/questions.mjs           進行中の質問（migration/questions.json）の検証・読み込み・questions.md の生成と同期
 scripts/bdd-review.mjs          業務レビュー用の単一 HTML（scripts/bdd-review/ の CSS と JS を埋め込む）
 scripts/bdd-trail.mjs           実行の記録から、画面の流れ図、gaps（通らない入口・確かめない「ならば」）、新旧の違いを出す
 scripts/bdd-compare.mjs         compare の新旧を並べる HTML（最後の画面の画素の比較つき）
