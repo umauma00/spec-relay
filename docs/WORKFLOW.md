@@ -1,6 +1,6 @@
 # 流れと設計
 
-spec-relay の進め方と、そう決めた理由です。コマンドとシナリオの書き方は [BDD.md](BDD.md)、オーケストレーター（AI）の手順はキットの `skills/spec-relay/SKILL.md` にあります。
+spec-relay の進め方と、そう決めた理由です。コマンドとシナリオの書き方は [BDD.md](BDD.md)、オーケストレーター（AI）の手順はキットの `skills/spec-relay/SKILL.md`（全体に共通する決まりと振り分け）と、その隣の `skills/spec-relay/references/`（工程ごとの手順）にあります。オーケストレーターは、今の工程の reference ファイルを必ず読んでから作業します。
 
 ## 考え方
 

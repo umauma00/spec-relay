@@ -6,6 +6,16 @@ import { KIT_ROOT } from '../scripts/config.mjs';
 
 const read = (rel) => fs.readFileSync(path.join(KIT_ROOT, rel), 'utf8');
 
+// The skill is split for progressive disclosure: a core SKILL.md (overview,
+// words, commands, the rules of every step, and the routing) plus the step
+// procedures in references/. A test about what the orchestrator is told
+// reads the whole skill; a test about the core reads SKILL.md alone.
+const SKILL_DIR = 'skills/spec-relay';
+const skillFiles = () => ['SKILL.md',
+  ...fs.readdirSync(path.join(KIT_ROOT, SKILL_DIR, 'references')).filter((f) => f.endsWith('.md')).sort()
+    .map((f) => `references/${f}`)];
+const readSkill = () => skillFiles().map((f) => read(`${SKILL_DIR}/${f}`)).join('\n');
+
 function frontmatter(text) {
   const match = text.match(/^---\n([\s\S]*?)\n---\n/);
   assert.ok(match, 'missing frontmatter');
@@ -22,6 +32,51 @@ test('plugin, marketplace and package versions match', () => {
   assert.equal(market.plugins[0].name, plugin.name);
   for (const version of [market.metadata.version, market.plugins[0].version, pkg.version]) {
     assert.equal(version, plugin.version);
+  }
+});
+
+test('the README states the current version and links every document', () => {
+  // Strip HTML comments so commented-out lines or links cannot satisfy the checks.
+  const readme = read('README.md').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const version = JSON.parse(read('package.json')).version;
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(readme, new RegExp(`^> \\*\\*状態：${escapedVersion}\\*\\*`, 'm'), `README should state > **状態：${version}** (the version of package.json): edit the 状態 line near the top of README.md when the version goes up`);
+
+  // The agents and the template files the README names must exist, so a renamed one fails here.
+  for (const [, name] of readme.matchAll(/`(spec-relay-(?!marketplace)[a-z-]+)`/g)) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, 'com.github.copilot/agents', `${name}.agent.md`)), `README names the agent ${name}, which com.github.copilot/agents/ does not have`);
+  }
+  for (const [, file] of readme.matchAll(/`(?:migration\/)?((?:survey\/)?[a-z-]+\.md)`/g)) {
+    if (file === 'finish.md') continue; // written by finish, not a template
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, 'templates/migration', file)), `README names migration/${file}, which templates/migration/ does not have`);
+  }
+
+  // Collect repo-relative docs/ targets, handling optional <...>, ./, #anchors and titles.
+  const docsLinks = (text) => {
+    const out = [];
+    for (const m of text.matchAll(/\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g)) {
+      const target = (m[1] ?? m[2]).trim().split('#')[0];
+      if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
+      const normalized = path.posix.normalize(target);
+      if (normalized.startsWith('docs/')) out.push(normalized);
+    }
+    return out;
+  };
+  // Walk docs/ recursively and keep regular .md files only.
+  const listDocsMarkdown = (dir, base = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listDocsMarkdown(full, base);
+    return entry.isFile() && entry.name.endsWith('.md') ? [`docs/${path.relative(base, full).split(path.sep).join('/')}`] : [];
+  });
+
+  const section = readme.match(/^##[ \t]+ドキュメント[ \t]*\n([\s\S]*?)(?=^##[ \t]+|(?![\s\S]))/m);
+  assert.ok(section, 'README should have a ## ドキュメント section');
+  const listed = new Set(docsLinks(section[1]));
+  for (const file of listDocsMarkdown(path.join(KIT_ROOT, 'docs'))) {
+    assert.ok(listed.has(file), `README ## ドキュメント should link ${file}`);
+  }
+  for (const link of new Set(docsLinks(readme))) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, link)), `README has broken link ${link}`);
   }
 });
 
@@ -84,7 +139,7 @@ test('the subagents allow what the skill gives them: source root ".", the skelet
   const text = (role) => read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
   for (const role of ['analyst', 'implementer']) assert.match(text(role), /When the source root is (?:the repository's root )?\(`\.`\), the old code is everything outside `migration\/`, `tests\/bdd\/` and the target root/, role);
   assert.match(text('implementer'), /\*\*The skeleton\.\*\* A task that says it builds the skeleton/);
-  assert.match(read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
+  assert.match(readSkill().replace(/\s+/g, ' '), /one implementer task, which says that it builds the skeleton/);
   assert.match(text('analyst'), /`tests\/bdd\/stubs\/<name>\/<ID>\.json`/);
   assert.match(text('checker'), /under `migration\/\.work\/`/);
   assert.match(text('reviewer'), /under `migration\/\.work\/`/);
@@ -95,8 +150,49 @@ test('the skill is hidden and the kit files it names exist', () => {
   const meta = frontmatter(text);
   assert.equal(meta.name, 'spec-relay');
   assert.equal(meta['user-invocable'], 'false');
-  for (const [, link] of text.matchAll(/\]\((\.[^)#]+)\)/g)) {
-    assert.ok(fs.existsSync(path.resolve(KIT_ROOT, 'skills/spec-relay', link)), `broken link ${link}`);
+  // Every relative link in the core, the reference files, and recommendations.md
+  // resolves from the folder of the file that carries it (including sibling
+  // links such as asking.md and recommendations.md, plus #anchors when present).
+  const headingAnchors = (md) => {
+    const counts = new Map();
+    const anchors = new Set();
+    let fence = null;
+    for (const line of md.split(/\r?\n/)) {
+      const fenceMatch = line.match(/^(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        if (!fence) fence = fenceMatch[1][0];
+        else if (fenceMatch[1][0] === fence) fence = null;
+        continue;
+      }
+      if (fence) continue;
+      const m = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+      if (!m) continue;
+      // Match GitHub heading slugs: strip inline links and punctuation, keep Unicode letters/digits, '_' and '-'.
+      const base = m[1]
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .trim()
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+        .replace(/\s/g, '-');
+      const n = counts.get(base) ?? 0;
+      counts.set(base, n + 1);
+      anchors.add(n === 0 ? base : `${base}-${n}`);
+    }
+    return anchors;
+  };
+  for (const file of [...skillFiles(), 'recommendations.md']) {
+    for (const [, link] of read(`${SKILL_DIR}/${file}`).matchAll(/\]\(([^)\s]+)\)/g)) {
+      // Skip external URLs (scheme: or //) and same-file #anchors.
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(link)) continue;
+      const hash = link.indexOf('#');
+      const target = decodeURIComponent(hash < 0 ? link : link.slice(0, hash));
+      const anchor = hash < 0 ? '' : decodeURIComponent(link.slice(hash + 1));
+      const resolved = path.resolve(KIT_ROOT, SKILL_DIR, path.dirname(file), target);
+      assert.ok(fs.existsSync(resolved), `${file}: broken link ${link}`);
+      if (anchor) {
+        assert.ok(headingAnchors(fs.readFileSync(resolved, 'utf8')).has(anchor), `${file}: broken anchor ${link}`);
+      }
+    }
   }
   for (const rel of ['scripts/setup.mjs', 'scripts/doctor.mjs', 'scripts/bdd.mjs', 'docs/WORKFLOW.md', 'docs/BDD.md', 'docs/DATABASE.md']) {
     assert.ok(text.includes(rel.split('/').pop()), `skill does not mention ${rel}`);
@@ -104,16 +200,47 @@ test('the skill is hidden and the kit files it names exist', () => {
   }
   // Every bdd.mjs command the skill runs exists.
   const usage = read('scripts/bdd.mjs');
-  for (const [, command] of text.matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
+  for (const [, command] of readSkill().matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
   // Nothing of the OpenSpec flow is left in what the agents read.
-  for (const file of ['skills/spec-relay/SKILL.md', ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
-    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|review\.md|(?<!canvas_)capabilit/i, file);
+  for (const file of [...skillFiles().map((f) => `${SKILL_DIR}/${f}`), ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
+    // (?<![-\w]) skips names with a preceding letter, digit, '_' or '-', keeping
+    // the kit's own references/business-review.md out of it.
+    assert.doesNotMatch(read(file), /openspec(?!-leftover)|gate\.mjs|(?<![-\w])review\.md|(?<!canvas_)capabilit/i, file);
+  }
+});
+
+// Progressive disclosure only works if the core routes to every reference
+// file and a missing one is caught before a step starts without its
+// procedure: the core links them all, and doctor names a missing one.
+test('every reference file of the skill is linked from the core, and doctor detects a missing one', async () => {
+  const core = read(`${SKILL_DIR}/SKILL.md`);
+  const linked = [...new Set([...core.matchAll(/\]\((references\/[^)#]+\.md)\)/g)].map((m) => m[1]))].sort();
+  const files = skillFiles().filter((f) => f !== 'SKILL.md');
+  assert.deepEqual(linked, files, 'the core links every reference file, and no file it does not have');
+  for (const file of files) {
+    const text = read(`${SKILL_DIR}/${file}`);
+    assert.ok(text.trim().length > 0, `${file} is not empty`);
+    assert.ok(text.includes('[../SKILL.md](../SKILL.md)'), `${file} points back to the core`);
+  }
+  // The routing itself: read the current step's file before the work, and
+  // re-read core and reference after a compaction or in a new session.
+  assert.match(core.replace(/\s+/g, ' '), /Before starting or continuing that step, read its reference file in full/);
+  assert.match(core.replace(/\s+/g, ' '), /After a compaction or in a new session, before acting: re-read this core file and the reference file of the current step/);
+  const { checkKit } = await import('../scripts/doctor.mjs');
+  for (const file of files) {
+    const rel = `${SKILL_DIR}/${file}`;
+    const missing = checkKit({
+      kitRoot: KIT_ROOT, kitVersion: 'x', t: (_ja, en) => en,
+      exists: (f) => fs.existsSync(f) && !f.replace(/\\/g, '/').endsWith(rel),
+    });
+    assert.equal(missing.level, 'fail', rel);
+    assert.ok(missing.message.includes(rel), `${rel}: ${missing.message}`);
   }
 });
 
 test('the person\'s database rule is in the design template, the skill and the implementer', () => {
   assert.match(read('templates/migration/design.md'), /テーブル名・カラム名・カラムの数を元とできるだけ同じにします/);
-  assert.match(read('skills/spec-relay/SKILL.md'), /table names, column names and the number of columns/);
+  assert.match(readSkill(), /table names, column names and the number of columns/);
   assert.match(read('com.github.copilot/agents/spec-relay-implementer.agent.md'), /table\s+names, column names and number of columns/);
 });
 
@@ -141,14 +268,14 @@ test('the subagent roles of the settings, the trial and the agents are the same'
   // The docs that list the roles name the reviewer too.
   for (const doc of ['docs/SETUP.md', 'docs/WORKFLOW.md', 'docs/DEVELOPMENT.md', 'docs/SAFEGUARDS.md']) assert.match(read(doc), /レビュー担当/, doc);
   for (const role of config.ROLES) assert.ok(fs.existsSync(path.join(KIT_ROOT, `com.github.copilot/agents/spec-relay-${role}.agent.md`)), role);
-  const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
+  const skill = readSkill().replace(/\s+/g, ' ');
   for (const role of config.ROLES) assert.ok(skill.includes(`spec-relay-${role}`), `the skill names spec-relay-${role}`);
 });
 
 // The reviewer reviews at the checkpoints the skill names, each in a new task
 // and with its own review file, and the agent has a section for each.
 test('the reviewer: the checkpoints of the skill, a clean context, one review file each', () => {
-  const skill = read('skills/spec-relay/SKILL.md').replace(/\s+/g, ' ');
+  const skill = readSkill().replace(/\s+/g, ' ');
   const agent = read('com.github.copilot/agents/spec-relay-reviewer.agent.md');
   for (const section of ['Survey review', 'Design review', 'Scenario review', 'Implementation review', 'Stuck review']) {
     assert.match(agent, new RegExp(`^## ${section}$`, 'm'), section);

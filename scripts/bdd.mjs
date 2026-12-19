@@ -7,6 +7,7 @@
 //        Playwright, the configuration, support.mjs, adapters/) and creates
 //        migration/features/; then run `npm ci` in tests/bdd once
 //   node bdd.mjs run old --base URL [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
+//     (--allow-host also lets a tests/bdd/stubs.json target on that host)
 //        [--wait-seconds N] [--timeout-minutes N] [--record]
 //        runs the scenarios against the old system (a test copy; running, or
 //        started and stopped by the kit with --start) and

@@ -114,6 +114,10 @@ export function checkKit(ctx) {
     'com.github.copilot/hooks/hooks.json', 'com.github.copilot/extensions/spec-relay-canvas/extension.mjs',
     ...['orchestrator', ...ROLES].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
     'skills/spec-relay/SKILL.md', 'skills/spec-relay/recommendations.md',
+    // The step procedures the core skill routes to (progressive disclosure):
+    // a missing one leaves the orchestrator without that step's procedure.
+    ...['setup', 'asking', 'parallel', 'models', 'reviews', 'survey', 'design', 'scenarios', 'old-run', 'business-review', 'build', 'finish', 'lessons-and-status']
+      .map((s) => `skills/spec-relay/references/${s}.md`),
     ...['plan.md', 'design.md', 'questions.md', 'survey/context-map.md', 'survey/database.md', 'survey/dependencies.md', 'survey/glossary.md', 'survey/hearing.md', 'survey/inventory.md', 'survey/runtime.md'].map((f) => `templates/migration/${f}`),
     ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs', 'adapters/old.mjs', 'adapters/new.mjs', 'steps/README.md'].map((f) => `templates/bdd/${f}`),
     ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/postgresql/${f}`),
@@ -379,7 +383,8 @@ function checkToolchain(ctx, tool) {
 // The trial proves, once per client and machine, that the four subagents start
 // with the model and effort of their role in the call and may write files. A host
 // may run a model it cannot honor on the session's instead, without an error:
-// the orchestrator compares the model each trial subagent ran on (SKILL.md, setup item 5).
+// the orchestrator compares the model each trial subagent ran on
+// (skills/spec-relay/references/setup.md, item 5).
 // Changed since -> run it again.
 export function trialRun(ctx) {
   const runs = readJson(ctx.readFile(path.join(ctx.target, TRIAL_RECORD)))?.runs || {};

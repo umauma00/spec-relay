@@ -8,7 +8,9 @@
 //     "mail":      { "kind": "mail", "port": 2525, "folder": "migration/.work/mail" } }
 // (each may add "host": "0.0.0.0" when a system in WSL, Docker or a VM calls it;
 // the default 127.0.0.1 is this machine only: point the systems at 127.0.0.1,
-// not localhost, which Windows may try as ::1 first)
+// not localhost, which Windows may try as ::1 first. A target on another host,
+// like zip.test.example.jp above, also needs --allow-host <host> on the run
+// command: the person names it as a test environment, as with --base)
 //
 // HTTP levels (one per dependency, chosen in the target design):
 //   1 its test environment: every call goes on to `target`; the kit only records it
@@ -36,6 +38,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { parseMail } from './mail.mjs';
 import { posix } from './util.mjs';
+import { isLocalHost } from './system.mjs';
 
 export const STUBS_FILE = 'stubs.json';
 export const STUBS_DIR = 'stubs';
@@ -44,7 +47,13 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 
 // { deps: [{ name, kind, port, level, target, folder }], problems }
-export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd')) {
+// allow: the hosts the person named with --allow-host. Every target,
+// whether level 1 or 2 or written on level 3 or 4, is checked the same way
+// as --base (system.mjs): calls go on to a level 1 or 2 target, so it must
+// be a test environment the person named, never production by a typo (and a
+// target on level 3 or 4 would be a trap if the level later changed).
+const shownTarget = (url) => (url.host ? `${url.protocol}//${url.host}${url.pathname}` : url.protocol);
+export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd'), allow = []) {
   const file = path.join(bddDir, STUBS_FILE);
   if (!fs.existsSync(file)) return { deps: [], problems: [] };
   let data;
@@ -68,9 +77,24 @@ export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd')) {
       if (![1, 2, 3, 4].includes(level)) { problems.push(`${where}: level 1 (its test environment), 2 (a recording), 3 (made from its contract) or 4 (never sent on)`); continue; }
       if (port === null) { problems.push(`${where}: an http dependency needs a port`); continue; }
       let target = null;
-      if (level <= 2) {
-        try { target = new URL(d.target); } catch { problems.push(`${where}: level ${level} needs "target", the address of its test environment`); continue; }
+      if (level <= 2 || d.target !== undefined) {
+        try { target = new URL(d.target); } catch {
+          if (level <= 2) { problems.push(`${where}: level ${level} needs "target", the address of its test environment`); continue; }
+          problems.push(`${where}: "target" is not a URL (level ${level} never sends calls on, so it needs no target)`);
+        }
       }
+      if (target) {
+        const shown = shownTarget(target);
+        if (target.protocol !== 'http:' && target.protocol !== 'https:') problems.push(`${where}: "target" ${shown} is not an http or https URL`);
+        if (target.username || target.password) problems.push(`${where}: "target" holds a user name or password; the test environment's own sign-in belongs in its settings, not in stubs.json`);
+        if (target.search || target.hash) problems.push(`${where}: "target" ${shown} has a query or a fragment; give the address the paths start from`);
+        if (!isLocalHost(target.hostname) && !allow.includes(target.hostname.toLowerCase())) {
+          problems.push(`${where}: "target" ${shown} is not this machine. Calls go on to it, so it must be the test environment the person named: after they did, add --allow-host ${target.hostname} to the run command`);
+        }
+      }
+      // Keep the entry even when target validation added problems: gaps and
+      // finish call readOutside with allow=[] and still need deps for their
+      // level checks and report.
       deps.push({ name, kind: 'http', port, host, level, target: target?.href ?? null });
     } else if (d.kind === 'mail') {
       if (port === null && !d.folder) { problems.push(`${where}: a mail dependency needs a port (SMTP), a folder (pickup), or both`); continue; }

@@ -172,11 +172,11 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
 
 // JSON with every non-ASCII character escaped, so a console code page (CP932 in
 // Japanese Windows PowerShell) cannot garble the decision into unreadable output.
-const ascii = (value) => JSON.stringify(value).replace(/[\u0080-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+const ascii = (value) => JSON.stringify(value).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 export function main(input, options) {
   let payload;
-  try { payload = JSON.parse(String(input || '{}').replace(/^﻿/, '')); } catch { return ''; }
+  try { payload = JSON.parse(String(input || '{}').replace(/^\uFEFF/, '')); } catch { return ''; }
   if (!payload || typeof payload !== 'object') return '';
   const why = decide(payload, options);
   return why ? ascii({ permissionDecision: 'deny', permissionDecisionReason: `spec-relay: ${why}` }) : '';

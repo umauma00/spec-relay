@@ -26,7 +26,9 @@ const USAGE = `Usage: node scripts/setup.mjs [--target DIR] --source-language LA
   --target-language  language of the new code, e.g. "TypeScript"
   --source-root      folder of the existing code, relative to --target (default: .)
   --target-root      folder for the new code, relative to --target
-  --language         language of the documents and review pages (default: ja)
+  --language         default display language for doctor (--lang overrides) and value saved in
+                     migration/kit.json; templates, HTML pages, canvas, finish.md and Gherkin
+                     are currently Japanese only (default: ja)
   --parallel         subagents at once, 1-32 (default: 4; Copilot Business allows 16)
   --subagent-model   model of every subagent: a model id as Copilot names it, or session (default:
                      the kit names no model, so Copilot's /subagents setting or the session's model)
@@ -225,7 +227,7 @@ export function main(argv) {
     return 2;
   }
   console.log(`spec-relay ${KIT_VERSION} in ${opts.target}`);
-  console.log(`  ${p.config.sourceLanguage} (${p.config.sourceRoot}/) -> ${p.config.targetLanguage} (${p.config.targetRoot}/), documents in ${p.config.language}, ${p.config.parallel} subagent(s) at once, hooks ${p.config.hooks}, old system: ${p.config.oldSystem}`);
+  console.log(`  ${p.config.sourceLanguage} (${p.config.sourceRoot}/) -> ${p.config.targetLanguage} (${p.config.targetRoot}/), language ${p.config.language} (doctor default), ${p.config.parallel} subagent(s) at once, hooks ${p.config.hooks}, old system: ${p.config.oldSystem}`);
   console.log(`  subagents (model / effort): ${ROLES.map((role) => `${role} ${p.config.models[role]} / ${p.config.efforts[role]}`).join(', ')}`);
   for (const rel of p.create) console.log(`  create ${rel}`);
   if (p.keep.length) console.log(`  keep ${p.keep.length} file(s) already there${p.keep.includes(CONFIG) ? ` (${CONFIG} is updated with the settings above)` : ''}`);

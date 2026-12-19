@@ -97,7 +97,7 @@ export async function run(root, side, opts, { out = console.log } = {}) {
   if (!chosen.length && !problems.length) problems.push(`no feature files under ${FEATURES_DIR}/`);
   const base = opts.base ? baseUrl(opts.base, opts.allow) : {};
   if (base.problem) problems.push(base.problem);
-  const outsideDeps = readOutside(root, path.join(root, BDD_DIR));
+  const outsideDeps = readOutside(root, path.join(root, BDD_DIR), opts.allow ?? []);
   problems.push(...outsideDeps.problems);
   if (side === 'old' && oldSystem(root) === 'none') problems.push('migration/kit.json says the old system cannot run (oldSystem: none): every scenario is @元で未確認. If a test copy runs now, the person says so and setup.mjs --old-system runs (or partly) --apply records it first');
   if (opts.record && side !== 'old') problems.push('--record is for the old system: the answers of the outside systems are recorded once, on the old run, before the review');
