@@ -30,7 +30,16 @@ test('the README states the current version and links every document', () => {
   const readme = read('README.md').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   const version = JSON.parse(read('package.json')).version;
   const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  assert.match(readme, new RegExp(`^> \\*\\*状態：${escapedVersion}\\*\\*`, 'm'), `README should state > **状態：${version}**`);
+  assert.match(readme, new RegExp(`^> \\*\\*状態：${escapedVersion}\\*\\*`, 'm'), `README should state > **状態：${version}** (the version of package.json): edit the 状態 line near the top of README.md when the version goes up`);
+
+  // The agents and the template files the README names must exist, so a renamed one fails here.
+  for (const [, name] of readme.matchAll(/`(spec-relay-(?!marketplace)[a-z-]+)`/g)) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, 'com.github.copilot/agents', `${name}.agent.md`)), `README names the agent ${name}, which com.github.copilot/agents/ does not have`);
+  }
+  for (const [, file] of readme.matchAll(/`(?:migration\/)?((?:survey\/)?[a-z-]+\.md)`/g)) {
+    if (file === 'finish.md') continue; // written by finish, not a template
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, 'templates/migration', file)), `README names migration/${file}, which templates/migration/ does not have`);
+  }
 
   // Collect repo-relative docs/ targets, handling optional <...>, ./, #anchors and titles.
   const docsLinks = (text) => {
