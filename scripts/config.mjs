@@ -6,7 +6,8 @@
 //     "sourceRoot": "legacy",          the existing code, read-only for every agent ("." = the repository)
 //     "targetRoot": "app",             where the new code goes
 //     "sourceLanguage": "PHP 5.6", "targetLanguage": "TypeScript",
-//     "language": "ja",                the language of the documents and of the review pages
+//     "language": "ja",                default display language for doctor (--lang overrides);
+//                                      templates, HTML pages, canvas, finish.md and Gherkin are currently Japanese only
 //     "parallel": 4,                   how many subagents run at once
 //     "models": { "analyst": "session", "checker": "session", "reviewer": "session", "implementer": "session" },
 //                                      the model each subagent role runs on ("session": not named in the

@@ -60,6 +60,7 @@ node "C:\path\to\spec-relay\scripts\setup.mjs" --target . --source-language "PHP
 
 | オプション | 中身 | 既定 |
 |---|---|---|
+| `--language en` | 環境チェック（doctor）の既定の表示言語（doctor の `--lang` 指定時はそちらを優先）と、`migration/kit.json` に記録する値。テンプレート・レビューと比較の HTML・canvas・完了報告（`migration/finish.md`）・シナリオ（Gherkin）は現時点では日本語固定 | `ja` |
 | `--parallel 16` | 同時に動かすサブエージェントの数（1〜32） | 4 |
 | `--subagent-model "<モデル>"` | すべてのサブエージェントのモデル | `session`（下を参照） |
 | `--reviewer-model "<モデル>"` など | 役割ごとのモデル（`--analyst-model`・`--checker-model`・`--implementer-model` も） | `--subagent-model` と同じ |
