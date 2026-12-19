@@ -98,7 +98,9 @@ so that they can answer in one step.
    come up: write each into its file in the shape of the template (copy
    `templates/migration/questions.md` of the kit when `migration/questions.md`
    is missing; 分類, 質問,
-   根拠, 推奨, 理由, 探したこと, 答え （未回答）) and go on with the work that does
+   根拠, 推奨, 理由, 探したこと, 答え （未回答）; when
+   `migration/questions.json` is there, add an R question as an entry shaped
+   like the others in it, with `answer.state` "open", then sync) and go on with the work that does
    not wait for it (other features); ask when the work needs the answers.
    - **Checker pass before asking.** Before you show any batch of questions
      (Q in `hearing.md`, D in `design.md`, or the R questions about what the
