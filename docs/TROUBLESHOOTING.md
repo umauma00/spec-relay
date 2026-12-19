@@ -22,6 +22,7 @@ AI が止まったときは、報告の最初に「止まった理由」「あ�
 
 - 元のフォルダーへの書き込み（元のフォルダーが `.` のときは、`migration/`・`tests/bdd/`・移行先のフォルダー以外への書き込み）と、キット自体への書き込み
 - `migration/kit.json`・`migration/approvals.json`・`migration/runs/`・`migration/review/` への書き込み（編集ツールでも、`Set-Content`・リダイレクト・`node -e` などのシェルコマンドでも）
+- サブエージェントによる `migration/questions.json`・`migration/questions.md` への書き込み（編集ツールでもシェルコマンドでも。オーケストレーターは書けます）
 - 合意した機能のフォルダー（`migration/features/` の下）への書き込み
 - サブエージェントによる `bdd.mjs approve`・`import`・`agree`・`reopen` の実行（人の判断を記録するコマンド）
 

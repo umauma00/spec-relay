@@ -178,6 +178,8 @@ node <kit>/scripts/bdd.mjs ddl --new db/migration  # 元の DDL と新しいス�
 node <kit>/scripts/bdd.mjs run old --base http://localhost:8080 --reset "…" --record   # 段階2の外部システムの応答を1回だけ記録
 node <kit>/scripts/bdd.mjs finish --new db/migration  # 全機能が新しいシステムで1回の実行で通ったか、完了報告 migration/finish.md
 node <kit>/scripts/bdd.mjs status               # 調査・設計の承認と、plan.md の機能ごとの状態と次にやること
+node <kit>/scripts/bdd.mjs questions migrate    # 進行中の質問（questions.md）の構造化フィールドを questions.json に移す（任意・1回）
+node <kit>/scripts/bdd.mjs questions sync       # questions.json を編集した後、表示の questions.md を作り直す
 node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ：合意を退けて（agreed-<日時>.json に残す）やり直す
 ```
 

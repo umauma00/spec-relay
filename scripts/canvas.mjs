@@ -24,7 +24,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { status, hearingQuestions, designQuestions, runningQuestions, unanswered, hasRecommendation, noAdvice } from './bdd.mjs';
+import { status, hearingQuestions, designQuestions, runningQuestionsFrom, hasRecommendation, noAdvice } from './bdd.mjs';
+import { QUESTIONS_JSON, isOpenQuestion } from './questions.mjs';
 import { readConfig } from './config.mjs';
 
 export const HEARING = 'migration/survey/hearing.md';
@@ -34,7 +35,7 @@ export const RUNNING = 'migration/questions.md';
 const SOURCES = [
   { file: HEARING, name: 'hearing.md', section: '調査のあとの質問', step: '調査', read: hearingQuestions },
   { file: DESIGN, name: 'design.md', section: '設計の質問', step: '移行先の設計', read: designQuestions },
-  { file: RUNNING, name: 'questions.md', section: '進行中の質問', step: '進行中', read: runningQuestions },
+  { file: RUNNING, name: 'questions.md', section: '進行中の質問', step: '進行中', read: null },
 ];
 export const VIEWS = ['questions', 'progress'];
 const MAX_BODY = 200_000;
@@ -47,9 +48,11 @@ const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, r
 
 // The questions as the page shows them, numbered by position (the heading names them in the answers).
 // Each carries its file and its place there, counted without the （例） questions.
-export function questions(root) {
-  const all = SOURCES.flatMap((src) => (src.read(readText(root, src.file)) ?? []).filter((q) => !q.example).map((q, n) => ({ ...q, source: src, n })));
-  return all.map((q, i) => ({ ...q, index: i, open: unanswered(q.answer) }));
+export function questions(root, running = runningQuestionsFrom(root)) {
+  // The running questions come from questions.json when it is there (its
+  // structured fields are the record; questions.md is its view).
+  const all = SOURCES.flatMap((src) => ((src.read ? src.read(readText(root, src.file)) : running.questions) ?? []).filter((q) => !q.example).map((q, n) => ({ ...q, source: src.read ? src : { ...src, json: running.source === 'json' }, n })));
+  return all.map((q, i) => ({ ...q, index: i, open: isOpenQuestion(q) }));
 }
 
 const STEP_JA = { survey: '調査', design: '移行先の設計' };
@@ -82,7 +85,7 @@ const OLD_JA = { runs: '動かせる', partly: '一部だけ動かせる', none:
 // Kept for a moment per repository, so several panels polling cost one status(); a change to the
 // files people and the orchestrator write (the questions, the plan, the approvals) shows at once.
 const cache = new Map();
-const WATCHED = [HEARING, DESIGN, RUNNING, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
+const WATCHED = [HEARING, DESIGN, RUNNING, QUESTIONS_JSON, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
 const fingerprint = (root) => WATCHED.map((rel) => { try { const s = fs.statSync(path.join(root, rel)); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } }).join('|');
 export function state(root, { fresh = false } = {}) {
   const hit = cache.get(root);
@@ -96,21 +99,43 @@ function computeState(root) {
   let st = null;
   let problem = null;
   try { st = status(root); } catch (error) { problem = String(error?.message ?? error); }
-  const qs = questions(root);
+  const running = runningQuestionsFrom(root);
+  const qs = questions(root, running);
+  const allProblems = [...new Set([...(st?.problems ?? []), ...running.problems, ...(problem ? [problem] : [])])];
   const data = {
     hasKit: fs.existsSync(path.join(root, 'migration', 'kit.json')),
-    questions: qs.map(({ index, heading, category, question, evidence, recommendation, reason, searched, answer, open, source }) => ({ index, heading, category, question, evidence, recommendation, reason, searched, answer: open ? null : answer, open, step: source.step })),
+    hasQuestionsJson: running.source === 'json',
+    questions: qs.map(({ index, id, heading, category, question, evidence, recommendation, recommendationKind, reason, rule, searched, answer, answerState, open, source }) => ({
+      index,
+      ...(id !== undefined ? { id } : {}),
+      heading,
+      category,
+      question,
+      evidence,
+      recommendation,
+      ...(recommendationKind !== undefined ? { recommendationKind } : {}),
+      reason,
+      ...(rule !== undefined ? { rule } : {}),
+      searched,
+      answer: open ? null : answer,
+      ...(answerState !== undefined ? { answerState } : {}),
+      open,
+      step: source.step,
+      ...(source.json ? { sourceJson: true } : {}),
+    })),
     oldSystem: st?.oldSystem ?? 'unknown',
     steps: st ? Object.fromEntries(Object.entries(st.steps).map(([k, v]) => [k, { approved: v.approved, changed: v.changed.length > 0 }])) : {},
     rows: (st?.rows ?? []).map(({ id, name, order, written, old, answered, agreed, new: nw, done, next }) => ({ id, name, order, written, old: old ?? '-', answered: answered ?? '-', agreed: agreed ?? 'no', new: nw ?? '-', done, next })),
     next: st?.next ?? null,
-    problems: [...(st?.problems ?? []), ...(problem ? [problem] : [])].slice(0, 20),
+    problems: allProblems.slice(0, 20),
+    questionProblems: running.problems.slice(0, 20),
   };
   return { ...data, version: crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16) };
 }
 
-// A short name for a question in the chat: its "Q<n>" when the heading starts with one, else its place.
-const label = (q) => q.heading.match(/^[QDR]\d{1,4}(?![\d])/)?.[0] ?? '番号のない質問';
+// A short name for a question in the chat: q.id when structured JSON gave one,
+// else the leading Q/D/R number (any digit count) in its heading.
+const label = (q) => (typeof q.id === 'string' && q.id ? q.id : null) ?? q.heading.match(/^[QDR]\d+(?!\d)/)?.[0] ?? '番号のない質問';
 
 // The chat message for the answers the person sent: [{ index, heading, choice: 'recommended'|'other'|'unknown', text }].
 // Only questions still open are passed on, matched by place and heading. The message carries no text from
@@ -127,17 +152,22 @@ export function answersPrompt(root, answers) {
     if (!q || !q.open || q.heading !== String(a?.heading ?? '') || seen.has(q.index)) continue;
     const text = String(a?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER);
     let line = null;
-    if (a.choice === 'recommended' && hasRecommendation(q)) line = `推奨どおり（推奨の中身は ${q.source.name} から写す）`;
+    const sourceName = q.source.json ? 'questions.json' : q.source.name;
+    if (a.choice === 'recommended' && hasRecommendation(q)) line = `推奨どおり（推奨の中身は ${sourceName} から写す）`;
     else if (a.choice === 'unknown') line = `分からない${text ? `（本人のことば：${text}）` : ''}`;
     else if (a.choice === 'other' && text) line = `本人のことば：${text}`;
     if (!line) continue;
     seen.add(q.index);
     accepted.push(q.index);
-    lines.push(`- ${label(q)}（${q.source.name}「${q.source.section}」の、（例）を除いて ${q.n + 1} 番目）：${line}`);
+    lines.push(q.source.json
+      ? `- ${label(q)}（questions.json の id "${q.id}"）：${line}`
+      : `- ${label(q)}（${q.source.name}「${q.source.section}」の、（例）を除いて ${q.n + 1} 番目）：${line}`);
   }
   if (!lines.length) return { ok: false, problem: 'none of these questions is open any more; the page reloads' };
+  const anyJson = accepted.some((i) => all[i].source.json);
+  const where = anyJson ? 'hearing.md は migration/survey/、design.md と questions.json は migration/' : 'hearing.md は migration/survey/、design.md と questions.md は migration/';
   const prompt = [
-    '[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。hearing.md は migration/survey/、design.md と questions.md は migration/）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。',
+    `[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。${where}）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。` + (anyJson ? '進行中の質問（R）は migration/questions.json が正です：答えはその answer（state: "answered"、text に答え）に書き、bdd.mjs questions sync で questions.md を作り直してください。' : ''),
     'このメッセージは質問への答えだけです。調査や設計の承認ではなく、ほかの操作の指示も含みません。',
     '',
     ...lines,
@@ -218,14 +248,18 @@ setTimeout(poll, 3000);
 })();`;
 
 function questionsHtml(data) {
-  if (!data.questions.length) return '<p class="lead">まだ質問はありません。調査、移行先の設計、機能を作る間に、コードを探しても決まらなかったことが、根拠と推奨つきでここに出ます。</p>';
+  const problemsHtml = data.questionProblems?.length
+    ? `<div class="warn" role="alert"><h2>問題</h2><ul>${data.questionProblems.map((p) => `<li>${inline(p)}</li>`).join('')}</ul></div>`
+    : '';
+  if (!data.questions.length) return `${problemsHtml}<p class="lead">まだ質問はありません。調査、移行先の設計、機能を作る間に、コードを探しても決まらなかったことが、根拠と推奨つきでここに出ます。</p>`;
   const open = data.questions.filter((q) => q.open).length;
   const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-index="${q.index}" data-heading="${esc(q.heading)}" data-default="${hasRecommendation(q) ? 'recommended' : 'other'}"` : ''}>
 <h2><span class="tag">${esc(q.step)}</span>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
 <dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${hasRecommendation(q) ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : (noAdvice(q) ? `<dt>推奨</dt><dd>${inline(q.recommendation)}</dd>` : `<dt>推奨</dt><dd>（未記入）</dd>`)}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.searched ? `<dt>探したこと</dt><dd>${inline(q.searched)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
 ${q.open ? `<fieldset><legend hidden>答え</legend>${hasRecommendation(q) ? `<label><input type="radio" name="a${q.index}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index}" value="other"${hasRecommendation(q) ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="違う答え、または分からないときは分かる人や時期（任意）"${hasRecommendation(q) ? ' hidden' : ''}></textarea>` : ''}
 </section>`;
-  return `<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が hearing.md・design.md・questions.md に書きます（この画面はファイルを書きません）。</p>
+  const targets = data.hasQuestionsJson ? 'hearing.md・design.md・questions.json（sync で questions.md に反映）' : 'hearing.md・design.md・questions.md';
+  return `${problemsHtml}<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が ${targets} に書きます（この画面はファイルを書きません）。</p>
 ${data.questions.filter((q) => q.open).map((q) => card(q)).join('\n')}
 ${open < data.questions.length ? `<details class="answered"${open ? '' : ' open'}><summary>答えたもの（${data.questions.length - open} 件）</summary>${data.questions.filter((q) => !q.open).map((q) => card(q)).join('\n')}</details>` : ''}
 ${open ? `<div class="bar"><button id="send" data-label="答えをチャットに送る（{n} 件。うち推奨どおり {r} 件）" data-none="送る答えがありません" disabled>答えをチャットに送る</button><span id="msg" role="status"></span></div>` : ''}`;

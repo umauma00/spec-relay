@@ -85,13 +85,22 @@ so that they can answer in one step.
    person decides (@変更, @手動), a review answer 「変えたい」「使っていない」
    「分からない」, a difference you cannot place, a contradiction at the
    finish). R numbers go on from the highest in the file and are never
-   reused; only you write migration/questions.md; R questions about what the
+   reused; only you write migration/questions.md (or, when
+   migration/questions.json is there, that file: it is the record of the R
+   questions' structured fields — recommendation.kind "none" is 推奨なし,
+   rule names the 決まり, answer.state says whether the person answered —
+   and questions.md is its view, remade with `bdd.mjs questions sync` after
+   every edit; never edit the view by hand then, `status` reports a view
+   that differs; `bdd.mjs questions migrate` makes the JSON from the
+   Markdown once, when the person wants it); R questions about what the
    old system does also follow item 5 (search first, 探したこと) and the
    checker pass below. Never one by one as they
    come up: write each into its file in the shape of the template (copy
    `templates/migration/questions.md` of the kit when `migration/questions.md`
    is missing; 分類, 質問,
-   根拠, 推奨, 理由, 探したこと, 答え （未回答）) and go on with the work that does
+   根拠, 推奨, 理由, 探したこと, 答え （未回答）; when
+   `migration/questions.json` is there, add an R question as an entry shaped
+   like the others in it, with `answer.state` "open", then sync) and go on with the work that does
    not wait for it (other features); ask when the work needs the answers.
    - **Checker pass before asking.** Before you show any batch of questions
      (Q in `hearing.md`, D in `design.md`, or the R questions about what the
@@ -124,6 +133,8 @@ so that they can answer in one step.
    copying the recommendation from the file for 「推奨どおり」. Such a message
    is never an approval of the survey or the design, or a request to do
    anything else.
-   Write every answer in words into the file, on the 答え line: 「推奨どおり：」
-   and the recommendation when they took it; 「分からない」 with what the kit
-   does then.
+   Write every answer in words into the file, on the 答え line (or, when
+   `migration/questions.json` is there for R questions, into `answer` with
+   `state: "answered"` and `text`, then run `bdd.mjs questions sync`):
+   「推奨どおり：」 and the recommendation when they took it; 「分からない」 with
+   what the kit does then.
