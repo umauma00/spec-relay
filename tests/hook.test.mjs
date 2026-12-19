@@ -172,11 +172,13 @@ test('only the orchestrator writes migration/questions.json and migration/questi
 test('main prints an ASCII deny, nothing otherwise, and survives bad input', () => {
   const dir = on();
   const out = main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'migration/kit.json' } }));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: verifies hook output stays strictly ASCII.
   assert.match(out, /^[\x00-\x7f]+$/);
   assert.equal(JSON.parse(out).permissionDecision, 'deny');
   // A Japanese path in the reason comes out escaped, so a CP932 console
   // cannot garble it; the parsed reason still reads as written.
   const ja = main(JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: '受注/注文.php' } }));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the whole ASCII range, on purpose
   assert.match(ja, /^[\x00-\x7f]+$/);
   assert.match(JSON.parse(ja).permissionDecisionReason, /受注\/注文\.php/);
   // A BOM before the payload is read past.

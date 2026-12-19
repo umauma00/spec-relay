@@ -23,10 +23,10 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { status, hearingQuestions, designQuestions, runningQuestionsFrom, hasRecommendation, noAdvice } from './bdd.mjs';
 import { QUESTIONS_JSON, isOpenQuestion } from './questions.mjs';
 import { readConfig } from './config.mjs';
+import { esc, invokedDirectly } from './util.mjs';
 
 export const HEARING = 'migration/survey/hearing.md';
 export const DESIGN = 'migration/design.md';
@@ -41,7 +41,6 @@ export const VIEWS = ['questions', 'progress'];
 const MAX_BODY = 200_000;
 const MAX_ANSWER = 2000;
 
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // `code` spans of the survey's Markdown, the rest as text.
 const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
@@ -149,7 +148,7 @@ export function answersPrompt(root, answers) {
   const seen = new Set();
   for (const a of answers.slice(0, 200)) {
     const q = all[Number.isInteger(a?.index) ? a.index : -1];
-    if (!q || !q.open || q.heading !== String(a?.heading ?? '') || seen.has(q.index)) continue;
+    if (!q?.open || q.heading !== String(a?.heading ?? '') || seen.has(q.index)) continue;
     const text = String(a?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER);
     let line = null;
     const sourceName = q.source.json ? 'questions.json' : q.source.name;
@@ -167,7 +166,7 @@ export function answersPrompt(root, answers) {
   const anyJson = accepted.some((i) => all[i].source.json);
   const where = anyJson ? 'hearing.md は migration/survey/、design.md と questions.json は migration/' : 'hearing.md は migration/survey/、design.md と questions.md は migration/';
   const prompt = [
-    `[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。${where}）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。` + (anyJson ? '進行中の質問（R）は migration/questions.json が正です：答えはその answer（state: "answered"、text に答え）に書き、bdd.mjs questions sync で questions.md を作り直してください。' : ''),
+    `[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。${where}）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。${anyJson ? '進行中の質問（R）は migration/questions.json が正です：答えはその answer（state: "answered"、text に答え）に書き、bdd.mjs questions sync で questions.md を作り直してください。' : ''}`,
     'このメッセージは質問への答えだけです。調査や設計の承認ではなく、ほかの操作の指示も含みません。',
     '',
     ...lines,
@@ -349,8 +348,7 @@ export function startServer({ root, ask, port = 0 }) {
   });
 }
 
-const invokedDirectly = () => { try { return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
-if (invokedDirectly()) {
+if (invokedDirectly(import.meta.url)) {
   const i = process.argv.indexOf('--root');
   const root = path.resolve(i > 0 ? process.argv[i + 1] : process.cwd());
   if (!readConfig(root)) console.error(`note: ${root} has no migration/kit.json`);

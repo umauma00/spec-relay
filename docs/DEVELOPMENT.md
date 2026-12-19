@@ -15,7 +15,10 @@ skills/spec-relay/references/   工程ごとの手順（0〜7、質問、並行�
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
-scripts/bdd.mjs                 init・run old/new・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・questions migrate/sync・status
+scripts/bdd.mjs                 init・gaps・review・import・agree・reopen・approve・check・compare・ddl・finish・questions migrate/sync・status と、質問・推奨・承認の判定
+scripts/bdd-cli.mjs             bdd.mjs のコマンドライン（オプションと振り分け。直接実行したときだけ読む）
+scripts/bdd-run.mjs             run old/new（システムと外部の代わりの起動、シナリオの実行、記録）
+scripts/util.mjs                スクリプト共通の小物（posix パス、HTML エスケープ、直接実行の判定、環境変数。doctor.mjs は単体で診断するため使わない）
 scripts/bdd-model.mjs           feature ファイルの読み取り（Gherkin）、シナリオのハッシュ、テストの固定、回答と合意の判定
 scripts/questions.mjs           進行中の質問（migration/questions.json）の検証・読み込み・questions.md の生成と同期
 scripts/bdd-review.mjs          業務レビュー用の単一 HTML（scripts/bdd-review/ の CSS と JS を埋め込む）
@@ -42,10 +45,13 @@ docs/                           利用者向けの説明
 ```powershell
 npm ci --prefix templates/bdd --ignore-scripts   # 1回だけ。シナリオのテストが Gherkin の解析器を使う
 npm test
+npm ci --ignore-scripts   # lint と型チェックの道具（開発専用。キットの実行には要らない）
+npm run lint              # Biome（lint のみ。フォーマッタは全面適用が巨大な差分になるため無効）
+npm run typecheck         # tsc --noEmit。// @ts-check を付けたファイルだけ（tsconfig.json の files に足していく）
 ```
 
 - PHP と Playwright で本当に通す試験（見本の店を元と新で動かし、レビューの HTML をブラウザーで答える）は、`SPEC_RELAY_E2E_REAL=1` のときだけ動きます（Windows は Edge、ほかは `SPEC_RELAY_E2E_CHANNEL=chrome`）。CI では Windows と Ubuntu で実行しています。
-- CI は Windows と Ubuntu の Node.js 22.1.0・22・24・26 で `npm test` を実行し、Node.js 16 で doctor が古い版を説明できることも確かめます。本当に通す試験は、Node.js 22 と、新しく入れる人が `winget install OpenJS.NodeJS.LTS` で入る LTS（今は 26）で動かします。
+- CI は lint と型チェック（Ubuntu）、Windows と Ubuntu の Node.js 22.1.0・22・24・26 で `npm test` を実行し、Node.js 16 で doctor が古い版を説明できることも確かめます。本当に通す試験は、Node.js 22 と、新しく入れる人が `winget install OpenJS.NodeJS.LTS` で入る LTS（今は 26）で動かします。
 
 ## 版を上げるとき
 

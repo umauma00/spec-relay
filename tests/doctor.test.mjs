@@ -11,7 +11,7 @@ import { main as setup } from '../scripts/setup.mjs';
 import { findCommand } from '../scripts/command.mjs';
 import { tempDir, write, quiet } from './helpers.mjs';
 
-const en = { lang: 'en', t: (ja, english) => english };
+const en = { lang: 'en', t: (_ja, english) => english };
 const ja = { lang: 'ja', t: (japanese) => japanese };
 
 // A machine where every tool is present and current, unless a test says otherwise.
@@ -28,7 +28,7 @@ const tools = (answers = {}) => (name, args) => {
   return defaults[key] || { found: false, status: null, stdout: '', stderr: '' };
 };
 
-function machine(dir, extra = {}) {
+function machine(_dir, extra = {}) {
   return {
     exec: tools(),
     trackedModules: () => [],
@@ -192,7 +192,7 @@ test('scenario tools: npm before setup, installed in tests/bdd after it', () => 
 test('after setup: a newer kit, the source root, the toolchain, the trial and old OpenSpec files', async () => {
   const dir = installed(setUpRepo());
   const run = async (extra) => (await doctor(['--target', dir, '--json', '--lang', 'en'], machine(dir, extra))).json;
-  let json = await run();
+  const json = await run();
   assert.equal(byId(json, 'bdd-tools').level, 'ok');
   assert.equal(byId(json, 'toolchain').level, 'ok');
   assert.equal(byId(json, 'trial').level, 'warn');
@@ -355,7 +355,6 @@ test('the trial removes only the folders it created', async () => {
 });
 
 test('review findings: git status, safe.directory, Box, network folders', async () => {
-  const dir = tempDir();
   const ctx = (answers) => ({ ...en, target: '/work/proj', platform: 'linux', exec: tools(answers), samePath: () => true });
   assert.equal(checkGit(ctx({ 'git --version': { found: true, status: 1, stdout: '' } })).length, 1);
   // A timeout or a full buffer says nothing about the changes.
@@ -375,7 +374,7 @@ test('the text report: one line per check and the fix under each problem', async
   const dir = tempDir();
   const { code, text } = await doctor(['--target', dir, '--lang', 'ja'], machine(dir, { exec: tools({ 'npm --version': { found: false } }) }));
   assert.equal(code, 1);
-  assert.match(text, /^FAIL  npm が見つかりません。/m);
+  assert.match(text, /^FAIL {2}npm が見つかりません。/m);
   assert.match(text, /^ {6}-> .*npm は Node\.js に含まれます。/m);
   assert.match(text, /止まります: FAIL の 1 件/);
 });
@@ -383,6 +382,7 @@ test('the text report: one line per check and the fix under each problem', async
 test('--json is ASCII only and bad options are usage errors', async () => {
   const dir = tempDir();
   const { text } = await doctor(['--target', dir, '--json', '--lang', 'ja'], machine(dir));
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: verifies JSON output stays strictly ASCII.
   assert.match(text, /^[\x00-\x7f]*$/);
   assert.match(JSON.parse(text).checks[0].message, /Node\.js/);
   assert.equal((await doctor(['--client', 'jetbrains'])).code, 2);

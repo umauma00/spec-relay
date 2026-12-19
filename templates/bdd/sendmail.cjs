@@ -6,9 +6,9 @@
 //   sendmail_path = "node C:/path/to/repo/tests/bdd/sendmail.cjs C:/path/to/repo/migration/.work/mail"
 //
 // It works the same on Windows and Linux; the mail goes nowhere else.
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 
 const dir = process.argv[2];
 if (!dir) { process.stderr.write('usage: node sendmail.cjs <folder> (sendmail options after it are ignored)\n'); process.exit(2); }

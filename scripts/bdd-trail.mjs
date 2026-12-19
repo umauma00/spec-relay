@@ -13,8 +13,8 @@
 //     other calls and mails to the outside systems.
 import { TAG, excludedOn } from './bdd-model.mjs';
 import { outsideKey } from './outside.mjs';
+import { esc } from './util.mjs';
 
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // --- one scenario ---------------------------------------------------------------------
 
@@ -87,14 +87,15 @@ export function flowSvg(flow, { label = '画面の流れ' } = {}) {
     row.set(n.path, before.length ? Math.max(...before) + 1 : 0);
   }
   const rows = [];
+  // biome-ignore lint/suspicious/noAssignInExpressions: initializes each row bucket on first push.
   for (const n of nodes) (rows[row.get(n.path)] ??= []).push(n);
   const inner = Math.max(...rows.map((r) => r.length)) * (W + GX) - GX;
   const width = SIDE + inner + SIDE + PAD * 2;
   const at = new Map();
-  rows.forEach((r, y) => r.forEach((n, x) => {
+  rows.forEach((r, y) => { r.forEach((n, x) => {
     const left = PAD + SIDE + (inner - (r.length * (W + GX) - GX)) / 2 + x * (W + GX);
     at.set(n.path, { x: left, y: PAD + y * (H + GY) });
-  }));
+  }); });
   const height = PAD * 2 + rows.length * (H + GY) - GY;
   let lefts = 0; let rights = 0;
   const lines = edges.map((e) => {
@@ -156,6 +157,7 @@ export function entryPattern(entry) {
   const glob = where
     .replace(/\{[^/}]+\}|<[^/>]+>|(?<=\/):[^/]+/g, '\u0001')
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: \u0000 and \u0001 are temporary sentinels used while escaping globs.
     .replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*').replace(/\u0001/g, '[^/]+');
   const re = new RegExp(`^${glob}/?$`, 'i');
   const params = [...new URLSearchParams(query)];

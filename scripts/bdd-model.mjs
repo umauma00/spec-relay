@@ -21,6 +21,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { posix } from './util.mjs';
 
 export const FEATURES_DIR = 'migration/features';
 export const RUNS_DIR = 'migration/runs';
@@ -36,7 +37,6 @@ export const TAG = {
 };
 const ID = /^@id:(.+)$/;
 const MEANING = new Set([TAG.change, TAG.unverified, TAG.manual]);
-const posix = (p) => p.split(path.sep).join('/');
 export const sha = (text, size = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, size);
 export const shaBytes = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -390,6 +390,7 @@ export const readAgreed = (root, id) => readJson(agreedFile(root, id));
 // The tests/bdd/ files a review page's evidence came from (written with the page).
 export const pageLockFile = (root, id, lock) => path.join(reviewDir(root, id), 'pages', `${safeName(String(lock))}.json`);
 // A name that is safe as one file or folder name on Windows too.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: Windows forbids ASCII control characters in file names.
 export const safeName = (text) => String(text).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^\.+/, '_').slice(0, 120) || '_';
 
 // Every answer file of a feature, oldest first.
@@ -481,7 +482,7 @@ export function recordState(root, featureId = null) {
       if (!mine(name.replace(/\.json$/, ''))) continue;
       const record = checkFile(`${RUNS_DIR}/${side}/${name}`);
       // The screenshots the run kept, by the hash it recorded for each.
-      if (record && record.images && typeof record.images === 'object') {
+      if (record?.images && typeof record.images === 'object') {
         for (const [image, hash] of Object.entries(record.images)) {
           const rel = `${RUNS_DIR}/${side}/${name.replace(/\.json$/, '')}/${path.basename(image)}`;
           let bytes = null;

@@ -230,7 +230,7 @@ test('every reference file of the skill is linked from the core, and doctor dete
   for (const file of files) {
     const rel = `${SKILL_DIR}/${file}`;
     const missing = checkKit({
-      kitRoot: KIT_ROOT, kitVersion: 'x', t: (ja, en) => en,
+      kitRoot: KIT_ROOT, kitVersion: 'x', t: (_ja, en) => en,
       exists: (f) => fs.existsSync(f) && !f.replace(/\\/g, '/').endsWith(rel),
     });
     assert.equal(missing.level, 'fail', rel);
@@ -254,7 +254,7 @@ test('the plan and inventory templates have the columns bdd.mjs reads', async ()
 
 test('doctor names every kit file setup and the agents need, and they exist', async () => {
   const { checkKit } = await import('../scripts/doctor.mjs');
-  const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (ja, en) => en });
+  const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (_ja, en) => en });
   assert.equal(result.level, 'ok', result.message);
 });
 
@@ -302,7 +302,7 @@ test('the reviewer: the checkpoints of the skill, a clean context, one review fi
 test('doctor knows the same efforts as setup', async () => {
   const config = await import('../scripts/config.mjs');
   const doctor = await import('../scripts/doctor.mjs');
-  const ctx = (efforts) => ({ config: { efforts }, t: (ja, en) => en });
+  const ctx = (efforts) => ({ config: { efforts }, t: (_ja, en) => en });
   assert.equal(doctor.checkEfforts(ctx({})), null);
   for (const effort of [...config.EFFORTS, 'session']) assert.equal(doctor.checkEfforts(ctx({ reviewer: effort })), null, effort);
   const odd = doctor.checkEfforts(ctx({ checker: 'Turbo' }));
@@ -429,7 +429,6 @@ test('the test database scripts create, reset, keep history and refuse what the 
   fs.mkdirSync(scripts, { recursive: true });
   fs.mkdirSync(path.join(repo, 'db'));
   const db = `kittest_${Math.random().toString(36).slice(2, 10)}_spec_relay`;
-  const otherDb = `kittest_${Math.random().toString(36).slice(2, 10)}_ref_spec_relay`;
   for (const name of fs.readdirSync(path.join(KIT_ROOT, 'templates/test-db/postgresql'))) {
     let text = read(`templates/test-db/postgresql/${name}`);
     if (name === 'db-common.ps1') text = text.replace("$Db = 'sales_spec_relay'", `$Db = '${db}'`).replace("'db/demo-data.sql', 'migration/scripts/seed-old.sql'", "'db/demo-data.sql'");
@@ -494,14 +493,13 @@ test('the SQL Server test database scripts create, reset, keep history and refus
   fs.mkdirSync(scripts, { recursive: true });
   fs.mkdirSync(path.join(repo, 'db'));
   const db = `kittest_${Math.random().toString(36).slice(2, 10)}_spec_relay`;
-  const otherDb = `kittest_${Math.random().toString(36).slice(2, 10)}_ref_spec_relay`;
   for (const name of fs.readdirSync(path.join(KIT_ROOT, 'templates/test-db/sqlserver'))) {
     let text = read(`templates/test-db/sqlserver/${name}`);
     if (name === 'db-common.ps1') text = text.replace("$Db = 'sales_spec_relay'", `$Db = '${db}'`).replace("$Ddl = @('db/schema.sql')", "$Ddl = @('db/schema.sql', 'db/views.sql')").replace("'db/demo-data.sql', 'migration/scripts/seed-old.sql'", "'db/demo-data.sql'");
     fs.writeFileSync(path.join(scripts, name), text);
   }
   // Two DDL files without GO test that Invoke-KitSqlFiles puts a GO batch separator between them.
-  fs.writeFileSync(path.join(repo, 'db/schema.sql'), [
+  fs.writeFileSync(path.join(repo, 'db/schema.sql'), `${[
     'create table dbo.customer (id int identity(1, 1) primary key, name nvarchar(50) not null);',
     'create table dbo.empty_one (id int identity(500, 1) primary key);',
     'create table dbo.parent_tbl (id int primary key, name nvarchar(50) not null);',
@@ -514,9 +512,9 @@ test('the SQL Server test database scripts create, reset, keep history and refus
     'alter table dbo.untrusted_tbl with nocheck check constraint ck_untrusted_pos;',
     'create table dbo.flyway_schema_history (v int);',
     'insert into dbo.flyway_schema_history values (1);',
-  ].join('\n') + '\n');
+  ].join('\n')}\n`);
   fs.writeFileSync(path.join(repo, 'db/views.sql'), 'create view dbo.v_customer as select id, name from dbo.customer;\n');
-  const seed = [
+  const seed = `${[
     'set identity_insert dbo.customer on;',
     "insert into dbo.customer (id, name) values (1, N'テスト顧客A'), (2, N'テスト顧客B');",
     'set identity_insert dbo.customer off;',
@@ -524,7 +522,7 @@ test('the SQL Server test database scripts create, reset, keep history and refus
     'insert into dbo.child_tbl (id, parent_id) values (10, 1);',
     'insert into dbo.disabled_tbl (id, val) values (1, -1);',
     'insert into dbo.untrusted_tbl (id, val) values (1, -1);',
-  ].join('\n') + '\n';
+  ].join('\n')}\n`;
   fs.writeFileSync(path.join(repo, 'db/demo-data.sql'), seed);
   const auth = process.env.TEST_DB_USER ? ['-U', process.env.TEST_DB_USER] : ['-E'];
   const env = { ...process.env, ...(process.env.TEST_DB_PASSWORD ? { SQLCMDPASSWORD: process.env.TEST_DB_PASSWORD } : {}) };

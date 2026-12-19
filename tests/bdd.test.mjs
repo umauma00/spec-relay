@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
+import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -647,7 +647,7 @@ const runtimeProblemsFor = (root, questions) => runtimeProblems(root, questions)
 // survey/runtime.md filled in: every row the kit asks for, here none found, each with what was searched.
 const RUNTIME_DONE = (kept = {}) => fs.readFileSync(path.join(KIT, 'templates/migration/survey/runtime.md'), 'utf8')
   .replace(/^\| （例）.*\n/gm, '')
-  .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
+  .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (_line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
 // The survey and design documents setup copies, filled in for the shop.
 function documents(root) {
   fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
@@ -1510,4 +1510,81 @@ test('status checks the questions still waiting, of a survey changed after its a
   st = status(root);
   assert.ok(st.steps.survey.approved && st.steps.survey.changed.length, 'changed since the approval');
   assert.deepEqual(st.waiting.questions, ['Q1']);
+});
+
+test('bdd.mjs CLI dispatches init, review, gaps, agree, check, compare and rejects unknown commands', async () => {
+  const bdd = path.join(KIT, 'scripts', 'bdd.mjs');
+  const cli = (args, cwd) => spawnSync(process.execPath, [bdd, ...args], { cwd, encoding: 'utf8' });
+
+  // Unknown command exits 2.
+  const unknown = cli(['nope'], tempDir('spec-relay-cli-'));
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /^usage: bdd\.mjs/m);
+
+  // init creates the template and features directory.
+  const fresh = tempDir('spec-relay-cli-');
+  const inited = cli(['init', '--root', fresh], fresh);
+  assert.equal(inited.status, 0, inited.stderr);
+  assert.match(inited.stdout, /Made:/);
+  assert.ok(fs.existsSync(path.join(fresh, 'tests/bdd/support.mjs')));
+  assert.ok(fs.existsSync(path.join(fresh, FEATURES_DIR)));
+
+  // Re-exported main() loads bdd-cli.mjs dynamically without a circular import error.
+  const { main } = await import('../scripts/bdd.mjs');
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(await main(['nope']), 2);
+  } finally {
+    console.error = origError;
+  }
+
+  // Full dispatch on a repo with fake old/new runs.
+  const root = repo();
+  documents(root);
+  const draft = cli(['review', 'ORD', '--draft', '--out', 'draft-cli.html', '--root', root], root);
+  assert.equal(draft.status, 0, `${draft.stdout}\n${draft.stderr}`);
+  assert.match(draft.stdout, /Wrote draft-cli\.html/);
+  const draftHtml = fs.readFileSync(path.join(root, 'draft-cli.html'), 'utf8');
+  assert.match(draftHtml, /<!DOCTYPE html>/);
+  assert.match(draftHtml, /「注文を確定する」の動き/);
+
+  fakeRun(root, 'old', {
+    pickle: {
+      requests: [{ method: 'GET', path: '/cart.php' }, { method: 'GET', path: '/confirm.php' }],
+    },
+  });
+  const g = cli(['gaps', 'ORD', '--root', root], root);
+  assert.equal(g.status, 0, `${g.stdout}\n${g.stderr}`);
+  assert.match(g.stdout, /every entry point that is an address was reached/);
+
+  take(root, answers(root, '佐藤', allKeep));
+  const agreed = cli(['agree', 'ORD', '--root', root], root);
+  assert.equal(agreed.status, 0, `${agreed.stdout}\n${agreed.stderr}`);
+  assert.match(agreed.stdout, /ORD: agreed/);
+  assert.ok(readAgreed(root, 'ORD'));
+
+  fakeRun(root, 'new');
+  const checked = cli(['check', 'ORD', '--root', root], root);
+  assert.equal(checked.status, 0, `${checked.stdout}\n${checked.stderr}`);
+  assert.match(checked.stdout, /ORD: done\./);
+
+  const cmp = cli(['compare', 'ORD', '--out', 'compare-cli.html', '--root', root], root);
+  assert.equal(cmp.status, 0, `${cmp.stdout}\n${cmp.stderr}`);
+  assert.match(cmp.stdout, /Wrote compare-cli\.html/);
+  const cmpHtml = fs.readFileSync(path.join(root, 'compare-cli.html'), 'utf8');
+  assert.match(cmpHtml, /<!DOCTYPE html>/);
+  assert.match(cmpHtml, /新旧の比較：注文を確定する/);
+});
+
+test('review page marks slots containing apostrophes and runtimeUntouched returns strict booleans', () => {
+  const root = repo();
+  assert.strictEqual(runtimeUntouched(root), false);
+  fs.cpSync(path.join(KIT, 'templates/migration/survey/runtime.md'), path.join(root, 'migration/survey/runtime.md'));
+  assert.strictEqual(runtimeUntouched(root), true);
+  edit(root, '送料は <送料> と表示される', "送料は <customer's送料> と表示される");
+  const draft = renderReview(root, 'ORD', { draft: true, out: 'slot.html' });
+  assert.equal(draft.code, 0, draft.problems?.join('\n'));
+  const html = fs.readFileSync(draft.file, 'utf8');
+  assert.ok(html.includes('<span class="slot">customer&#39;s送料</span>'));
 });

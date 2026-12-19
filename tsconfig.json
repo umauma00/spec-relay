@@ -1,0 +1,23 @@
+{
+  // Type checking, one file at a time: a file joins by gaining // @ts-check
+  // at its top and a line in "files" below. checkJs stays off globally so
+  // the files not yet opted in are not checked (their imports still give
+  // the checked files their types). Runtime code stays plain JavaScript
+  // with JSDoc; nothing is compiled.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "files": [
+    "scripts/util.mjs",
+    "scripts/command.mjs",
+    "scripts/config.mjs"
+  ]
+}

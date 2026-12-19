@@ -30,9 +30,9 @@
 // instead of blocking every tool (Copilot denies on a non-zero exit).
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { KIT_ROOT, findRoot, folder, hooksOn, readConfig } from './config.mjs';
 import { featureDirs, safeName } from './bdd-model.mjs';
+import { invokedDirectly } from './util.mjs';
 
 // Tool names of the Copilot runtime (CLI hooks reference; VS Code's Copilot
 // harness and the Copilot app run the same runtime). hooks.json's matcher is
@@ -45,7 +45,7 @@ const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 const RECORDS = String.raw`migration[\\/]+(?:kit\.json|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
 // Running questions are edited by the orchestrator (never subagents).
 const QUESTIONS_FILES = String.raw`migration[\\/]+questions\.(?:json|md)(?![\w.-])`;
-const WRITE_VERBS = String.raw`(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)`;
+const WRITE_VERBS = '(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)';
 const writePatternsFor = (target) => [
   new RegExp(String.raw`(?:^|[\s;&|(])${WRITE_VERBS}\b[^;|&]*${target}`, 'i'),
   new RegExp(String.raw`>>?\s*["']?[^\s;|&]*${target}`, 'i'),
@@ -196,12 +196,7 @@ export function main(input, options) {
   return why ? ascii({ permissionDecision: 'deny', permissionDecisionReason: `spec-relay: ${why}` }) : '';
 }
 
-function invokedDirectly() {
-  if (!process.argv[1]) return false;
-  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
-}
-
-if (invokedDirectly()) {
+if (invokedDirectly(import.meta.url)) {
   try {
     const out = main(fs.readFileSync(0, 'utf8'));
     if (out) process.stdout.write(`${out}\n`);

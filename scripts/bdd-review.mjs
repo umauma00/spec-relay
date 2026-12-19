@@ -18,9 +18,9 @@ import {
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
+import { esc } from './util.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // The page loads nothing from elsewhere. Because script-src allows
 // 'unsafe-inline' for the bundled script, this policy does not block inline
 // scripts; it blocks external resource loads, fetch/XHR (connect-src), form
@@ -30,8 +30,8 @@ const MANY_SCENARIOS = 40;
 const BIG_BYTES = 15 * 1024 * 1024;
 const KIND = { Context: ['前提', 'はじめの状態'], Action: ['操作', '利用者がすること'], Outcome: ['結果', 'こうなる'] };
 
-// A step's words, with 「quoted」 values and <slots> marked.
-const words = (text) => esc(text).replace(/「([^」]+)」/g, '「<q>$1</q>」').replace(/&lt;([^&]+?)&gt;/g, '<span class="slot">$1</span>');
+// A step's words, with 「quoted」 values and <slots> marked (including escaped apostrophes).
+const words = (text) => esc(text).replace(/「([^」]+)」/g, '「<q>$1</q>」').replace(/&lt;((?:[^&]|&#39;)+?)&gt;/g, '<span class="slot">$1</span>');
 const stamp = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 // What the page says about where a scenario stands on the old system.
@@ -160,7 +160,6 @@ function scenarioCard(s, run, state, shots, dev, lock) {
   const keptBy = current.filter((a) => a.choice === 'keep').map((a) => a.reviewer);
   const settled = settledOn(current, lock);
   const retest = !settled && current.length > 0 && current.every((a) => a.choice === 'keep');
-  const others = current.filter((a) => a.choice !== 'keep');
   const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
   const unverified = s.tags.includes(TAG.unverified) ? '<div class="ev-none"><b>△ いまのシステムで動かしていません。</b>元のプログラムを読んで書いたシナリオです。業務でご存じの動きと合っているか、特にご確認ください。</div>' : '';
   const estimated = s.tags.includes(TAG.estimated) ? '<div class="ev-none"><b>△ 外部のシステムの応答は、本物ではなく仕様書から作ったものです。</b>相手のシステムが実際にこう答えるかは確かめていません。</div>' : '';

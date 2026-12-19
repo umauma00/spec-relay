@@ -1,0 +1,29 @@
+{
+  // Lint only. The formatter is deliberately off: applying it would rewrite
+  // every file at once (a huge diff across parallel branches). Turn it on in
+  // its own change, if ever.
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "files": {
+    "includes": [
+      "scripts/**/*.mjs",
+      "scripts/bdd-review/review.js",
+      "tests/*.test.mjs",
+      "tests/helpers.mjs",
+      "com.github.copilot/**/*.mjs",
+      "templates/bdd/*.mjs",
+      "templates/bdd/*.cjs",
+      "templates/bdd/adapters/*.mjs"
+    ]
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        "noUndeclaredVariables": "error"
+      }
+    }
+  }
+}

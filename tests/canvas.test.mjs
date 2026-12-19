@@ -201,7 +201,7 @@ export async function joinSession(config) { globalThis.__canvas = { config }; re
     assert.match((brokenRes.problems ?? []).join('\n'), /questions\.json is not JSON/);
     // A 5-digit question number is still captured in the prompt label.
     fs.rmSync(path.join(dir, 'migration/questions.json'));
-    write(dir, 'migration/questions.md', '# 進行中の質問\n\n## 進行中の質問\n' + question(10000, 'そのほか', '案').replace('### Q10000', '### R10000'));
+    write(dir, 'migration/questions.md', `# 進行中の質問\n\n## 進行中の質問\n${question(10000, 'そのほか', '案').replace('### Q10000', '### R10000')}`);
     const fiveDigit = questions(dir).find((q) => q.heading.startsWith('R10000'));
     const fivePrompt = answersPrompt(dir, [{ index: fiveDigit.index, heading: fiveDigit.heading, choice: 'recommended' }]);
     assert.equal(fivePrompt.ok, true);

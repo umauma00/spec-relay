@@ -341,8 +341,8 @@ test('renderQuestionsMarkdown normalizes title/category newlines and indents mul
   const md = renderQuestionsMarkdown(data);
   assert.match(md, /^### R1 その ほか：1行目 2行目$/m);
   assert.match(md, /^- \*\*分類\*\*：その ほか$/m);
-  assert.match(md, /^  ### R99 偽物$/m);
-  assert.match(md, /^  - \*\*答え\*\*：偽の答え$/m);
+  assert.match(md, /^ {2}### R99 偽物$/m);
+  assert.match(md, /^ {2}- \*\*答え\*\*：偽の答え$/m);
   assert.doesNotMatch(md, /<!-- 隠れる/);
   const parsed = runningQuestions(md);
   assert.equal(parsed.length, 1, 'injected ### heading must not split the question');

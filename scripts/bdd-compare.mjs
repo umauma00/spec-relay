@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RUNS_DIR, readFeatures, readRun, recordState, runImages, safeName } from './bdd-model.mjs';
 import { compareRuns } from './bdd-trail.mjs';
+import { esc } from './util.mjs';
 
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // The page loads nothing from elsewhere. Because script-src allows
 // 'unsafe-inline' for the bundled script, this policy does not block inline
 // scripts; it blocks external resource loads, fetch/XHR (connect-src), form
