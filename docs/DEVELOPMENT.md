@@ -10,7 +10,8 @@ plugin.json                     プラグイン定義（Agent Plugins 1.0）
 com.github.copilot/agents/      オーケストレーター・解析担当・照合担当・レビュー担当・実装担当
 com.github.copilot/hooks/       実行前に保護されたファイルへの書き込みを拒否するフック（既定は無効）
 com.github.copilot/extensions/  canvas（人に聞く質問 Q・D・R と進み具合。SDK に触れるのはここだけ）
-skills/spec-relay/SKILL.md      オーケストレーターの手順
+skills/spec-relay/SKILL.md      オーケストレーターの手順のコア（共通の決まりと、工程ごとの references/ への振り分け）
+skills/spec-relay/references/   工程ごとの手順（0〜7、質問、並行作業、モデル、レビュー、教訓と再開）
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
