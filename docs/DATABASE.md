@@ -141,13 +141,13 @@ UTF-16 として読み（先頭に BOM があればそれに従います）、BO
 
 どの例も同じ安全設計です。名前が `_spec_relay` で終わること、印（`spec_relay_owner`）があることを、消す前に確かめます。印のない同名のデータベースに中身があれば、ほかの人のものとして何もせずに止まります。`-Recreate` は印のあるデータベースだけを消します。初期データと DDL のファイルに、ほかのデータベースへ移る文（`\c`・`USE`）やデータベース・スキーマごと消す文、権限やサーバー設定を変える文、クライアントの命令（sqlcmd の `:connect`、mysql の `source`・`connect`・`\r`・`\u` など）、ファイルの中のトランザクションがあれば、実行前に止まります。残す表が空にする表を外部キーで指していれば、その表の名前を出して止まります。
 
-ただし、SQL ファイルの静的検査は誤りや混入を早く見つけるための補助であり、敵対的な SQL に対する境界ではありません。DDL・初期データを実行するときは、対象の `_spec_relay` データベースだけに権限を絞った**最小権限の専用ユーザー**を使ってください（管理者や共有サーバー全体へ届くユーザーは使わない）。
+ただし、SQL ファイルの静的検査は誤りや混入を早く見つけるための補助であり、敵対的な SQL に対する境界ではありません。たとえば `ほかのデータベース.dbo.表` のように名前でほかのデータベースを指す文や、`EXEC('…')` の中の文は見つけません。DDL・初期データを実行するときは、対象の `_spec_relay` データベースだけに権限を絞った**最小権限の専用ユーザー**を使ってください（管理者や共有サーバー全体へ届くユーザーは使わない）。
 
 | 製品 | 例の場所と前提 | 接続（環境変数） | 戻し方と製品ごとの注意 |
 |---|---|---|---|
 | PostgreSQL 10 以上 | `templates/test-db/postgresql/`、`psql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 5432）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | UTF8 で作り、サーバーの既定が違えば止まります。印は `spec_relay` スキーマの表。空にする・初期データ・連番を1つのトランザクションで戻します |
 | SQL Server 2017 以上 | `templates/test-db/sqlserver/`、`sqlcmd`（Microsoft Command Line Utilities）が PATH にあること | `TEST_DB_SERVER`（例：`localhost\SQLEXPRESS`、`(localdb)\MSSQLLocalDB`、`localhost,1433`）。`TEST_DB_USER` があれば SQL 認証（`TEST_DB_PASSWORD` も要る）、なければ Windows 認証 | 照合順序 `Japanese_CI_AS`（`db-common.ps1` の `$Collation`）で作ります。SQL ファイルは UTF-8（SSMS の UTF-16 は上の手順で変換し、先頭の `USE [データベース]` は取り除きます）。印は `spec_relay` スキーマの表。外部キーがあると `TRUNCATE` できないので、全テーブルの制約とトリガーを先に止めてから全テーブルを `DELETE` し、初期データのあと有効だった制約だけ制約単位で戻します（もともと止まっていた制約・トリガーは止まったまま、検証せずに戻します）。ID 列は `DBCC CHECKIDENT` で採番を戻します（`sys.identity_columns.last_value` が `NULL` の未挿入テーブルは `RESEED` しません）。空にする・初期データ・採番・制約を1つのトランザクションで戻します。`sqlcmd -i` は複数ファイルをカンマ区切りで渡すため、**パスにカンマ（`,`）を含められません**（例のスクリプトは事前に止まります）。複数ファイルの間には `GO` だけの一時ファイルを挟み、同じ接続・同じトランザクションのままバッチを分けます。テンポラル表（システムバージョン管理）は名前を出して止まります（`$Keep` に入れるか別に扱います）。メモリ最適化表の採番と、シーケンス（`CREATE SEQUENCE`）は戻しません。`sqlcmd -C` で自己署名証明書を信頼するので、テスト用のサーバーにだけ向けてください |
-| MySQL 8.0 以上 | `templates/test-db/mysql/`、`mysql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 3306）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | `utf8mb4` で作ります。印は同じデータベースの表 `spec_relay_owner`（`BASE TABLE` のみ）。`set foreign_key_checks = 0;` のあと各テーブルを `TRUNCATE` します（`AUTO_INCREMENT` は最初に戻り、初期データが id を直に入れれば採番はその先へ進みます）。`TRUNCATE` と DDL は暗黙にコミットするので1つのトランザクションにはできません。途中で失敗したら、もう一度戻してください。テーブル作成の途中で失敗すると印のないまま残るので、直したらデータベースを人が消してやり直します。SQL ファイルは PowerShell のパイプを通さず、ファイルから直接クライアントに読ませます（パイプは日本語を `?` に変えることがあります）。**`MYSQL_PWD` は同じ PC 上の他ユーザーやプロセスから参照されるリスクがあり、MySQL 公式でも非推奨です**（例のスクリプトは呼び出し中だけ一時設定し `finally` で復元・削除します）。共有環境やより安全な運用では、`mysql_config_editor` の `--login-path` やアクセス権を絞ったオプションファイルを使ってください |
+| MySQL 8.0 以上 | `templates/test-db/mysql/`、`mysql` が PATH にあること | `TEST_DB_HOST`・`TEST_DB_PORT`（省略時 3306）・`TEST_DB_USER`・`TEST_DB_PASSWORD` | `utf8mb4` で作ります。印は同じデータベースの表 `spec_relay_owner`（`BASE TABLE` のみ）。`set foreign_key_checks = 0;` のあと各テーブルを `TRUNCATE` します（`AUTO_INCREMENT` は最初に戻り、初期データが id を直に入れれば採番はその先へ進みます）。`TRUNCATE` と DDL は暗黙にコミットするので1つのトランザクションにはできません。途中で失敗したら、もう一度戻してください。テーブル作成の途中で失敗すると印のないまま残るので、直したらデータベースを人が消してやり直します。SQL ファイルは PowerShell のパイプを通さず、ファイルから直接クライアントに読ませます（パイプは日本語を `?` に変えることがあります）。初期データのファイルはファイルごとに別の接続で、外部キーの確認が有効なまま流れます。親の表の行を子の表より先に入れる順に書くか、ファイルの先頭で `set foreign_key_checks = 0;`、末尾で `= 1;` にしてください（SQL Server の例は、最後にまとめて確かめます）。**`MYSQL_PWD` は同じ PC 上の他ユーザーやプロセスから参照されるリスクがあり、MySQL 公式でも非推奨です**（例のスクリプトは呼び出し中だけ一時設定し `finally` で復元・削除します）。共有環境やより安全な運用では、`mysql_config_editor` の `--login-path` やアクセス権を絞ったオプションファイルを使ってください |
 
 design.md の書き方の例：
 
@@ -160,7 +160,7 @@ design.md の書き方の例：
 
 ### まだ実機で確かめていないこと（SQL Server・MySQL）
 
-**SQL Server と MySQL の例は、追加した時点では実データベースで実行確認していません。** 確かめたのは、ファイルの形（BOM、PowerShell 5.1 で使えない構文がないこと、印の確認が空にする処理より前にあること、危ない文の拒否が書かれていること）をテストで見る所までです。検証済みとは書かないでください。MariaDB も未確認です（`mysql` クライアントと `utf8mb4_unicode_ci` は共通でも、動きは確かめていません）。PostgreSQL の例には、実サーバー向けの任意実行テストがあります（下の手順の `SPEC_RELAY_TEST_DB_REAL=1`）。
+**SQL Server の例は、追加した時点では実データベースで実行確認していません。** MySQL の例は、Linux の PowerShell 7 と MySQL 8.0 で下の任意実行テストが通ることを確かめました（Windows PowerShell 5.1 と Windows 版の MySQL ではまだです）。 確かめたのは、ファイルの形（BOM、PowerShell 5.1 で使えない構文がないこと、印の確認が空にする処理より前にあること、危ない文の拒否が書かれていること）をテストで見る所までです。検証済みとは書かないでください。MariaDB も未確認です（`mysql` クライアントと `utf8mb4_unicode_ci` は共通でも、動きは確かめていません）。PostgreSQL の例には、実サーバー向けの任意実行テストがあります（下の手順の `SPEC_RELAY_TEST_DB_REAL=1`）。
 
 検証の手順です。捨ててよいサーバー（この PC の SQL Server Express・LocalDB、ローカルの MySQL など）で、本番や共有の DEV では試さないでください。テストは `kittest_<ランダム>_spec_relay` という名前のデータベースを作って消します。
 

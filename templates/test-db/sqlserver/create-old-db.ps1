@@ -2,6 +2,9 @@
 # テーブルの定義を変えたときは -Recreate を付ける（印のあるデータベースだけを消して作り直す。先にシステムを止める）。
 param([switch]$Recreate)
 . "$PSScriptRoot/db-common.ps1"
+# テーブルの作り方と初期データのファイルは、何かを作る前に確かめる（危ない文があればデータベースを作らない）。
+$ddlFiles = @(Get-Files $Ddl)
+$null = Get-Files $Seed
 $exists = Test-DatabaseExists
 if ($exists -and $Recreate) {
   if (-not (Test-Mark)) { throw "$Db にキットの印がないので、消さずに止めます。" }
@@ -34,7 +37,7 @@ go
 "@
   $commit = Write-KitSqlFile 'commit transaction;'
   try {
-    Invoke-KitSqlFiles $Db (@($begin) + (Get-Files $Ddl) + @($commit))
+    Invoke-KitSqlFiles $Db (@($begin) + $ddlFiles + @($commit))
   } finally {
     Remove-Item -LiteralPath $begin, $commit -Force -ErrorAction SilentlyContinue
   }

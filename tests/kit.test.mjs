@@ -282,7 +282,9 @@ test('the SQL Server and MySQL test database scripts guard identity, FK order, G
   assert.match(myReset, /table_type = 'BASE TABLE' and table_name = 'spec_relay_owner'/);
   assert.doesNotMatch(myReset, /where table_schema = database\(\) and referenced_table_schema = database\(\)/);
   assert.match(myReset, /where referenced_table_schema = database\(\)/);
-  assert.match(myReset, /-replace '\\\\', '\\\\'/);
+  // Table names are compared in PowerShell, never put into the SQL (5.1 passes Japanese arguments in the ANSI code page).
+  assert.match(myReset, /referenced_table_name is not null"/);
+  assert.match(myReset, /\$emptiedSet\.Contains\(\$c\[3\]\)/);
 
   // Documentation matches the safer client invocation and operational warnings.
   assert.doesNotMatch(read('templates/migration/design.md'), /Get-Content -Raw reset\.sql \| mysql/);

@@ -3,7 +3,7 @@
 if (-not (Test-DatabaseExists)) { throw "$Db がありません。先に create-old-db.ps1 を実行してください。" }
 if (-not (Test-Mark)) { throw "$Db にキットの印（spec_relay.spec_relay_owner）がないので、何もせずに止めます。先に create-old-db.ps1 を実行してください。" }
 # 初期データのファイルは、空にする前に確かめる（危ない文があれば何も消さない）。
-$seedFiles = Get-Files $Seed
+$seedFiles = @(Get-Files $Seed)
 # 名前と印をデータベースの中で確かめ、印のスキーマと空にしない表を除くすべての表を空にする。
 # 消す処理と同じトランザクションの先頭に置く。外部キーがあると TRUNCATE できないので DELETE を使う。
 # 制約とトリガーは、消す間だけ止め、もともと止まっていたものは止まったままに戻す。
@@ -68,7 +68,7 @@ exec sys.sp_executesql @sql;
 set @sql = '';
 select @sql = @sql + 'alter table ' + quotename(schema_name) + '.' + quotename(table_name) + ' enable trigger all; '
 from #spec_relay_emptied;
-select @sql = @sql + 'disable trigger ' + quotename(tr.name) + ' on ' + quotename(e.schema_name) + '.' + quotename(e.table_name) + '; '
+select @sql = @sql + 'disable trigger ' + quotename(e.schema_name) + '.' + quotename(tr.name) + ' on ' + quotename(e.schema_name) + '.' + quotename(e.table_name) + '; '
 from #spec_relay_disabled_trigger tr join #spec_relay_emptied e on e.object_id = tr.object_id;
 exec sys.sp_executesql @sql;
 '@

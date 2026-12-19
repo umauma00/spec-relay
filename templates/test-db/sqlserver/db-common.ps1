@@ -82,7 +82,9 @@ function Write-KitSqlFile([string]$Sql) {
 # 複数ファイルの間には GO だけの一時ファイルを挟み、前のファイルの末尾に GO が無くてもバッチを分ける。
 # パスにカンマがあると sqlcmd の一覧として読めないので、事前に止める。
 function Invoke-KitSqlFiles([string]$Database, [string[]]$Files) {
-  if (-not $Files -or $Files.Count -eq 0) { return }
+  # Get-Files of an empty list gives nothing, which @(...) + ... turns into a $null element.
+  $Files = @($Files | Where-Object { $_ })
+  if ($Files.Count -eq 0) { return }
   foreach ($f in $Files) {
     if ($f.Contains(',')) { throw "sqlcmd -i のファイルパスにカンマ（,）が含まれているため実行できません: $f（カンマのないパスにしてください）" }
   }

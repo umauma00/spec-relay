@@ -2,6 +2,9 @@
 # テーブルの定義を変えたときは -Recreate を付ける（印のあるデータベースだけを消して作り直す。先にシステムを止める）。
 param([switch]$Recreate)
 . "$PSScriptRoot/db-common.ps1"
+# テーブルの作り方と初期データのファイルは、何かを作る前に確かめる（危ない文があればデータベースを作らない）。
+$ddlFiles = @(Get-Files $Ddl)
+$null = Get-Files $Seed
 $exists = Test-DatabaseExists
 if ($exists -and $Recreate) {
   if (-not (Test-Mark)) { throw "$Db にキットの印がないので、消さずに止めます。" }
@@ -23,7 +26,7 @@ else {
   # MySQL の DDL は暗黙にコミットするので、印はテーブルを作り終えてから入れる。
   # 途中で失敗すれば印のないまま残り、次回は中身のあるデータベースとして止まる（人が消してやり直す）。
   try {
-    foreach ($file in (Get-Files $Ddl)) { Invoke-KitMysqlFile $Db $file }
+    foreach ($file in $ddlFiles) { Invoke-KitMysqlFile $Db $file }
   } catch {
     throw "テーブルの作成に失敗しました。印はまだ入れていないので、直したら $Db を人が消してからもう一度実行してください。$($_.Exception.Message)"
   }
