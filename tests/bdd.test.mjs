@@ -441,6 +441,14 @@ test('a run refuses what it cannot do before starting anything', async () => {
   assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--start', 'a; b']), quietly)).problems.join(), /--start command .*chains commands/);
   assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE']), quietly)).problems.join(), /no feature has the id NOPE/);
   assert.match((await run(root, 'old', parseArgs(['--base', 'https://shop.example.com']), quietly)).problems.join(), /example\.com/);
+  // A stubs.json target on another host needs the same --allow-host as --base, and run passes it on.
+  fs.writeFileSync(path.join(root, 'tests/bdd/stubs.json'), JSON.stringify({ zip: { kind: 'http', port: 9101, level: 1, target: 'https://zip.test.example.jp/' } }));
+  const away = await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE']), quietly);
+  assert.match(away.problems.join('\n'), /zip: "target" https:\/\/zip\.test\.example\.jp\/ is not this machine.*--allow-host zip\.test\.example\.jp/);
+  const named = await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE', '--allow-host', 'zip.test.example.jp']), quietly);
+  assert.doesNotMatch(named.problems.join('\n'), /is not this machine/);
+  assert.match(named.problems.join('\n'), /no feature has the id NOPE/);
+  fs.rmSync(path.join(root, 'tests/bdd/stubs.json'));
   const blocked = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), quietly);
   assert.equal(blocked.code, 1);
   assert.match(blocked.problems.join(), /not agreed yet/);
@@ -506,8 +514,20 @@ test('what reviewers read about a rule is part of each scenario, and shows when 
   assert.notEqual(after[1], before[1]);
   fakeRun(root, 'old');
   const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
+  // The page is self-contained and says so: nothing may be loaded or sent out.
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
   assert.match(html, /<span>前<\/span> {2}取り寄せ品は在庫を見ない。/);
   assert.match(html, /<span>今<\/span> {2}取り寄せ品も在庫を見る。/);
+});
+
+test('the compare page carries the same self-contained CSP policy', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  fakeRun(root, 'new');
+  const compared = renderCompare(root, 'ORD', { out: 'compare.html' });
+  assert.equal(compared.code, 0, compared.problems?.join('\n'));
+  const html = fs.readFileSync(compared.file, 'utf8');
+  assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
 });
 
 test('answers pasted into a mail saved as HTML or quoted-printable still come in; ids that differ only in case are one id', () => {
@@ -1199,6 +1219,7 @@ test('scenarios run on the old system, go through the review page and then judge
   // 5. The old and the new side by side: the same screens, requests and data; the last screens in the page.
   const compared = renderCompare(root, 'ORD');
   assert.equal(compared.code, 0, compared.problems?.join('\n'));
+  assert.match(fs.readFileSync(compared.file, 'utf8'), /<meta http-equiv="Content-Security-Policy" content="default-src 'none';/);
   assert.equal(compared.differing, 0, differenceLines(compared.compared).join('\n'));
   const viewer = await chromium.launch(process.env.SPEC_RELAY_E2E_EXECUTABLE ? { executablePath: process.env.SPEC_RELAY_E2E_EXECUTABLE } : { channel });
   try {

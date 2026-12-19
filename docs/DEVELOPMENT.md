@@ -10,7 +10,8 @@ plugin.json                     プラグイン定義（Agent Plugins 1.0）
 com.github.copilot/agents/      オーケストレーター・解析担当・照合担当・レビュー担当・実装担当
 com.github.copilot/hooks/       実行前に保護されたファイルへの書き込みを拒否するフック（既定は無効）
 com.github.copilot/extensions/  canvas（人に聞く質問 Q・D・R と進み具合。SDK に触れるのはここだけ）
-skills/spec-relay/SKILL.md      オーケストレーターの手順
+skills/spec-relay/SKILL.md      オーケストレーターの手順のコア（共通の決まりと、工程ごとの references/ への振り分け）
+skills/spec-relay/references/   工程ごとの手順（0〜7、質問、並行作業、モデル、レビュー、教訓と再開）
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
@@ -47,5 +48,5 @@ npm test
 
 ## 版を上げるとき
 
-- キットの版は `package.json`・`plugin.json`・`.github/plugin/marketplace.json` の3か所です（テストが一致を確かめます）。利用者に影響する変更は [UPGRADING.md](UPGRADING.md) の先頭に節を足します。
+- キットの版は `package.json`・`plugin.json`・`.github/plugin/marketplace.json` の3か所と、`README.md` の状態表記（`> **状態：<版>**`）です（テストが一致を確かめます）。利用者に影響する変更は [UPGRADING.md](UPGRADING.md) の先頭に節を足します。
 - playwright-bdd や Playwright の版を上げるときは、`templates/bdd/package.json` を変えて、そのフォルダーで `npm install --package-lock-only --ignore-scripts` を実行し、README のライセンスの内訳も確かめ直します（テストが確かめます）。移行中のリポジトリでは、版を変えるとテストの固定が変わり、それまでの実行の記録と合意が「テストが変わった」になります。

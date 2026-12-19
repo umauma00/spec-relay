@@ -5,6 +5,10 @@ import { killTree, track, windowsScript } from './run.mjs';
 
 const LOCAL = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|::1)$/i;
 
+// This machine, by name or loopback address (outside.mjs checks its targets
+// the same way: another host only when the person named it with --allow-host).
+export const isLocalHost = (hostname) => LOCAL.test(String(hostname ?? ''));
+
 // The base URL of a system, or { problem }. Requests can change data, so the
 // host is this machine unless the person named it.
 export function baseUrl(text, allow = []) {
@@ -13,7 +17,7 @@ export function baseUrl(text, allow = []) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return { problem: `--base ${text} is not an http or https URL` };
   if (url.username || url.password) return { problem: '--base holds a user name or password; a step signs in with secret(NAME) from support.mjs instead' };
   if (url.search || url.hash) return { problem: `--base ${text} has a query or a fragment; give the address the paths start from` };
-  if (!LOCAL.test(url.hostname) && !allow.includes(url.hostname.toLowerCase())) {
+  if (!isLocalHost(url.hostname) && !allow.includes(url.hostname.toLowerCase())) {
     return { problem: `--base ${text} is not this machine. Requests can change data, so a system on another host must be one the person named as a test system: after they did, add --allow-host ${url.hostname}` };
   }
   return { url };
