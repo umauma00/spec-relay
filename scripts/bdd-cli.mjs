@@ -120,10 +120,11 @@ export async function main(argv) {
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
     console.log(`old system: ${r.oldSystem}${r.oldSystem === 'unknown' ? ' (ask the person whether a test copy can run; setup.mjs --old-system)' : r.oldSystem === 'none' ? ' (every scenario is @元で未確認; agreed on reading only)' : ''}`);
-    for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : 'not approved'}`);
+    for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : a.broken ? 'seal broken (not trusted)' : 'not approved'}`);
     if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
     for (const x of r.rows) console.log(x.written ? `${x.id}  ${x.name}  scenarios ${x.scenarios} | old ${x.old} | answered ${x.answered} | agreed ${x.agreed} | new ${x.new} | next: ${x.next}${x.planned ? '' : ' (not in plan.md)'}` : `${x.id}  ${x.name}  | next: ${x.next}`);
     if (r.waiting.questions.length) console.log(`Questions waiting for the person: ${r.waiting.questions.join(', ')}${r.waiting.withoutRecommendation ? ` (${r.waiting.withoutRecommendation} without a recommendation)` : ''}; ask them together (the canvas's questions page, or one list in the chat)`);
+    if (r.records.legacy.length) console.log(`Note: ${r.records.legacy.length} record(s) predate record seals and are accepted as they are, so a change to them would not be seen: ${r.records.legacy.slice(0, 8).join(', ')}${r.records.legacy.length > 8 ? ', …' : ''}. The next command that writes a record seals what it writes (docs/SAFEGUARDS.md).`);
     if (r.next) console.log(`Next: ${r.next}`);
     return r.problems.length ? 1 : 0;
   }

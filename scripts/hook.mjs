@@ -17,8 +17,12 @@
 //     reopen sets the agreement aside first, and the reviewers are asked again);
 //   - a subagent's run of bdd.mjs approve, import, agree or reopen, which record
 //     the person's decisions, and shell commands that write those records.
-// Shell commands that write files some other way are not parsed; the hashes in
-// the agreement and the run records still catch a changed scenario or test.
+// Shell commands that write files some other way are not parsed. What they
+// cannot do quietly is change a record the kit wrote: every record carries a
+// seal (scripts/bdd-model.mjs), and status, check and finish name a record
+// whose seal no longer matches instead of trusting it. That is evidence, not
+// a boundary: a writer who recomputes the seal, or deletes it so the record
+// looks like one from before seals, is not caught here (docs/SAFEGUARDS.md).
 //
 // A deny is printed as {"permissionDecision":"deny",...}; anything else prints
 // nothing. The script always exits 0, and hooks.json exits 0 when node itself is

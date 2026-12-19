@@ -87,6 +87,12 @@
 //        the survey and the design, every feature of plan.md (and any other
 //        feature file) and how far it is, and what comes next
 //
+// Every record these commands write (approvals, runs, answers, agreements,
+// the page locks, finish) carries a seal (`sealed`): a record changed after
+// the kit wrote it is named by status, check and finish instead of trusted,
+// and the commands that would decide on it refuse. Records from before seals
+// are accepted as they are and named by status. See scripts/bdd-model.mjs.
+//
 // Exits 0 when the command succeeded, 1 when it ran and the answer is no
 // (a failed scenario, an agreement not reached), 2 on bad usage.
 import fs from 'node:fs';
@@ -99,8 +105,8 @@ import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
 import { invokedDirectly, posix } from './util.mjs';
 import { QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, loadRunningQuestions, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
 import {
-  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
-  gherkinLib, lockChanges, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, reviewDir, reviewedLocks, safeName, sha, testsLock,
+  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
+  gherkinLib, lockChanges, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 
 // Running the scenarios lives in bdd-run.mjs; re-exported for the tests and
@@ -217,7 +223,7 @@ export function importAnswers(root, files, { out = console.log } = {}) {
     const dir = path.join(reviewDir(root, feature.id), 'answers');
     fs.mkdirSync(dir, { recursive: true });
     const name = `${String(a.exportedAt ?? now()).replace(/[^0-9]/g, '').slice(0, 14)}-${safeName(a.reviewer.trim())}-${sha(JSON.stringify(a), 6)}.json`;
-    fs.writeFileSync(path.join(dir, name), `${JSON.stringify({ ...a, reviewer: a.reviewer.trim(), answers: valid, importedAt: now() }, null, 2)}\n`);
+    fs.writeFileSync(path.join(dir, name), `${JSON.stringify(sealRecord({ ...a, reviewer: a.reviewer.trim(), answers: valid, importedAt: now() }), null, 2)}\n`);
     const current = valid.filter((x) => feature.scenarios.find((s) => s.id === x.id).hash === x.hash).length;
     out(`${feature.id}: ${a.reviewer.trim()} — ${valid.length} answer(s)${valid.length - current ? `, ${valid.length - current} to an earlier text of the scenario` : ''}${a.missing ? `; 書かれていない動き: ${a.missing.replace(/\s+/g, ' ').slice(0, 200)}` : ''}`);
     for (const x of valid.filter((y) => y.choice !== 'keep')) out(`  ${x.id}: ${CHOICES[x.choice]}${x.comment ? ` — ${x.comment}` : ''}`);
@@ -225,7 +231,12 @@ export function importAnswers(root, files, { out = console.log } = {}) {
   return { code: fails.length ? 1 : 0, problems: fails };
 }
 
-const pageLock = (root, id, lock) => { try { return JSON.parse(fs.readFileSync(pageLockFile(root, id, lock), 'utf8')).lockFiles ?? null; } catch { return null; } };
+const pageLock = (root, id, lock) => {
+  try {
+    const record = JSON.parse(fs.readFileSync(pageLockFile(root, id, lock), 'utf8'));
+    return recordSeal(record) === 'broken' ? null : record.lockFiles ?? null;
+  } catch { return null; }
+};
 
 export function agree(root, id, { out = console.log, testsChangedAfterReview = false } = {}) {
   const lib = gherkinLib(root);
@@ -236,15 +247,20 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
   const answers = readAnswers(root, id);
   const lock = testsLock(root, feature);
   const blocked = agreementProblems(root, feature, { answers, lock, acceptTestChanges: testsChangedAfterReview });
+  // The page records, the answers and the old run (with its screenshots) all
+  // decide the agreement: a changed or unreadable one stops it.
+  for (const p of recordState(root, id).problems) {
+    if ((p.includes('/pages/') || p.includes('/answers/') || p.includes(`${RUNS_DIR}/old/`)) && !blocked.includes(p)) blocked.push(p);
+  }
   if (blocked.length) return { code: 1, problems: blocked };
   const state = answerState(feature, answers);
   const reviewers = [...new Set(Object.values(state).flatMap((s) => s.current.map((a) => a.reviewer)))].sort();
   const reviewed = reviewedLocks(state);
   const changed = [...new Set(reviewed.filter((l) => l !== lock.hash).flatMap((l) => { const files = pageLock(root, id, l); return files ? lockChanges(files, lock.files) : ['(unknown: the page record is missing)']; }))].sort();
-  const agreed = {
+  const agreed = sealRecord({
     kind: 'spec-relay-agreed', feature: id, at: now(), reviewers, scenarios: Object.fromEntries(feature.scenarios.map((s) => [s.id, s.hash])), lock: lock.hash, lockFiles: lock.files,
     reviewedLocks: reviewed, ...(changed.length ? { testsChangedAfterReview: changed } : {}),
-  };
+  });
   fs.mkdirSync(reviewDir(root, id), { recursive: true });
   fs.writeFileSync(agreedFile(root, id), `${JSON.stringify(agreed, null, 2)}\n`);
   out(`${id}: agreed (${feature.scenarios.length} scenario(s); ${reviewers.join(', ')}).${changed.length ? ` Recorded: tests/bdd/ changed after the review (${changed.join(', ')}).` : ''} The new system may now be run against it.`);
@@ -254,6 +270,9 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
 // Whether a feature is done: { done, problems, notices }.
 export function check(root, feature, lock = testsLock(root, feature)) {
   const problems = newRunProblems(root, feature, lock);
+  // Every record of the feature (the new run and its screenshots, the answers,
+  // the page records): one changed after the kit wrote it is not done.
+  for (const p of recordState(root, feature.id).problems) if (!problems.includes(p)) problems.push(p);
   const notices = [];
   const run = readRun(root, 'new', feature.id);
   if (!run) problems.push(`${feature.id}: not run on the new system yet`);
@@ -294,7 +313,11 @@ export function gaps(root, feature) {
     for (const s of feature.scenarios) if (!excludedOn(s, 'old')) problems.push(`${s.id}: the old system cannot run (migration/kit.json oldSystem: none), so it needs ${TAG.unverified} (or ${TAG.change} or ${TAG.manual})`);
     return { entries: (planned?.entries ?? []).map((entry) => ({ entry, reached: false, manual: true })), unchecked: [], problems, notes: ['the old system cannot run: entry points and empty 結果 steps cannot be measured; the checker and the business review are all there is'] };
   }
-  return findGaps(feature, readRun(root, 'old', feature.id), planned?.entries ?? [], readOutside(root, path.join(root, BDD_DIR)).deps);
+  const oldRun = readRun(root, 'old', feature.id);
+  const g = findGaps(feature, oldRun, planned?.entries ?? [], readOutside(root, path.join(root, BDD_DIR)).deps);
+  const problem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
+  if (problem) g.problems.push(problem);
+  return g;
 }
 
 // The old DDL against the new schema, by name: { code, problems, allowed }.
@@ -352,7 +375,7 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     // system at all has no old run to look in.
     // A feature with nothing to run on the old system has no old run to look in.
     const nothingOld = f.scenarios.every((s) => excludedOn(s, 'old'));
-    for (const p of gaps(root, f).problems) if (!(nothingOld && p.startsWith(`${f.id}: no run on the old system`))) problems.push(`gaps: ${p}`);
+    for (const p of gaps(root, f).problems) if (!(nothingOld && p.startsWith(`${f.id}: no run on the old system`)) && !problems.includes(p)) problems.push(`gaps: ${p}`);
     rows.push({ f, run: nwRun?.run ?? null, passed, onNew: onNew.length, differences, open: Object.keys(nwRun?.open ?? {}) });
   }
   // One run for all: a feature built later must not have broken an earlier one.
@@ -387,6 +410,10 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     const m = text.match(/^##\s*決めたこと\s*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
     return m ? m[1].replace(/<!--[\s\S]*?-->/g, '').trim() : '';
   })();
+  // The same broken record is named by status and by check; say it once.
+  const unique = [...new Set(problems)];
+  problems.length = 0;
+  problems.push(...unique);
   const ok = problems.length === 0;
   const md = [
     '# 移行の仕上げ',
@@ -436,6 +463,11 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
       const rows = signIns;
       return rows.length ? ['## テストのためのログインの差し替え', '', 'design.md「ログインの扱い」のとおりです。テストのときだけの差し替えが、本番で無効になっていることを人が確かめてください。', '', '| 利用者（役割） | 元でのログイン | 新でのログイン | 環境変数 | 本番での無効化 |', '|---|---|---|---|---|', ...rows.map((r) => `| ${r.slice(0, 5).join(' | ')} |`), ''] : [];
     })(),
+    ...(() => {
+      // This finish seals its own record, so the previous finish.json is not listed.
+      const legacy = st.records.legacy.filter((x) => x !== FINISH_RECORD);
+      return legacy.length ? ['## 封印のない記録', '', '次の記録は、記録に封印（書き換えの検知）が付く前の版が書いたものです。そのまま受け付けていますが、書き換えられていても分かりません。心配なら、元のシステムでの実行・レビュー・合意をやり直すか、git の履歴と見比べてください。', '', ...legacy.map((x) => `- ${x}`), ''] : [];
+    })(),
     '## 決めたこと（plan.md）',
     '',
     decided || 'なし',
@@ -444,7 +476,7 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const file = path.join(root, FINISH_REPORT);
   fs.writeFileSync(file, md);
   fs.mkdirSync(path.dirname(path.join(root, FINISH_RECORD)), { recursive: true });
-  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify({ kind: 'spec-relay-finish', at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }, null, 2)}\n`);
+  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord({ kind: 'spec-relay-finish', at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }), null, 2)}\n`);
   return { code: ok ? 0 : 1, problems, file };
 }
 
@@ -940,7 +972,12 @@ const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
   if (t === null) return [rel, null];
   return [rel, sha(rel === PLAN ? JSON.stringify(tableRows(t, /機能|features/i)) : t)];
 }));
-export const readApprovals = (root) => { try { return JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8')); } catch { return {}; } };
+export const readApprovals = (root) => {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(root, APPROVALS), 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch { return {}; }
+};
 
 // The tests run on databases the kit made for them, never on a shared one: design.md 「テスト用のデータベース」
 // names, for each system, a database whose name ends with _spec_relay (or says it uses none).
@@ -1051,10 +1088,18 @@ const LEGACY = 'before 0.99.0';
 const isKitTemplate = (root, rel) => {
   try { return readFile(root, rel) === fs.readFileSync(path.join(KIT, 'templates', 'migration', rel.replace(/^migration\//, '')), 'utf8').replace(/\r\n/g, '\n'); } catch { return false; }
 };
-// Whether an approval still holds: { approved, changed: [files changed since] }.
+// Whether an approval still holds: { approved, changed: [files changed since], broken? }.
+// An approvals.json changed after the kit wrote it (its seal does not match,
+// or it is unreadable / not an object) approves nothing; status names the file.
 export function approvalState(root, step) {
-  const a = readApprovals(root)[step];
-  if (!a) return { approved: false, changed: [] };
+  const file = path.join(root, APPROVALS);
+  if (!fs.existsSync(file)) return { approved: false, changed: [] };
+  let all;
+  try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { approved: false, changed: [], broken: true }; }
+  const seal = recordSeal(all);
+  if (seal === null || seal === 'broken') return { approved: false, changed: [], broken: true };
+  const a = all[step];
+  if (!a || typeof a !== 'object' || Array.isArray(a) || !a.files || typeof a.files !== 'object' || Array.isArray(a.files)) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
   // A file a later kit's setup added, still its template (runtime.md after 0.99.0), changes nothing that was approved.
   const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
@@ -1064,13 +1109,17 @@ export function approvalState(root, step) {
 export function approve(root, step, { out = console.log } = {}) {
   if (!Object.hasOwn(STEP_FILES, String(step))) return { code: 2, problems: ['approve survey or approve design'] };
   const problems = approvalProblems(root, step);
+  // Approving keeps the other step's approval from the same file, so a file
+  // changed after the kit wrote it is put back first, never sealed as it is.
+  const broken = recordState(root).problems.find((p) => p.startsWith(`${APPROVALS} `));
+  if (broken) problems.push(broken);
   if (problems.length) return { code: 1, problems };
   const all = readApprovals(root);
   // first: the kit that approved it first (an approval from before 0.99.0 recorded no kit), kept on every approval after.
   const prior = all[step];
   all[step] = { at: now(), kit: kitVersion(), first: prior ? prior.first ?? prior.kit ?? LEGACY : kitVersion(), files: filesHash(root, STEP_FILES[step](root)) };
   fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
-  fs.writeFileSync(path.join(root, APPROVALS), `${JSON.stringify(all, null, 2)}\n`);
+  fs.writeFileSync(path.join(root, APPROVALS), `${JSON.stringify(sealRecord(all), null, 2)}\n`);
   out(`${step}: approved (${Object.keys(all[step].files).length} file(s)). A later change to them shows in bdd.mjs status; approve again after the person has read it.`);
   return { code: 0 };
 }
@@ -1093,6 +1142,11 @@ export function status(root) {
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
   const globalLock = lib.problem ? null : testsLock(root);
   if (globalLock) problems.push(...globalLock.problems);
+  // The records as they are on disk: one changed after the kit wrote it is a
+  // problem here and everywhere it would decide; one from before seals is
+  // named in `records.legacy` and accepted as it is.
+  const records = recordState(root);
+  problems.push(...records.problems);
   const plan = readPlan(root);
   const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
   const row = (f, planned) => {
@@ -1105,7 +1159,12 @@ export function status(root) {
     const onOld = f.scenarios.filter((s) => !excludedOn(s, 'old'));
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
     const passed = (run, list) => list.filter((s) => run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed' && (!lock || run.lock === lock.hash)).length;
-    const agreedNow = Boolean(agreed) && f.scenarios.every((s) => agreed.scenarios?.[s.id] === s.hash) && Object.keys(agreed.scenarios ?? {}).length === f.scenarios.length;
+    const agreedExists = fs.existsSync(agreedFile(root, f.id));
+    const agreedSeal = agreedExists ? recordSeal(agreed) : null;
+    const agreedBroken = agreedExists && agreedSeal !== 'sealed' && agreedSeal !== 'legacy';
+    const agreedObj = !agreedBroken && agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
+    const agreedScenarios = agreedObj?.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : null;
+    const agreedNow = Boolean(agreedScenarios) && f.scenarios.every((s) => agreedScenarios[s.id] === s.hash) && Object.keys(agreedScenarios).length === f.scenarios.length;
     const done = Boolean(lock && check(root, f, lock).done);
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
@@ -1116,7 +1175,7 @@ export function status(root) {
     return {
       id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length,
       old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
-      agreed: agreedNow ? 'yes' : agreed ? 'changed since' : 'no',
+      agreed: agreedNow ? 'yes' : agreedBroken ? 'seal broken' : agreed ? 'changed since' : 'no',
       new: nw ? `${passed(nw, onNew)}/${onNew.length}` : '-', done, next,
     };
   };
@@ -1134,7 +1193,7 @@ export function status(root) {
     let fin = null;
     try { fin = JSON.parse(fs.readFileSync(path.join(root, FINISH_RECORD), 'utf8')); } catch { /* not finished */ }
     const runs = new Set(rows.map((r) => readRun(root, 'new', r.id)?.run ?? null));
-    next = fin?.ok && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
+    next = fin?.ok && recordSeal(fin) !== 'broken' && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
   }
   // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
   // Each is checked before it is shown: a recommendation with its reason and source, the rule, what was searched.
@@ -1156,7 +1215,7 @@ export function status(root) {
     if (unsearched.length) problems.push(`${where} without a real ${json ? '"searched"' : '「- **探したこと**：」'}: ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the survey and the runs before asking`);
   }
   const waiting = { questions: waitingList.map((q) => (typeof q.id === 'string' && q.id ? q.id : null) ?? q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
-  return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting };
+  return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
 }
 
 // Re-exported through a dynamic import to avoid a static cycle with bdd-cli.mjs.

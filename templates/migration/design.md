@@ -12,7 +12,7 @@
 
 ## 元のシステムの動かし方
 
-<!-- 起動と戻すコマンドは、それぞれ PowerShell の1つのコマンドにします。`;`・`|`・`&&`・`<`、`powershell -c`・`cmd /c` はキットが断ります。手順が複数あるときや SQL ファイルを流し込むときはスクリプトにし、それを呼びます（元：migration/scripts/ に置く。例：`& ./migration/scripts/reset-old.ps1`。新：移行先のフォルダーに置く）。スクリプトの中では、SQL ファイルは `Get-Content -Raw reset.sql | mysql ...` のように流し込みます（`<` は PowerShell にありません）。 -->
+<!-- 起動と戻すコマンドは、それぞれ PowerShell の1つのコマンドにします。`;`・`|`・`&&`・`<`、`powershell -c`・`cmd /c` はキットが断ります。手順が複数あるときや SQL ファイルを流し込むときはスクリプトにし、それを呼びます（元：migration/scripts/ に置く。例：`& ./migration/scripts/reset-old.ps1`。新：移行先のフォルダーに置く）。スクリプトの中では、PowerShell のパイプを通さず、クライアントのファイル読み込み（`psql -f reset.sql`・`sqlcmd -i reset.sql`）や `Start-Process -RedirectStandardInput`（`mysql` など）でファイルから直接読ませます（`<` は PowerShell に無く、パイプは日本語を `?` に変えることがあります）。 -->
 
 | 項目 | 値 |
 |---|---|

@@ -14,7 +14,7 @@ import { OLD_SYSTEM, readConfig } from './config.mjs';
 import { posix } from './util.mjs';
 import {
   BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, gherkinLib, lockChanges, openFiles,
-  readAgreed, readFeatures, readRun, runFile, runImages, tagFilter, testsLock,
+  readAgreed, readFeatures, readRun, recordState, runFile, runImages, safeName, sealRecord, shaBytes, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,21 +60,32 @@ export const OLD_SYSTEM_JA = { runs: '動かせる', partly: '一部だけ動か
 // What keeps a feature from running on the new system: [] when it may run.
 export function newRunProblems(root, feature, lock) {
   const problems = [];
+  const agreedRel = `migration/review/${safeName(feature.id)}/agreed.json`;
+  const oldRel = `${RUNS_DIR}/old/${safeName(feature.id)}.json`;
+  const oldPrefix = `${RUNS_DIR}/old/`;
+  // Records changed after the kit wrote them (seals, screenshot hashes, or
+  // unreadable/non-object JSON) judge nothing: pull agreed.json and runs/old/
+  // problems directly from recordState.
+  const relevant = recordState(root, feature.id).problems.filter((p) => p.startsWith(`${agreedRel} `) || p.startsWith(oldPrefix));
   const agreed = readAgreed(root, feature.id);
-  if (!agreed) return [`${feature.id}: not agreed yet (bdd.mjs agree ${feature.id})`];
+  const agreedObj = agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
+  if (!agreedObj) return relevant.length ? relevant : [`${feature.id}: not agreed yet (bdd.mjs agree ${feature.id})`];
+  problems.push(...relevant);
+  const agreedScenarios = agreedObj.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : {};
   for (const s of feature.scenarios) {
-    if (agreed.scenarios?.[s.id] === undefined) problems.push(`${s.id}: added after the agreement; ask the reviewers about it first`);
-    else if (agreed.scenarios[s.id] !== s.hash) problems.push(`${s.id}: changed after the agreement; ask the reviewers about it again`);
+    if (agreedScenarios[s.id] === undefined) problems.push(`${s.id}: added after the agreement; ask the reviewers about it first`);
+    else if (agreedScenarios[s.id] !== s.hash) problems.push(`${s.id}: changed after the agreement; ask the reviewers about it again`);
   }
-  for (const id of Object.keys(agreed.scenarios ?? {})) if (!feature.scenarios.some((s) => s.id === id)) problems.push(`${id}: agreed, but no longer in ${feature.file}`);
+  for (const id of Object.keys(agreedScenarios)) if (!feature.scenarios.some((s) => s.id === id)) problems.push(`${id}: agreed, but no longer in ${feature.file}`);
   const old = readRun(root, 'old', feature.id);
+  const oldObj = old && typeof old === 'object' && !Array.isArray(old) ? old : null;
   // A feature whose scenarios all stay off the old system has nothing to run there.
-  if (!old) { if (feature.scenarios.some((s) => !excludedOn(s, 'old'))) problems.push(`${feature.id}: no run on the old system`); }
+  if (!oldObj) { if (!problems.some((p) => p.startsWith(`${oldRel} `)) && feature.scenarios.some((s) => !excludedOn(s, 'old'))) problems.push(`${feature.id}: no run on the old system`); }
   else {
-    if (old.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the last run on the old system (${lockChanges(old.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`);
+    if (oldObj.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the last run on the old system (${lockChanges(oldObj.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`);
     for (const s of feature.scenarios) {
       if (excludedOn(s, 'old')) continue;
-      const r = old.scenarios?.[s.id];
+      const r = oldObj.scenarios?.[s.id];
       if (!r || r.hash !== s.hash || r.status !== 'passed') problems.push(`${s.id}: did not pass on the old system as it is now`);
     }
   }
@@ -239,7 +250,11 @@ function record(root, side, feature, records, { evidenceDir, base, lock, runId }
     const status = pickles.every((p) => p.status === 'passed') ? 'passed' : pickles.some((p) => p.status === 'not-run') && !pickles.some((p) => p.status === 'failed' || p.status === 'timedOut') ? 'not-run' : 'failed';
     scenarios[s.id] = { name: s.name, hash: s.hash, status, pickles };
   }
-  const result = { kind: 'spec-relay-bdd-run', side, feature: feature.id, at: now(), run: runId, base, kit: kitVersion(), lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open: openFiles(root) } : {}), scenarios };
+  // The screenshots kept beside the record, by hash, so a changed or missing
+  // one is named later (recordState); the record itself is sealed.
+  const kept = {};
+  try { for (const name of fs.readdirSync(images).sort()) kept[name] = shaBytes(fs.readFileSync(path.join(images, name))); } catch { /* no screenshots */ }
+  const result = sealRecord({ kind: 'spec-relay-bdd-run', side, feature: feature.id, at: now(), run: runId, base, kit: kitVersion(), lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open: openFiles(root) } : {}), images: kept, scenarios });
   fs.mkdirSync(path.dirname(runFile(root, side, feature.id)), { recursive: true });
   fs.writeFileSync(runFile(root, side, feature.id), `${JSON.stringify(result, null, 2)}\n`);
   return result;
