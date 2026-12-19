@@ -66,11 +66,14 @@ test('questions migrate: the structured fields move into JSON as enums, question
 test('questions.json is the record: status, finish and the canvas read it, not the view', () => {
   const root = repo();
   migrateQuestions(root);
-  // Editing the view alone changes nothing.
+  assert.doesNotMatch(status(root).problems.join('\n'), /differs from/, 'the view just made matches the record');
+  // Editing the view alone changes nothing, and status and finish say the view no longer matches.
   write(root, 'migration/questions.md', '# 進行中の質問\n\n## 進行中の質問\n');
   let st = status(root);
   assert.deepEqual(st.waiting, { questions: ['R1'], withoutRecommendation: 0 });
   assert.doesNotMatch(st.problems.join('\n'), /進行中の質問/);
+  assert.match(st.problems.join('\n'), /questions\.md differs from migration\/questions\.json.*questions sync/);
+  assert.match(finish(root).problems.join('\n'), /questions\.md differs from/);
   assert.match(finish(root).problems.join('\n'), /questions\.json 「進行中の質問」 not answered yet: R1/);
   assert.deepEqual(canvasQuestions(root).map((q) => [q.heading, q.open]), [['R1 シナリオ：帳票の印刷', true], ['R2 そのほか：切り替えの日', false]]);
   // The canvas tells the orchestrator to write the answer into the JSON.
@@ -199,6 +202,11 @@ test('questions migrate: title leading "s" is kept, heading IDs require boundari
   assert.equal(migrateQuestions(withTplAndExample).code, 0);
   assert.deepEqual(readJson(withTplAndExample).questions, []);
 
+  // A repository set up from an earlier template has the kit's older comment: it migrates too.
+  const olderTemplate = repo(`# 進行中の質問\n\n<!-- spec-relay: 機能を作っている間に出た質問（以前のテンプレートの文言） -->\n\n## 進行中の質問\n\n${MD.split('## 進行中の質問\n\n')[1]}`);
+  assert.equal(migrateQuestions(olderTemplate).code, 0, 'an older kit comment is not a loss');
+  assert.deepEqual(readJson(olderTemplate).questions.map((q) => q.id), ['R1', 'R2']);
+
   // Duplicate IDs (including R1 vs R01) and R0 abort without writing either file.
   for (const [label, md, re] of [
     ['dup R1', `${MD}\n### R1 シナリオ：重複\n\n- **分類**：シナリオ\n- **質問**：q\n- **根拠**：\`a.php\`\n- **推奨**：@手動\n- **理由**：決まり 通らない1：r\n- **探したこと**：\`a\`\n- **答え**：（未回答）\n`, /duplicate|twice/],
@@ -208,6 +216,8 @@ test('questions migrate: title leading "s" is kept, heading IDs require boundari
     ['extra section', `${MD}\n## メモ\n\n残したい内容\n`, /section "## メモ"/],
     ['custom HTML comment', `<!-- 個別メモ -->\n${MD}`, /HTML comment/],
     ['extra prose', `${MD}\n追記テキスト\n`, /extra content/],
+    ['field twice', MD.replace('- **推奨**：@手動', '- **推奨**：@手動\n- **推奨**：@元で未確認'), /「推奨」 appears twice/],
+    ['nested list', MD.replace('- **根拠**：`migration/runs/old/ORD.json`', '- **根拠**：次の2つ\n  - `a.php`\n  - `b.php`'), /nested list, code block or table/],
   ]) {
     const r = repo(md);
     const res = migrateQuestions(r);

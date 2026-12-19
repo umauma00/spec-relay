@@ -950,7 +950,8 @@ function questionsMigrationLossProblems(text) {
   for (const m of normalized.matchAll(/<!--[\s\S]*?-->/g)) {
     withoutComments += normalized.slice(pos, m.index);
     const comment = m[0].trim();
-    if (!TEMPLATE_COMMENTS.has(comment)) {
+    // The kit's own comments, of this template or an earlier one, start with "spec-relay:".
+    if (!TEMPLATE_COMMENTS.has(comment) && !/^<!--\s*spec-relay:/.test(comment)) {
       problems.push(`${QUESTIONS}: HTML comment would be lost by migration: ${comment.replace(/\s+/g, ' ').slice(0, 60)}`);
     }
     withoutComments += '\n'.repeat((m[0].match(/\n/g) ?? []).length);
@@ -967,6 +968,7 @@ function questionsMigrationLossProblems(text) {
   let inExample = false;
   let inQuestion = false;
   let inKnownField = false;
+  let seenFields = new Set();
   lines.forEach((line, idx) => {
     const lineNo = idx + 1;
     const trimmed = line.trim();
@@ -1003,6 +1005,7 @@ function questionsMigrationLossProblems(text) {
       return;
     }
     if (/^###[ \t]*(?!#)(.+)$/.test(line)) {
+      seenFields = new Set();
       inQuestion = true;
       inExample = /[（(]例[)）]/.test(line);
       inKnownField = false;
@@ -1024,7 +1027,11 @@ function questionsMigrationLossProblems(text) {
       if (!QUESTION_FIELDS.has(name)) {
         problems.push(`${QUESTIONS}:${lineNo}: bullet "${name}" is not one of the 7 migrated fields (${[...QUESTION_FIELDS].join('、')}) and would be lost`);
         inKnownField = false;
+      } else if (seenFields.has(name)) {
+        problems.push(`${QUESTIONS}:${lineNo}: 「${name}」 appears twice in this question; only one would be migrated (keep one)`);
+        inKnownField = false;
       } else {
+        seenFields.add(name);
         inKnownField = true;
       }
       return;
@@ -1041,6 +1048,8 @@ function questionsMigrationLossProblems(text) {
     }
     if (!inKnownField) {
       problems.push(`${QUESTIONS}:${lineNo}: extra indented content outside the 7 question fields would be lost by migration: ${trimmed.slice(0, 60)}`);
+    } else if (/^(?:[-*+][ \t]|\d+[.)][ \t]|```|~~~|\|)/.test(trimmed)) {
+      problems.push(`${QUESTIONS}:${lineNo}: a nested list, code block or table in a field would be joined into one line by migration: ${trimmed.slice(0, 60)}`);
     }
   });
   return problems;

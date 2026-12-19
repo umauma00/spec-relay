@@ -177,7 +177,14 @@ export function loadRunningQuestions(root, parseMarkdown) {
   if (read.problems.length) return { source: 'json', questions: [], problems: read.problems };
   const problems = validateQuestionsJson(read.data);
   if (problems.length) return { source: 'json', questions: [], problems };
-  return { source: 'json', questions: read.data.questions.map(questionObject), problems: [] };
+  // The view must say what the record says: an answer written only into the
+  // Markdown would otherwise be ignored here and overwritten by the next sync.
+  let view = null;
+  try { view = fs.readFileSync(path.join(root, QUESTIONS_MD), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'); } catch { /* no view yet */ }
+  const drift = view !== null && view.trimEnd() !== renderQuestionsMarkdown(read.data).trimEnd()
+    ? [`${QUESTIONS_MD} differs from ${QUESTIONS_JSON}, which is the record: write the change (an answer, a new question) into ${QUESTIONS_JSON}, then run \`bdd.mjs questions sync\` to make ${QUESTIONS_MD} again`]
+    : [];
+  return { source: 'json', questions: read.data.questions.map(questionObject), problems: drift };
 }
 
 // questions.md as a view of the JSON: the same shape the template asks for,

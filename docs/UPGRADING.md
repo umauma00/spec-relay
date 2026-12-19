@@ -6,10 +6,10 @@
 
 進行中の質問（R1…）の構造化フィールド（番号、分類、推奨の有無、理由が指す決まり、答えたかどうか）を JSON で持てるようにしました。移行は任意で、しなければ今までどおり `migration/questions.md` が正です。
 
-- `bdd.mjs questions migrate` を1回実行すると、`migration/questions.md`「進行中の質問」を読んで `migration/questions.json` を作り、questions.md はその表示（ビュー）に作り直されます。以後は questions.json が正で、質問の追加・推奨・答えは JSON に書き、`bdd.mjs questions sync` で questions.md を作り直します。questions.md を直接直しても、次の sync で上書きされます。
+- `bdd.mjs questions migrate` を1回実行すると、`migration/questions.md`「進行中の質問」を読んで `migration/questions.json` を作り、questions.md はその表示（ビュー）に作り直されます。以後は questions.json が正で、質問の追加・推奨・答えは JSON に書き、`bdd.mjs questions sync` で questions.md を作り直します。questions.md を直接直しても、次の sync で上書きされます（JSON と食い違うと `status` と `finish` が問題として挙げます）。項目の中の改行は、移行で1行にまとめられます。
 - 「推奨なし」は `recommendation.kind: "none"`、決まりは `rule`（`kind: "rule" | "off" | "none"` と番号）、答えたかどうかは `answer.state` という明示的な値で表します。status・finish・canvas は JSON を読み、壊れた JSON（文法エラー、知らないフィールド、enum の誤り）は、黙って古い表示に戻らず、直し方つきのエラーになります。
 - 調査のあとの質問（Q）と設計の質問（D）は今までどおり hearing.md・design.md の Markdown です（承認のハッシュに含まれるため、今回は移していません）。
-- `bdd.mjs questions migrate` は、元の `questions.md` に移行で失われる内容（7項目以外の箇条書き、`## 進行中の質問` 以外のセクション、テンプレート既定以外の HTML コメント、`（例）` 以外の追加要素）や、不正・重複した ID（`R0`・`R01` を含む）がある場合、どちらのファイルも書き換えずにエラー（終了コード 1）で止まります。消える内容を整理してから再実行してください。`questions.md` の書き換えに失敗した場合は、作った `questions.json` を削除して元に戻します。
+- `bdd.mjs questions migrate` は、元の `questions.md` に移行で失われる内容（7項目以外の箇条書き、`## 進行中の質問` 以外のセクション、キットのもの（`spec-relay:` で始まる）以外の HTML コメント、`（例）` 以外の追加要素、1つの質問に2回ある項目、項目の中の入れ子の箇条書き・コードブロック・表）や、不正・重複した ID（`R0`・`R01` を含む）がある場合、どちらのファイルも書き換えずにエラー（終了コード 1）で止まります。消える内容を整理してから再実行してください。`questions.md` の書き換えに失敗した場合は、作った `questions.json` を削除して元に戻します。
 - 導入済みのリポジトリでは、何もしなくてかまいません。移したいときに migrate を実行してください（答え済みの質問もそのまま移ります）。元に戻すときは、先に `bdd.mjs questions sync` を実行して JSON だけに書いた答えを `questions.md` へ反映してから、`migration/questions.json` を削除してください（これで `questions.md` が再び正になります）。
 
 ## 0.98.0 から 0.99.0 へ
