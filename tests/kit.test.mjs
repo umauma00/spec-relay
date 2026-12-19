@@ -25,6 +25,51 @@ test('plugin, marketplace and package versions match', () => {
   }
 });
 
+test('the README states the current version and links every document', () => {
+  // Strip HTML comments so commented-out lines or links cannot satisfy the checks.
+  const readme = read('README.md').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  const version = JSON.parse(read('package.json')).version;
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(readme, new RegExp(`^> \\*\\*状態：${escapedVersion}\\*\\*`, 'm'), `README should state > **状態：${version}** (the version of package.json): edit the 状態 line near the top of README.md when the version goes up`);
+
+  // The agents and the template files the README names must exist, so a renamed one fails here.
+  for (const [, name] of readme.matchAll(/`(spec-relay-(?!marketplace)[a-z-]+)`/g)) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, 'com.github.copilot/agents', `${name}.agent.md`)), `README names the agent ${name}, which com.github.copilot/agents/ does not have`);
+  }
+  for (const [, file] of readme.matchAll(/`(?:migration\/)?((?:survey\/)?[a-z-]+\.md)`/g)) {
+    if (file === 'finish.md') continue; // written by finish, not a template
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, 'templates/migration', file)), `README names migration/${file}, which templates/migration/ does not have`);
+  }
+
+  // Collect repo-relative docs/ targets, handling optional <...>, ./, #anchors and titles.
+  const docsLinks = (text) => {
+    const out = [];
+    for (const m of text.matchAll(/\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)/g)) {
+      const target = (m[1] ?? m[2]).trim().split('#')[0];
+      if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
+      const normalized = path.posix.normalize(target);
+      if (normalized.startsWith('docs/')) out.push(normalized);
+    }
+    return out;
+  };
+  // Walk docs/ recursively and keep regular .md files only.
+  const listDocsMarkdown = (dir, base = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return listDocsMarkdown(full, base);
+    return entry.isFile() && entry.name.endsWith('.md') ? [`docs/${path.relative(base, full).split(path.sep).join('/')}`] : [];
+  });
+
+  const section = readme.match(/^##[ \t]+ドキュメント[ \t]*\n([\s\S]*?)(?=^##[ \t]+|(?![\s\S]))/m);
+  assert.ok(section, 'README should have a ## ドキュメント section');
+  const listed = new Set(docsLinks(section[1]));
+  for (const file of listDocsMarkdown(path.join(KIT_ROOT, 'docs'))) {
+    assert.ok(listed.has(file), `README ## ドキュメント should link ${file}`);
+  }
+  for (const link of new Set(docsLinks(readme))) {
+    assert.ok(fs.existsSync(path.join(KIT_ROOT, link)), `README has broken link ${link}`);
+  }
+});
+
 test('the license is stated the same everywhere, and the README counts the pinned scenario packages as the lockfile does', () => {
   assert.match(read('LICENSE'), /^MIT License\n\nCopyright \(c\) \d{4} /);
   assert.equal(JSON.parse(read('plugin.json')).license, 'MIT');

@@ -47,5 +47,5 @@ npm test
 
 ## 版を上げるとき
 
-- キットの版は `package.json`・`plugin.json`・`.github/plugin/marketplace.json` の3か所です（テストが一致を確かめます）。利用者に影響する変更は [UPGRADING.md](UPGRADING.md) の先頭に節を足します。
+- キットの版は `package.json`・`plugin.json`・`.github/plugin/marketplace.json` の3か所と、`README.md` の状態表記（`> **状態：<版>**`）です（テストが一致を確かめます）。利用者に影響する変更は [UPGRADING.md](UPGRADING.md) の先頭に節を足します。
 - playwright-bdd や Playwright の版を上げるときは、`templates/bdd/package.json` を変えて、そのフォルダーで `npm install --package-lock-only --ignore-scripts` を実行し、README のライセンスの内訳も確かめ直します（テストが確かめます）。移行中のリポジトリでは、版を変えるとテストの固定が変わり、それまでの実行の記録と合意が「テストが変わった」になります。
