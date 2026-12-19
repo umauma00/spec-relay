@@ -9,6 +9,9 @@
 //   migration/review/<feature id>/answers/*.json        the answers the reviewers sent back
 //   migration/review/<feature id>/agreed.json           the scenarios as they were agreed
 //
+// Every such record carries a seal (`sealed`, below), so a record changed
+// after the kit wrote it is named instead of trusted.
+//
 // A feature carries a tag @id:<ID>; each scenario its own @id:<ID>, unique in
 // the whole migration. The hash of a scenario covers everything a reviewer
 // reads: its name, its rule, its tags, and every step of every example as
@@ -35,6 +38,7 @@ const ID = /^@id:(.+)$/;
 const MEANING = new Set([TAG.change, TAG.unverified, TAG.manual]);
 const posix = (p) => p.split(path.sep).join('/');
 export const sha = (text, size = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, size);
+export const shaBytes = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 
 // --- the parser -------------------------------------------------------------------
 
@@ -399,6 +403,107 @@ export function readAnswers(root, id) {
 export const ANSWERS_KIND = 'spec-relay-review-answers';
 export const CHOICES = { keep: 'このままでよい', change: '変えたい', unused: '使っていない', unsure: '分からない' };
 
+// --- seals on the records -------------------------------------------------------------
+//
+// The hook (scripts/hook.mjs) refuses the writes it can recognise, but a shell
+// command can write a file in ways no pattern reads. So every record the kit
+// writes (approvals, runs, answers, agreements, the page locks, finish) carries
+// a seal: the SHA-256 of the record without the seal itself, in a `sealed`
+// field. A record edited afterwards no longer matches its seal, and the
+// commands that decide on it (status, check, agree, run new, review, finish)
+// say so instead of trusting it. A run record also names the hash of each
+// screenshot it kept (`images`), so the evidence is covered too.
+//
+// This is tamper-evidence, not a boundary: the seal is computed from the record
+// alone, so someone who rewrites a record and recomputes its seal (the code is
+// here to read) is not caught, and deleting the seal makes a record look like
+// one from before seals existed. Records from before seals have no `sealed`
+// field and are accepted as they are (status names them), so a migration that
+// was approved with an older kit keeps working; the next command that writes a
+// record seals what it writes. The anchor that does catch a recomputed seal is
+// outside the record: the records committed to git, whose history shows the
+// change. docs/SAFEGUARDS.md says this where the person reads it.
+
+export const sealRecord = (record) => {
+  const { sealed, ...rest } = record;
+  return { ...rest, sealed: sha(JSON.stringify(rest), 64) };
+};
+// 'sealed', 'legacy' (written before seals), 'broken' (changed since), or null.
+export function recordSeal(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
+  if (!('sealed' in record)) return 'legacy';
+  const { sealed, ...rest } = record;
+  return typeof sealed === 'string' && sealed === sha(JSON.stringify(rest), 64) ? 'sealed' : 'broken';
+}
+// The problem for one broken or non-object record, or null. `label` names it as
+// the person would find it (a path, or whose answers they are).
+export const recordProblem = (label, record) => {
+  if (record === null || record === undefined) return null;
+  const seal = recordSeal(record);
+  if (seal === 'broken') return `${label} was changed after the kit wrote it (its seal does not match): records are written only by bdd.mjs, so put it back as it was (git) or make it again with the command that wrote it; do not edit it by hand`;
+  if (seal === null) return `${label} is not a record the kit wrote: put it back as it was (git) or make it again with the command that wrote it`;
+  return null;
+};
+
+const jsonFiles = (dir) => {
+  try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && e.name.endsWith('.json')).map((e) => e.name).sort(); } catch { return []; }
+};
+const folders = (dir) => {
+  try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch { return []; }
+};
+
+// Every record on disk: { problems, legacy: [paths], sealed: count }. With a
+// feature id, only that feature's records (its runs, answers, agreements and
+// page locks, and the screenshots its runs kept); without one, also
+// approvals.json and runs/finish.json. A record file that is not JSON any more
+// is a problem too: it was changed after the kit wrote it, or never was one.
+export function recordState(root, featureId = null) {
+  const problems = [];
+  const legacy = [];
+  let sealed = 0;
+  const checkFile = (rel) => {
+    const file = path.join(root, rel);
+    let record;
+    try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
+      problems.push(`${rel} is not the JSON the kit wrote (it cannot be read): records are written only by bdd.mjs, so put it back as it was (git) or make it again with the command that wrote it`);
+      return null;
+    }
+    const state = recordSeal(record);
+    if (state === 'sealed') sealed += 1;
+    else if (state === 'legacy') legacy.push(rel);
+    else problems.push(recordProblem(rel, record) ?? `${rel} is not a record the kit wrote: put it back as it was (git) or make it again with the command that wrote it`);
+    return record;
+  };
+  const mine = (name) => featureId === null || name.toLowerCase() === safeName(featureId).toLowerCase();
+  if (featureId === null && fs.existsSync(path.join(root, 'migration', 'approvals.json'))) checkFile('migration/approvals.json');
+  for (const side of ['old', 'new']) {
+    for (const name of jsonFiles(path.join(root, RUNS_DIR, side))) {
+      if (!mine(name.replace(/\.json$/, ''))) continue;
+      const record = checkFile(`${RUNS_DIR}/${side}/${name}`);
+      // The screenshots the run kept, by the hash it recorded for each.
+      if (record && record.images && typeof record.images === 'object') {
+        for (const [image, hash] of Object.entries(record.images)) {
+          const rel = `${RUNS_DIR}/${side}/${name.replace(/\.json$/, '')}/${path.basename(image)}`;
+          let bytes = null;
+          try { bytes = fs.readFileSync(path.join(root, rel)); } catch { /* named below */ }
+          if (bytes === null) problems.push(`${rel} is missing: the run record ${RUNS_DIR}/${side}/${name} kept it as evidence; put it back (git) or run the scenarios again`);
+          else if (shaBytes(bytes) !== hash) problems.push(`${rel} was changed after the run kept it (its hash does not match ${RUNS_DIR}/${side}/${name}): put it back as it was (git) or run the scenarios again`);
+        }
+      }
+    }
+  }
+  if (featureId === null && fs.existsSync(path.join(root, RUNS_DIR, 'finish.json'))) checkFile(`${RUNS_DIR}/finish.json`);
+  for (const dir of folders(path.join(root, REVIEW_DIR))) {
+    if (!mine(dir)) continue;
+    for (const name of jsonFiles(path.join(root, REVIEW_DIR, dir))) {
+      if (/^agreed(-\d+)?\.json$/.test(name)) checkFile(`${REVIEW_DIR}/${dir}/${name}`);
+    }
+    for (const name of jsonFiles(path.join(root, REVIEW_DIR, dir, 'answers'))) checkFile(`${REVIEW_DIR}/${dir}/answers/${name}`);
+    for (const name of jsonFiles(path.join(root, REVIEW_DIR, dir, 'pages'))) checkFile(`${REVIEW_DIR}/${dir}/pages/${name}`);
+  }
+  return { problems, legacy, sealed };
+}
+
 // For each scenario of a feature, the latest answer of each reviewer to the
 // scenario as it is now (the same hash), and whether anyone answered an
 // earlier version: { [id]: { current: [{ reviewer, choice, comment, at }], earlier: { text, at } | null } }.
@@ -429,6 +534,14 @@ export const reviewedLocks = (state) => [...new Set(Object.values(state).flatMap
 // that runs on the old system must have passed there as it is now.
 export function agreementProblems(root, feature, { answers = readAnswers(root, feature.id), oldRun = readRun(root, 'old', feature.id), lock = testsLock(root, feature), acceptTestChanges = false } = {}) {
   const problems = [...lock.problems];
+  // The answers and the old run are records: one changed after the kit wrote
+  // it (its seal no longer matches) decides nothing.
+  for (const file of answers) {
+    const problem = recordProblem(`the answers of ${file.reviewer} for ${feature.id} (${REVIEW_DIR}/${safeName(feature.id)}/answers/)`, file);
+    if (problem) problems.push(problem);
+  }
+  const runProblem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
+  if (runProblem) problems.push(runProblem);
   const state = answerState(feature, answers);
   // The reviewers judged what the old system showed with the tests of their
   // page. Tests changed since then (a step that checks less passes the old
