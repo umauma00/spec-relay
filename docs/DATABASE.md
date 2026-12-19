@@ -160,7 +160,7 @@ design.md の書き方の例：
 
 ### まだ実機で確かめていないこと（SQL Server・MySQL）
 
-**SQL Server の例は、追加した時点では実データベースで実行確認していません。** MySQL の例は、Linux の PowerShell 7 と MySQL 8.0 で下の任意実行テストが通ることを確かめました（Windows PowerShell 5.1 と Windows 版の MySQL ではまだです）。 確かめたのは、ファイルの形（BOM、PowerShell 5.1 で使えない構文がないこと、印の確認が空にする処理より前にあること、危ない文の拒否が書かれていること）をテストで見る所までです。検証済みとは書かないでください。MariaDB も未確認です（`mysql` クライアントと `utf8mb4_unicode_ci` は共通でも、動きは確かめていません）。PostgreSQL の例には、実サーバー向けの任意実行テストがあります（下の手順の `SPEC_RELAY_TEST_DB_REAL=1`）。
+**SQL Server の例は、追加した時点では実データベースで実行確認していません。** MySQL の例は、Linux の PowerShell 7 と MySQL 8.0 で下の任意実行テストが通ることを確かめました（Windows PowerShell 5.1 と Windows 版の MySQL ではまだです）。SQL Server で確かめたのは、ファイルの形（BOM、PowerShell 5.1 で使えない構文がないこと、印の確認が空にする処理より前にあること、危ない文の拒否が書かれていること）をテストで見る所までです。検証済みとは書かないでください。MariaDB も未確認です（`mysql` クライアントと `utf8mb4_unicode_ci` は共通でも、動きは確かめていません）。PostgreSQL の例には、実サーバー向けの任意実行テストがあります（下の手順の `SPEC_RELAY_TEST_DB_REAL=1`）。
 
 検証の手順です。捨ててよいサーバー（この PC の SQL Server Express・LocalDB、ローカルの MySQL など）で、本番や共有の DEV では試さないでください。テストは `kittest_<ランダム>_spec_relay` という名前のデータベースを作って消します。
 
