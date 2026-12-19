@@ -75,6 +75,13 @@ test('stubs.json: a target calls go on to is guarded like --base', () => {
   stubs('https://api.example.com', 4);
   assert.match(readOutside(root).problems.join('\n'), /--allow-host api\.example\.com/);
   // Only http(s), no credentials, no query or fragment.
+  // A target that is not a URL at all is not echoed: it may hold a sign-in or a key.
+  stubs('http://u:pw@bad host/x?k=sec', 3);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /"target" is not a URL/);
+    assert.doesNotMatch(text, /pw|k=sec/);
+  }
   stubs('ftp://127.0.0.1/files', 2);
   assert.match(readOutside(root).problems.join('\n'), /is not an http or https URL/);
   stubs('https://user:pass@127.0.0.1/api', 2);

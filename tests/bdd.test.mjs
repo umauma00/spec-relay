@@ -296,6 +296,14 @@ test('a run refuses what it cannot do before starting anything', async () => {
   assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--start', 'a; b']), quietly)).problems.join(), /--start command .*chains commands/);
   assert.match((await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE']), quietly)).problems.join(), /no feature has the id NOPE/);
   assert.match((await run(root, 'old', parseArgs(['--base', 'https://shop.example.com']), quietly)).problems.join(), /example\.com/);
+  // A stubs.json target on another host needs the same --allow-host as --base, and run passes it on.
+  fs.writeFileSync(path.join(root, 'tests/bdd/stubs.json'), JSON.stringify({ zip: { kind: 'http', port: 9101, level: 1, target: 'https://zip.test.example.jp/' } }));
+  const away = await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE']), quietly);
+  assert.match(away.problems.join('\n'), /zip: "target" https:\/\/zip\.test\.example\.jp\/ is not this machine.*--allow-host zip\.test\.example\.jp/);
+  const named = await run(root, 'old', parseArgs(['--base', 'http://127.0.0.1:1', '--feature', 'NOPE', '--allow-host', 'zip.test.example.jp']), quietly);
+  assert.doesNotMatch(named.problems.join('\n'), /is not this machine/);
+  assert.match(named.problems.join('\n'), /no feature has the id NOPE/);
+  fs.rmSync(path.join(root, 'tests/bdd/stubs.json'));
   const blocked = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), quietly);
   assert.equal(blocked.code, 1);
   assert.match(blocked.problems.join(), /not agreed yet/);

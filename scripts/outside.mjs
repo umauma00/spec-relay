@@ -80,7 +80,7 @@ export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd'), allo
       if (level <= 2 || d.target !== undefined) {
         try { target = new URL(d.target); } catch {
           if (level <= 2) { problems.push(`${where}: level ${level} needs "target", the address of its test environment`); continue; }
-          problems.push(`${where}: "target" ${d.target} is not a URL (level ${level} never sends calls on, so it needs no target)`);
+          problems.push(`${where}: "target" is not a URL (level ${level} never sends calls on, so it needs no target)`);
         }
       }
       if (target) {
