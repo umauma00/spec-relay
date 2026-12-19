@@ -56,6 +56,74 @@ test('stubs.json: kinds, levels, ports and the mail folder are checked before a 
   assert.deepEqual(readOutside(tempDir()), { deps: [], problems: [] });
 });
 
+test('stubs.json: a target calls go on to is guarded like --base', () => {
+  const root = tempDir();
+  const stubs = (target, level = 1) => write(root, 'tests/bdd/stubs.json', JSON.stringify({ zip: { kind: 'http', port: 9102, level, target } }));
+  // This machine needs no naming, by loopback address or by name.
+  for (const target of ['http://127.0.0.1:8080/api', 'http://localhost:8080', 'http://[::1]:8080']) {
+    stubs(target);
+    assert.deepEqual(readOutside(root).problems, [], target);
+  }
+  // Another host only when the person named it with --allow-host.
+  stubs('https://zip.test.example.jp');
+  assert.match(readOutside(root).problems.join('\n'), /zip: "target" https:\/\/zip\.test\.example\.jp\/ is not this machine.*--allow-host zip\.test\.example\.jp/);
+  assert.deepEqual(readOutside(root, undefined, ['zip.test.example.jp']).problems, []);
+  // A level 2 recording target is guarded the same way, and so is a target
+  // written on a level that never sends (it would be a trap if the level changed).
+  stubs('https://api.example.com', 2);
+  assert.match(readOutside(root).problems.join('\n'), /--allow-host api\.example\.com/);
+  stubs('https://api.example.com', 4);
+  assert.match(readOutside(root).problems.join('\n'), /--allow-host api\.example\.com/);
+  // Only http(s), no credentials, no query or fragment.
+  // A target that is not a URL at all is not echoed: it may hold a sign-in or a key.
+  stubs('http://u:pw@bad host/x?k=sec', 3);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /"target" is not a URL/);
+    assert.doesNotMatch(text, /pw|k=sec/);
+  }
+  stubs('ftp://127.0.0.1/files', 2);
+  assert.match(readOutside(root).problems.join('\n'), /is not an http or https URL/);
+  stubs('https://user:pass@127.0.0.1/api', 2);
+  assert.match(readOutside(root).problems.join('\n'), /holds a user name or password/);
+  stubs('http://127.0.0.1/api?key=secret', 2);
+  assert.match(readOutside(root).problems.join('\n'), /has a query or a fragment/);
+  stubs('http://127.0.0.1/api#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /has a query or a fragment/);
+    assert.doesNotMatch(text, /fragsecret/);
+  }
+  // Credentials, query or fragment never leak in other target errors either.
+  stubs('http://alice:s3cr3tpass@127.0.0.1/api?key=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /holds a user name or password/);
+    assert.match(text, /has a query or a fragment/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+  stubs('https://alice:s3cr3tpass@api.example.com/api?key=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /holds a user name or password/);
+    assert.match(text, /has a query or a fragment/);
+    assert.match(text, /"target" https:\/\/api\.example\.com\/api is not this machine.*--allow-host api\.example\.com/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+  stubs('ftp://alice:s3cr3tpass@127.0.0.1/files?key=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /"target" ftp:\/\/127\.0\.0\.1\/files is not an http or https URL/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+  stubs('mailto:alice:s3cr3tpass@example.com?subject=topsecret#fragsecret', 2);
+  {
+    const text = readOutside(root).problems.join('\n');
+    assert.match(text, /"target" mailto: is not an http or https URL/);
+    assert.doesNotMatch(text, /alice|s3cr3tpass|topsecret|fragsecret/);
+  }
+});
+
 test('replies: a step first, then the feature\'s own file, then the shared ones; recordings by scenario', () => {
   const root = tempDir();
   const bdd = path.join(root, 'tests', 'bdd');
