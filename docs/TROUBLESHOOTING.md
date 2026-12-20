@@ -26,7 +26,7 @@ AI が止まったときは、報告の最初に「止まった理由」「あ�
 - `migration/kit.json`・`migration/approvals.json`・`migration/runs/`・`migration/review/` への書き込み（編集ツールでも、`Set-Content`・リダイレクト・`node -e` などのシェルコマンドでも）
 - サブエージェントによる `migration/questions.json`・`migration/questions.md` への書き込み（編集ツールでもシェルコマンドでも。オーケストレーターは書けます）
 - 合意した機能のフォルダー（`migration/features/` の下）への書き込み
-- サブエージェントによる `bdd.mjs approve`・`import`・`resolution`・`agree`・`reopen` の実行（人の判断を記録するコマンド）
+- サブエージェントによる `bdd.mjs approve`・`import`・`resolution`・`decision`・`accept`・`agree`・`reopen` の実行（人の判断を記録するコマンド）
 
 有効にするには、移行するリポジトリで導入スクリプトを `--hooks on --apply` を付けて実行します（ほかの設定は保たれます）。
 

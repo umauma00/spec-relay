@@ -49,7 +49,7 @@
 //        unless a person read the change (then the flag records it)
 //        未処理の指摘・回答の競合があれば保留。テスト差の承認は変更前後の版の組だけに適用。
 //        合意後のテスト変更には元での再実行と再合意が必要。新側専用ファイルは新側だけ再実行。
-//   node bdd.mjs run new --base URL [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
+//   node bdd.mjs run new --base URL [--build-id ID] [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
 //        [--wait-seconds N] [--timeout-minutes N]
 //        runs the same scenarios against the new system. Refused unless the
 //        feature is agreed as it is now and the old run used the tests as
@@ -62,10 +62,13 @@
 //        with snapshot()) and the last screens, pixel by pixel in the page:
 //        migration/runs/compare/<ID>.html. check lists the same differences
 //        未比較の例があれば check と finish は停止。差の承認でも省略できない。
-//   node bdd.mjs finish [--new FILE|FOLDER] [--accept-differences]
+//   node bdd.mjs decision import FILE [--build-id ID]
+//   node bdd.mjs decision list ID [--json]
+//   node bdd.mjs accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...]
+//   node bdd.mjs finish [--new FILE|FOLDER] [--build-id ID] [--accept-differences]
 //        the end: every feature agreed and passed on the new system in one
 //        run, nothing left out (gaps), no difference beyond what the steps
-//        check unless the person accepted them (--accept-differences), the
+//        check unless individually approved via decision import, the
 //        new schema checked against the old DDL once more (--new),
 //        and migration/finish.md, the report for the person (the @手動,
 //        @元で未確認, @変更 and @推定 scenarios, the outside systems, the
@@ -109,19 +112,19 @@
 import { analysisSummary, ensureIgnore, readMappings, replaceJson } from './inventory/index.mjs';
 import { evaluateInventory } from './inventory/coverage.mjs';
 import { evaluateFeature } from './bdd-state.mjs';
-import { appendDecisions, findingFor } from './bdd-decisions.mjs';
+import { appendDecisions, decisionState, validTime, findingFor } from './bdd-decisions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareRuns, comparisonText, differenceLines, entryAssignments, entryKey, findGaps, gapText, outcomeChecks, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
+import { compareRuns, comparisonText, differenceLines, structuredDifferences, entryAssignments, entryKey, findGaps, gapText, outcomeChecks, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
 import { invokedDirectly, posix } from './util.mjs';
 import { HEADING_ID, QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, questionsIn, runningQuestions, runningQuestionsFrom, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
 import {
-  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, featureInput, reservedName, resolutionFile, excludedOn, executionProblem,
-  gherkinLib, lockChanges, pageLockFile, readAgreed, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
+  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, evidenceHash, readJson, featureInput, reservedName, resolutionFile, excludedOn, executionProblem,
+  gherkinLib, lockChanges, pageLockFile, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 
 // Running the scenarios lives in bdd-run.mjs; re-exported for the tests and
@@ -134,7 +137,7 @@ const now = () => new Date().toISOString();
 
 // --- options ------------------------------------------------------------------------
 
-const VALUE = new Set(['--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root', '--old', '--new']);
+const VALUE = new Set(['--build-id', '--reviewer', '--reason', '--at', '--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root', '--old', '--new']);
 const FLAG = new Set(['--dev', '--draft', '--json', '--tests-changed-after-review', '--record', '--accept-differences']);
 export function parseArgs(argv) {
   const opts = { positional: [], features: [], allow: [], old: [], new: [] };
@@ -143,7 +146,7 @@ export function parseArgs(argv) {
     if (FLAG.has(a)) { opts[a.slice(2)] = true; continue; }
     if (VALUE.has(a)) {
       const v = argv[i + 1];
-      if (v === undefined || v.startsWith('--')) return { problem: `${a} needs a value` };
+      if (v === undefined || v.startsWith('--') || (a === '--build-id' && !v.trim())) return { problem: `${a} needs a value` };
       i += 1;
       if (a === '--feature') opts.features.push(v);
       else if (a === '--allow-host') opts.allow.push(v.toLowerCase());
@@ -248,7 +251,18 @@ export function importAnswers(root, files, { out = console.log } = {}) {
   return { code: fails.length ? 1 : 0, problems: fails };
 }
 
-export function importResolutions(root, file) {
+function decisionContext(root, input, buildId, compared) {
+  const { feature, oldRun, newRun, lock, open } = input;
+  const invalidRun = input.records.some(p => p.startsWith(`${RUNS_DIR}/`));
+  return {
+    feature: feature.id, scenarios: feature.scenarios, lock: lock.hash, openFiles: open,
+    buildId: buildId ?? (invalidRun ? undefined : newRun?.buildId), runId: newRun?.run,
+    evidenceHash: ref => evidenceHash(root, ref),
+    differences: invalidRun ? [] : structuredDifferences(feature.id, compared ?? compareRuns(feature, oldRun, newRun, lock.hash, open)),
+  };
+}
+
+export function importResolutions(root, file, { buildId } = {}) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     const { features, problems } = readFeatures(root);
@@ -260,11 +274,13 @@ export function importResolutions(root, file) {
     if (damaged.length) return { code: 1, problems: damaged };
     const { findings } = evaluateFeature(input);
     const decisions = appendDecisions(data, input.decisions, {
+      ...decisionContext(root, input, buildId),
       findingIds: findings.map(f => f.findingId),
       ids: feature.scenarios.map(s => s.id),
       questions: runningQuestionsFrom(root).questions,
     });
     const record = sealRecord({ kind: 'spec-relay-decisions', feature: feature.id, decisions });
+    fs.mkdirSync(reviewDir(root, feature.id), { recursive: true });
     fs.writeFileSync(resolutionFile(root, feature.id), `${JSON.stringify(record, null, 2)}\n`);
     return { code: 0, problems: [] };
   } catch (error) { return { code: 1, problems: [`${file}: ${error.message}`] }; }
@@ -305,9 +321,12 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
 }
 
 // Whether a feature is done: { done, problems, notices }.
-export function check(root, feature, lock = testsLock(root, feature)) {
-  const input = featureInput(root, feature, { lock });
-  const { newRun: run, oldRun: old, agreed } = input;
+export function check(root, feature, lock = testsLock(root, feature), buildId) {
+  return checkInput(root, featureInput(root, feature, { lock }), buildId);
+}
+
+function checkInput(root, input, buildId) {
+  const { feature, lock, newRun: run, oldRun: old, agreed } = input;
   const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash, input.open);
   const outcomes = outcomeChecks(feature, old, { newRun: run, phase: 'new' });
   const { reasons, canAgree, agreementValid, canRunNew, automaticDone, next, findings, changedOpen, passedOld, passedNew, state } = evaluateFeature({ ...input, comparison, outcomeIssues: outcomes.issues });
@@ -316,14 +335,36 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   const notices = comparison.notices.map(noticeText);
   if (Array.isArray(agreed?.testsChangedAfterReview) && agreed.testsChangedAfterReview.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
   if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
-  for (const s of feature.scenarios) if (s.tags.includes('@手動')) notices.push(`${s.id}: checked by a person (@手動), not by a run`);
+  const context = decisionContext(root, input, buildId, scenarios);
+  const decisions = decisionState(context, input.decisions);
+  const unapproved = decisions.differences.filter(d => !d.approved);
+  const noAutomatic = feature.scenarios.every(s => excludedOn(s, 'new'));
+  if (noAutomatic) notices.push('自動実行対象なし');
+  for (const r of decisions.requirements) notices.push(requirementText(r));
+  for (const d of decisions.differences) notices.push(differenceText(d));
+  if (unapproved.length) notices.push(`bdd.mjs decision list ${feature.id} で未承認の差を確認してください`);
   // What the steps do not check: other screens, requests or data on the new system.
   const lines = differenceLines(scenarios);
   if (lines.length) {
     const SHOWN = 15;
     notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.slice(0, SHOWN).map((l) => `    ${l}`).join('\n')}${lines.length > SHOWN ? `\n    … and ${lines.length - SHOWN} more` : ''}`);
   }
-  return { outcomes, done: automaticDone, automaticDone, reasons, canAgree, agreementValid, canRunNew, next, findings, changedOpen, passedOld, passedNew, state, problems, notices, comparison, differences: lines };
+  const version = sha(JSON.stringify([feature.id, context.lock, input.open, feature.scenarios.map(s => s.hash), old, run, agreed, input.decisions, context.buildId]), 64);
+  return { decisions, version, noAutomatic, buildId: context.buildId, unapproved, manualPending: decisions.manualPending, outcomes, done: automaticDone, automaticDone, reasons, canAgree, agreementValid, canRunNew, next, findings, changedOpen, passedOld, passedNew, state, problems, notices, comparison, differences: lines };
+}
+
+export const differenceText = d => `${d.approved ? '承認済み' : '未承認'} ${d.differenceId} ${d.line}`;
+export function requirementText({ scenario, tag, kind, reason, decision: d }) {
+  return `${scenario} ${tag} ${kind}：${reason || '確認済み'}${d ? `（${[d.result, d.reviewer, d.at, d.buildId, d.evidenceRef, d.followUp].filter(Boolean).join('・')}）` : ''}`;
+}
+
+export function listDecisions(root, id, { buildId } = {}) {
+  const { features, problems } = readFeatures(root);
+  const feature = features.find(f => f.id === id);
+  if (problems.length || !feature) return { code: 2, problems: problems.length ? problems : [`機能 ${id} がありません`] };
+  const input = featureInput(root, feature);
+  const context = decisionContext(root, input, buildId);
+  return { code: input.records.length ? 1 : 0, problems: input.records, feature: id, decisions: input.decisions, ...decisionState(context, input.decisions) };
 }
 
 function assignments(root, plan) {
@@ -477,7 +518,7 @@ export function ddl(root, { old = [], new: nw = [] } = {}) {
   if (!before.tables.size) return { code: 2, problems: [`no CREATE TABLE could be read in ${from.join(', ')}`, ...warnings] };
   if (!after.tables.size) return { code: 2, problems: [`no CREATE TABLE could be read in ${nw.join(', ')}`, ...warnings] };
   const result = compareDdl(before.tables, after.tables, allowedChanges(readFile(root, 'migration/design.md') ?? ''));
-  return { code: result.problems.length ? 1 : 0, ...result, warnings, counts: { old: before.tables.size, new: after.tables.size } };
+  return { code: result.problems.length ? 1 : 0, ...result, schemaHash: sha(JSON.stringify([[...before.tables], [...after.tables]]), 64), warnings, counts: { old: before.tables.size, new: after.tables.size } };
 }
 
 // --- finish -------------------------------------------------------------------------
@@ -487,11 +528,19 @@ const FINISH_RECORD = 'migration/runs/finish.json';
 const DDL_FILE = (root) => oldDdlFiles(root).length > 0;
 const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から作った応答（推定）', 4: '4 送らずに受けるだけ' };
 
-// The end of the migration: every feature done in one run of the new system,
-// nothing left out (gaps), no difference beyond what the steps check unless the
-// person accepted it (--accept-differences), the database names checked, and
-// migration/finish.md, the report for the person: { code, problems, file }.
-export function finish(root, { new: nw = [], 'accept-differences': accept = false } = {}) {
+const ACCEPTANCE = 'migration/runs/acceptance.json';
+const labels = {
+  blocked: '要修正', failed: '手動確認で不一致・要修正', pending: '自動検査完了・手動確認待ち',
+  ready: '最終受入待ち', accepted: '受入済み', stale: '受入の再確認が必要',
+};
+
+// Status follows the last explicit declaration only for the same run.
+// Both writing commands require fresh DDL paths and build declarations.
+function evaluateProject(root, options) {
+  const previous = readJson(path.join(root, FINISH_RECORD));
+  const saved = recordSeal(previous) === 'sealed' ? previous : null;
+  const nw = options ? options.new ?? [] : saved?.newPaths ?? [];
+  const { st, features, checks, declaration, runVersions, newRuns } = projectStatus(root, options, saved);
   const problems = [];
   const reasons = [];
   const plan = readPlan(root);
@@ -499,7 +548,6 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const notices = ownership.notices.map(gapText);
   reasons.push(...ownership.issues);
   problems.push(...ownership.issues.map(gapText));
-  const st = status(root);
   problems.push(...st.problems);
   notices.push(...st.inventory.notices);
   if (st.inventory.mode === 'required') reasons.push(...st.inventory.findings.filter(i => i.blocking !== false));
@@ -509,19 +557,20 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const openRunning = running.questions.filter((q) => !q.example && isOpenQuestion(q));
   if (openRunning.length) problems.push(`${running.source === 'json' ? QUESTIONS_JSON : QUESTIONS} 「進行中の質問」 not answered yet: ${openRunning.map((q) => q.heading).slice(0, 12).join(', ')}; ask the person and write the answers`);
   for (const r of st.rows.filter((x) => !x.written)) problems.push(`${r.id}: in plan.md, but no scenarios are written`);
-  const lib = gherkinLib(root);
-  const { features } = lib.problem ? { features: [] } : readFeatures(root, lib);
   if (!features.length) problems.push(`no feature files under ${FEATURES_DIR}/`);
   const rows = [];
   for (const f of features) {
-    const c = check(root, f);
+    const c = checks.get(f.id);
     reasons.push(...c.reasons);
     for (const p of c.problems) problems.push(p);
-    const nwRun = readRun(root, 'new', f.id);
+    const nwRun = newRuns.get(f.id);
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
     const passed = c.passedNew;
-    const { differences, comparison } = c;
-    if (differences.length && !accept) problems.push(`${f.id}: ${differences.length} difference(s) between the old and the new system that the steps do not check (bdd.mjs compare ${f.id}); decide with the person whether each is meant, fix the rest, then run finish --accept-differences`);
+    const { differences, requirements } = c.decisions;
+    if (c.unapproved.length) {
+      problems.push(`${f.id}: ${c.unapproved.length} difference(s) between the old and the new system：bdd.mjs decision list ${f.id} で確認し、意図した差だけを decision import で個別承認してください`);
+      problems.push(...c.unapproved.map(differenceText));
+    }
     const g = featureGaps(root, f, plan, { phase: 'new', newRun: nwRun, outcomes: c.outcomes });
     for (const issue of g.issues) if (!reasons.includes(issue)) reasons.push(issue);
     for (const p of g.problems) if (!problems.includes(p)) problems.push(`gaps: ${p}`);
@@ -529,16 +578,17 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     const manual = g.entries.filter(e => e.manual).length;
     const reach = g.entries.length ? `${reached}/${g.entries.length}${manual ? `（人が確認 ${manual}）` : ''}` : '対象なし';
     const verified = c.outcomes.total ? `${c.outcomes.verified}/${c.outcomes.total}` : '対象なし';
-    rows.push({ f, reach, verified, run: nwRun?.run ?? null, passed, onNew: onNew.length, comparison, differences, open: Object.keys(nwRun?.open ?? {}) });
+    rows.push({ f, reach, verified, run: nwRun?.run ?? null, passed, onNew: onNew.length, comparison: c.comparison, differences, requirements, open: Object.keys(nwRun?.open ?? {}) });
   }
   // One run for all: a feature built later must not have broken an earlier one.
-  const runs = new Set(rows.map((r) => r.run));
+  const runs = new Set(rows.filter(r => r.onNew).map(r => r.run));
   if (rows.length && (runs.size > 1 || runs.has(null))) problems.push('the features were last run on the new system in separate runs: run them all at once (bdd.mjs run new without --feature), so that a feature built later did not break an earlier one');
   let ddlResult = null;
   if (DDL_FILE(root)) {
     if (!nw.length) problems.push('the old system has DDL (survey/database.md): pass --new with the new schema, so its names are checked once more');
     else {
-      ddlResult = ddl(root, { new: nw });
+      try { ddlResult = ddl(root, { new: nw }); }
+      catch (error) { ddlResult = { code: 2, problems: [error.message] }; }
       if (ddlResult.code !== 0) problems.push(...(ddlResult.problems ?? []).map((x) => `ddl: ${x}`));
     }
   }
@@ -556,6 +606,75 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const federated = /(?<![A-Za-z])(?:SSO|SAML|OpenID|OIDC|IdP|IDP|Entra|Okta|Azure AD|Active Directory|Kerberos|NTLM)(?![a-z])|統合認証|シングルサインオン/.test(signInAnswers.join('\n'));
   if (federated && !signIns.length) problems.push('survey/hearing.md names SSO, an outside IdP or Windows sign-in, but design.md 「ログインの扱い」 lists no way the tests sign in: write it there (per role, old and new, and how it stays off in production)');
   for (const r of signIns) if (!String(r[4] ?? '').trim()) problems.push(`design.md 「ログインの扱い」: 「${r[0]}」 does not say how its test sign-in stays off in production (the 本番での無効化 column)`);
+  const legacy = previous?.legacyAcceptedDifferences ?? (previous?.automaticDone === undefined ? previous?.acceptedDifferences : undefined);
+  if (legacy && Object.keys(legacy).length) notices.push('旧形式の一括承認は履歴にのみ保持します。decision import で個別に承認してください');
+  if (options?.['accept-differences']) notices.push('--accept-differences による一括承認は廃止しました。差は decision import で個別承認してください');
+  const automaticDone = !problems.length;
+  const manualPending = [...checks.values()].flatMap(c => c.manualPending);
+  const failed = manualPending.filter(r => r.failed);
+  problems.push(...failed.map(requirementText));
+  notices.push(...manualPending.filter(r => !r.failed).map(requirementText));
+  const ok = !problems.length;
+  const builds = new Set([...checks.values()].map(c => c.buildId));
+  const buildId = declaration ?? (builds.size === 1 ? [...builds][0] : null) ?? null;
+  const version = sha(JSON.stringify([buildId, [...checks.values()].map(c => c.version), st.steps, st.inventory.scope, st.inventory.analysisLock, ddlResult?.schemaHash, running.questions]), 64);
+  const prior = readJson(path.join(root, ACCEPTANCE));
+  const validPrior = recordSeal(prior) === 'sealed' && prior.kind === 'spec-relay-acceptance';
+  const accepted = Boolean(ok && !manualPending.length && validPrior && prior.version === version);
+  let code = 'ready';
+  if (failed.length) code = 'failed';
+  else if (accepted) code = 'accepted';
+  else if (validPrior && (prior.version !== version || manualPending.length)) code = 'stale';
+  else if (!ok) code = 'blocked';
+  else if (manualPending.length) code = 'pending';
+  const acceptance = { code, label: labels[code] };
+  const summary = { automaticDone, manualPending, accepted, acceptance, buildId };
+  const acceptedDifferences = Object.fromEntries(rows.filter(r => r.differences.some(d => d.approved))
+    .map(r => [r.f.id, r.differences.filter(d => d.approved).map(d => d.differenceId)]));
+  const record = { kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope,
+    analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems: [...new Set(problems)],
+    ...summary, version, declaration, runVersions, newPaths: nw, acceptedDifferences, legacyAcceptedDifferences: legacy };
+  return { st, features, rows, ddlResult, signIns, reasons, notices, summary, record };
+}
+
+export function status(root) {
+  const { st, summary, record } = evaluateProject(root);
+  for (const row of st.rows) {
+    if (row.done && (row.unapprovedDifferences || row.manualPending.length)) row.next = summary.acceptance.label;
+  }
+  const { acceptance } = summary;
+  if (st.nextReason && !st.next?.startsWith('survey:') && st.next === st.nextReason.reason) st.next = `${acceptance.label}（${st.next}）`;
+  if (st.next?.startsWith('finished:') || st.next?.startsWith('finish:') || acceptance.code === 'stale') {
+    const finished = st.next?.startsWith('finished:') && record.ok;
+    const detail = !record.ok ? record.problems[0] : finished ? FINISH_REPORT : 'bdd.mjs finish';
+    st.next = `${finished ? 'finished' : 'finish'}: ${acceptance.label}（${detail}）`;
+  }
+  return { ...st, ...summary, finishProblems: record.problems };
+}
+
+export function accept(root, options = {}) {
+  const { reviewer, reason, at = now() } = options;
+  const project = evaluateProject(root, options);
+  const { record } = project;
+  const problems = [...record.problems, ...record.manualPending.filter(r => !r.failed).map(requirementText)];
+  if (![reviewer, reason].every(v => typeof v === 'string' && v.trim()) || !validTime(at)) problems.push('--reviewer、--reason と正しい日時が必要です');
+  if (problems.length) return { code: 1, problems };
+  const { run, buildId, version, acceptedDifferences } = record;
+  fs.mkdirSync(path.join(root, RUNS_DIR), { recursive: true });
+  fs.writeFileSync(path.join(root, ACCEPTANCE), `${JSON.stringify(sealRecord({
+    kind: 'spec-relay-acceptance', reviewer, reason, at, run, buildId, version, acceptedDifferences,
+  }), null, 2)}\n`);
+  const acceptance = { code: 'accepted', label: labels.accepted };
+  Object.assign(record, { accepted: true, acceptance });
+  return writeFinish(root, project);
+}
+
+export function finish(root, options = {}) {
+  return writeFinish(root, evaluateProject(root, options));
+}
+
+function writeFinish(root, { st, features, rows, ddlResult, signIns, reasons, notices, record }) {
+  const { ok, problems, acceptance } = record;
   const { deps } = readOutside(root, path.join(root, BDD_DIR));
   const tagged = (tag) => features.flatMap((f) => f.scenarios.filter((s) => s.tags.includes(tag)).map((s) => `- ${s.id} ${s.name}（${f.name}）`));
   const decided = (() => {
@@ -563,15 +682,10 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     const m = text.match(/^##\s*決めたこと\s*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
     return m ? m[1].replace(/<!--[\s\S]*?-->/g, '').trim() : '';
   })();
-  // The same broken record is named by status and by check; say it once.
-  const unique = [...new Set(problems)];
-  problems.length = 0;
-  problems.push(...unique);
-  const ok = problems.length === 0;
   const md = [
     '# 移行の仕上げ',
     '',
-    `${now().slice(0, 16).replace('T', ' ')}（UTC）・spec-relay ${kitVersion()}・${ok ? '**完了**' : '**まだ終わっていません**'}`,
+    `${now().slice(0, 16).replace('T', ' ')}（UTC）・spec-relay ${kitVersion()}・${record.automaticDone ? '自動検査 **完了**' : '**まだ終わっていません**'}・**${acceptance.label}**・対象ビルド ${record.buildId ?? '未確認'}`,
     '',
     `元のシステム：${OLD_SYSTEM_JA[oldSystem(root)] ?? oldSystem(root)}${oldSystem(root) === 'none' ? '。**すべてのシナリオは、元のプログラムを読んで書き、業務の方のレビューだけで合意したものです。** 元のシステムで同じ動きをすることは確かめていません。' : ''}`,
     '',
@@ -587,8 +701,12 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     '|---|---|---|---|---|---|---|---|---|---|---|',
     ...rows.map((r) => {
       const n = (tag) => r.f.scenarios.filter((s) => s.tags.includes(tag)).length;
-      return `| ${r.f.id} | ${r.f.name} | ${r.passed}/${r.onNew} | ${comparisonText(r.comparison)} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} | ${r.reach} | ${r.verified} |`;
+      return `| ${r.f.id} | ${r.f.name} | ${r.onNew ? `${r.passed}/${r.onNew}` : '自動実行対象なし'} | ${comparisonText(r.comparison)} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} | ${r.reach} | ${r.verified} |`;
     }),
+    '',
+    '## タグ別の判断記録',
+    '',
+    ...rows.flatMap(r => [...(r.onNew ? [] : [`- ${r.f.id} 自動実行対象なし`]), ...r.requirements.map(item => `- ${requirementText(item)}`)]),
     '',
     '## 人が確かめるもの（@手動）',
     '',
@@ -612,7 +730,10 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     '',
     ddlResult ? (ddlResult.code === 0 ? `元の DDL のテーブル ${ddlResult.counts.old} 件の名前・カラム名・カラム数が、新しいスキーマでも同じです。${(ddlResult.allowed ?? []).length ? `design.md で認めた違い：${ddlResult.allowed.join('、')}` : ''}` : `元の DDL と違う所があります：${(ddlResult.problems ?? []).join('、')}`) : DDL_FILE(root) ? 'まだ比べていません（--new を渡してください）。' : '元の DDL はありません。',
     '',
-    ...(rows.some((r) => r.differences.length) ? ['## 新旧の違い（手順が見ていない所）', '', accept ? '次の違いは、人が意図したものと判断して認めました（finish --accept-differences）。bdd.mjs compare <機能> で並べて見られます。' : 'それぞれ、意図したものかを人が判断し、意図しないものは直してください（bdd.mjs compare <機能> で並べて見られます）。認めたら finish --accept-differences を実行します。', '', ...rows.filter((r) => r.differences.length).flatMap((r) => [`### ${r.f.id} ${r.f.name}`, '', ...r.differences.slice(0, 20).map((l) => `- ${l}`), ...(r.differences.length > 20 ? [`- ほか ${r.differences.length - 20} 件`] : []), '']) ] : []),
+    ...(rows.some(r => r.differences.length) ? ['## 新旧の違い（手順が見ていない所）', '',
+      ...(Object.keys(record.acceptedDifferences).length ? ['承認済みの差は、人が意図したものと判断して認めました。'] : []),
+      '未承認の差は compare で確認し、意図した差だけを decision import で個別承認してください。', '',
+      ...rows.flatMap(r => r.differences.map(d => `- ${differenceText(d)}`)), ''] : []),
     ...(rows.some((r) => r.open.length) ? ['## 新しいシステムのために書いたテストの部品', '', '次のファイルは、新しいシステムに合わせて書いたもので、合意の後も変えられます。翻訳だけをしているか、人が読んで確かめてください。', '', ...[...new Set(rows.flatMap((r) => r.open))].map((x) => `- tests/bdd/${x}`), ''] : []),
     ...(() => {
       // Sign-in switches for the tests must be off in production: the person checks each.
@@ -632,8 +753,9 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const file = path.join(root, FINISH_REPORT);
   fs.writeFileSync(file, md);
   fs.mkdirSync(path.dirname(path.join(root, FINISH_RECORD)), { recursive: true });
-  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord({ kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope, analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }), null, 2)}\n`);
-  return { code: ok ? 0 : 1, reasons, problems, notices, file };
+  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord(record), null, 2)}\n`);
+  const { automaticDone, manualPending, accepted, buildId } = record;
+  return { code: ok ? 0 : 1, reasons, problems, notices, file, automaticDone, manualPending, accepted, acceptance, buildId };
 }
 
 // --- the plan, the survey and the target design -------------------------------------
@@ -1270,7 +1392,7 @@ export function reopen(root, id, { out = console.log } = {}) {
 }
 
 // Where each feature stands and what comes next.
-export function status(root) {
+function projectStatus(root, options, saved) {
   const lib = gherkinLib(root);
   const { features, problems } = lib.problem ? { features: [], problems: [] } : readFeatures(root, lib);
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
@@ -1285,14 +1407,20 @@ export function status(root) {
   problems.push(...records.problems);
   const plan = readPlan(root);
   const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
+  const checks = new Map();
+  const newRuns = new Map(features.map(f => [f.id, readRun(root, 'new', f.id)]));
+  const runVersions = sha(JSON.stringify([...newRuns].map(([id, r]) => [id, r?.run, r?.buildId])), 64);
+  const declaration = options ? options.buildId : saved?.runVersions === runVersions ? saved.declaration : undefined;
   const row = (f, planned) => {
     const lock = f && globalLock ? testsLock(root, f) : null;
     if (!f) return { id: planned.id, name: planned.name, order: planned.order, written: false, next: 'write the scenarios' };
-    const old = readRun(root, 'old', f.id);
-    const nw = readRun(root, 'new', f.id);
-    const checked = check(root, f, lock);
+    const nw = newRuns.get(f.id);
+    const input = featureInput(root, f, { lock, newRun: nw });
+    const old = input.oldRun;
+    const checked = checkInput(root, input, declaration);
+    checks.set(f.id, checked);
     const { state, agreementValid: agreedNow, done, next, reasons, canAgree, canRunNew, findings, changedOpen } = checked;
-    const agreed = readAgreed(root, f.id);
+    const agreed = input.agreed;
     const onOld = f.scenarios.filter((s) => !excludedOn(s, 'old'));
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
     const agreedExists = fs.existsSync(agreedFile(root, f.id));
@@ -1303,18 +1431,18 @@ export function status(root) {
     const newIssue = executionProblem(nw);
     return {
       id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length, comparison: checked.comparison, reasons, canAgree, agreementValid: agreedNow, canRunNew, automaticDone: done, findings,
+      manualPending: checked.manualPending, unapprovedDifferences: checked.unapproved.length, noAutomatic: checked.noAutomatic, buildId: checked.buildId,
       old: oldIssue ?? `${checked.passedOld}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
       agreed: agreedNow ? 'yes' : agreedBroken ? 'seal broken' : agreed ? 'changed since' : 'no',
-      new: newIssue ?? (changedOpen.length ? 'stale' : nw ? `${checked.passedNew}/${onNew.length}` : '-'), done, next,
+      new: checked.noAutomatic ? '自動実行対象なし' : newIssue ?? (changedOpen.length ? 'stale' : nw ? `${checked.passedNew}/${onNew.length}` : '-'), done, next,
     };
   };
   const rows = [
     ...plan.map((p) => row(features.find((f) => safeName(f.id).toLowerCase() === safeName(p.id).toLowerCase()), p)),
     ...features.filter((f) => !plan.some((p) => safeName(p.id).toLowerCase() === safeName(f.id).toLowerCase())).map((f) => row(f, null)),
   ];
-  let fin = null;
-  try { fin = JSON.parse(fs.readFileSync(path.join(root, FINISH_RECORD), 'utf8')); } catch { /* not finished */ }
-  if (recordSeal(fin) === 'sealed' && fin?.inventoryScope?.mode === 'required' && JSON.stringify(fin.inventoryScope) !== JSON.stringify(inventory.scope)) {
+  const fin = saved;
+  if (fin?.inventoryScope?.mode === 'required' && JSON.stringify(fin.inventoryScope) !== JSON.stringify(inventory.scope)) {
     inventory.notices.push('inventory: 前回の required の範囲が変更されました。変更理由を人が記録してください');
     inventory.previousScope = fin.inventoryScope;
   }
@@ -1325,8 +1453,7 @@ export function status(root) {
   else if (steps.design.changed.length) next = 'target design: migration/design.md changed after the approval; the person reads the change and approves again (bdd.mjs approve design)';
   else if (rows.some((r) => !r.done)) next = rows.find((r) => !r.done).id;
   else if (rows.length) {
-    const runs = new Set(rows.map((r) => readRun(root, 'new', r.id)?.run ?? null));
-    next = fin?.ok && recordSeal(fin) !== 'broken' && runs.size === 1 && runs.has(fin.run) ? `finished: ${FINISH_REPORT}` : 'finish: every feature is done; run them all on the new system at once, then bdd.mjs finish';
+    next = fin?.ok && fin.runVersions === runVersions ? `finished: ${FINISH_REPORT}` : 'finish: bdd.mjs finish';
   }
   // The questions waiting for the person, of every step (answered together, on the canvas when there is one).
   // Each is checked before it is shown: a recommendation with its reason and source, the rule, what was searched.
@@ -1357,7 +1484,8 @@ export function status(root) {
   else if (inventory.problems.length && /^finish(ed)?:/.test(next)) next = inventory.findings.find(i => i.blocking !== false)?.nextAction;
   else if (next?.startsWith('finished:') && inventory.mode === 'required' && fin.analysisLock !== inventory.analysisLock) next = 'bdd.mjs finish';
   else if (next?.startsWith('finished:') && (waiting.questions.length || problems.length)) next = waiting.questions.length ? 'answer questions' : 'check records';
-  return { inventory, ...(analysis ? { analysis } : {}), oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
+  const st = { inventory, ...(analysis ? { analysis } : {}), oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
+  return { st, features, checks, declaration, runVersions, newRuns };
 }
 
 // Re-exported through a dynamic import to avoid a static cycle with bdd-cli.mjs.

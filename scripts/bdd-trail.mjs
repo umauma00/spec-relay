@@ -13,7 +13,7 @@
 //     other calls and mails to the outside systems.
 import { isDeepStrictEqual } from 'node:util';
 import { changedNewFiles } from './bdd-state.mjs';
-import { TAG, excludedOn } from './bdd-model.mjs';
+import { TAG, excludedOn, sha } from './bdd-model.mjs';
 import { outsideKey, summarizeKeys } from './outside.mjs';
 import { esc } from './util.mjs';
 
@@ -352,7 +352,7 @@ export function dataDifferences(oldData, newData) {
       const y = b?.totals?.[what] ?? summarizeRows(right);
       if (!sameTotal(x, y)) out.push({
         table, what, old: left, new: right,
-        ...(a?.cut || b?.cut ? { oldCount: x.count, newCount: y.count } : {}),
+        ...(a?.cut || b?.cut ? { totals: [x, y], oldCount: x.count, newCount: y.count } : {}),
       });
     }
   }
@@ -383,7 +383,7 @@ export function outsideDifferences(po, pn) {
       if (sameTotal(x, y)) continue;
       if (x.count > left.length || y.count > right.length) {
         // Samples may be in different orders. Only the full totals establish a difference.
-        out.push({ name, kind, oldCount: x.count, newCount: y.count, onlyOld: [], onlyNew: [] });
+        out.push({ name, kind, totals: [x, y], oldCount: x.count, newCount: y.count, onlyOld: [], onlyNew: [] });
         continue;
       }
       const onlyNew = [];
@@ -394,7 +394,7 @@ export function outsideDifferences(po, pn) {
       if (left.length || onlyNew.length) {
         // The same call or mail with other content reads better as one line.
         const same = left.map(outsideLabel).filter((l) => onlyNew.map(outsideLabel).includes(l));
-        out.push({ name, kind, onlyOld: left.map((x) => `${outsideLabel(x)}${same.includes(outsideLabel(x)) ? ' (other content)' : ''}`), onlyNew: onlyNew.map((x) => `${outsideLabel(x)}${same.includes(outsideLabel(x)) ? ' (other content)' : ''}`), old: left, new: onlyNew });
+        out.push({ name, kind, totals: [x, y], onlyOld: left.map((x) => `${outsideLabel(x)}${same.includes(outsideLabel(x)) ? ' (other content)' : ''}`), onlyNew: onlyNew.map((x) => `${outsideLabel(x)}${same.includes(outsideLabel(x)) ? ' (other content)' : ''}`), old: left, new: onlyNew });
       }
     }
   }
@@ -404,7 +404,7 @@ export function outsideDifferences(po, pn) {
 // What the browser asked the system to change: reads (GET) differ whenever a
 // page becomes a single-page app with an API, so only the writes compare.
 function writeDifferences(a, b) {
-  const result = { counts: [], onlyOld: [], onlyNew: [] };
+  const result = { changes: [], counts: [], onlyOld: [], onlyNew: [] };
   if (!a || !b || a.writeCounts === null || b.writeCounts === null) return result;
   const known = Array.isArray(a.writeCounts) && Array.isArray(b.writeCounts);
   if (!known && (a.trailCut || b.trailCut)) return result;
@@ -428,7 +428,9 @@ function writeDifferences(a, b) {
       continue;
     }
     const old = left.get(key) ?? 0; const next = right.get(key) ?? 0;
-    if (old !== next) result.counts.push(`${key}　旧${old}回・新${next}回`);
+    if (old === next) continue;
+    result.changes.push({ key, old, next });
+    result.counts.push(`${key}　旧${old}回・新${next}回`);
   }
   return result;
 }
@@ -606,3 +608,32 @@ export function differenceLines(compared) {
   return lines;
 }
 
+// Use the same normalized, full multiset totals as the comparison, even when
+// the run kept only samples. Display labels are never part of the identity.
+export function structuredDifferences(feature, compared) {
+  const differences = [];
+  const digest = value => sha(JSON.stringify(value), 64);
+  for (const { s, pickles } of compared) {
+    for (const p of pickles) {
+      if (p.state !== 'different') continue;
+      const add = (kind, target, old, next, detail) => {
+        const tuple = { feature, scenario: s.id, exampleKey: p.exampleKey, kind, target, oldValueDigest: digest(old), newValueDigest: digest(next) };
+        differences.push({ ...tuple, differenceId: digest(tuple), line: `${s.id}（${p.line}行目） ${kind} ${target} ${detail}` });
+      };
+      for (const [flag, key, kind] of [['paths', 'path', 'screen-flow'], ['titles', 'title', 'screen-title']]) {
+        if (!p.flow[flag]) continue;
+        const values = [p.oldFlow, p.newFlow].map(flow => flow.map(v => v[key]));
+        add(kind, '画面', ...values, values.map(v => v.join('→')).join(' / '));
+      }
+      for (const { key, old, next } of p.requests.changes) add('write-count', key, old, next, `旧${old}回・新${next}回`);
+      for (const key of p.requests.onlyOld) add('write-only-old', key, true, false, '旧のみ');
+      for (const key of p.requests.onlyNew) add('write-only-new', key, false, true, '新のみ');
+      for (const d of p.stateAfter) add('state-after', d.table, d.old, d.new, `旧${d.old}件・新${d.new}件`);
+      for (const d of [...p.data, ...p.outside]) {
+        const [a, b] = d.totals ?? [summarizeRows(d.old), summarizeRows(d.new)];
+        add(d.what ? `data-${d.what}` : `outside-${d.kind}`, d.table ?? d.name, [a.count, a.digest], [b.count, b.digest], `旧${a.count}件・新${b.count}件`);
+      }
+    }
+  }
+  return differences;
+}

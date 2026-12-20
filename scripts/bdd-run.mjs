@@ -124,7 +124,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   const runId = `${now()}-${Math.random().toString(36).slice(2, 8)}`;
   const active = chosen.filter((f) => f.scenarios.some((s) => !excludedOn(s, side)));
   // Ctrl+C では終了処理を通らないため、起動前に前回の成功を置き換える。
-  for (const f of chosen) saveRun(root, side, f.id, runId, { execution: { status: 'running', run: runId }, scenarios: {} });
+  for (const f of chosen) saveRun(root, side, f.id, runId, { buildId: opts.buildId, execution: { status: 'running', run: runId }, scenarios: {} });
   const env = {
     ...process.env,
     SPEC_RELAY_SIDE: side,
@@ -188,7 +188,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
     } catch { /* 対応する例を証拠不足として扱う */ }
   }
   // 外部応答の記録自体がテスト版を変えるので、その前に全機能の版とシナリオを検査する。
-  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, open, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
+  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, open, buildId: opts.buildId, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
   const recorded = opts.record && outside?.writeRecordings ? outside.writeRecordings(active.map((f) => f.id)) : [];
   fs.rmSync(work, { recursive: true, force: true });
   const timedOut = results.some((r) => r.execution.timedOut);
@@ -238,7 +238,7 @@ function shortError(pickle) {
 }
 
 // Turns the records of one run into migration/runs/<side>/<feature id>.json.
-export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root) : undefined, base, lock, runId, outcome }) {
+export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root) : undefined, base, lock, runId, buildId, outcome }) {
   const bddDir = path.join(root, BDD_DIR);
   const mine = records.filter((r) => posix(path.relative(root, path.resolve(bddDir, r.uri))) === feature.file);
   const source = fs.existsSync(path.join(root, feature.file)) && fs.readFileSync(path.join(root, feature.file), 'utf8').replace(/^\uFEFF/, '');
@@ -298,5 +298,5 @@ export function record(root, side, feature, records, { evidenceDir, open = side 
     else status = 'passed';
   }
   const execution = { status, stage, code, signal, timedOut, reason, expectedExamples, recordedExamples, ...(launchError ? { launchError } : {}) };
-  return saveRun(root, side, feature.id, runId, { execution, base, lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open } : {}), images: kept, scenarios });
+  return saveRun(root, side, feature.id, runId, { buildId, execution, base, lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open } : {}), images: kept, scenarios });
 }

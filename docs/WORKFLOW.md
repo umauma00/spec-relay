@@ -30,7 +30,7 @@ flowchart TD
     R -->|変えたい・分からない| W
     R --> N[6. 新しいシステムを作る<br/>実装担当・run new・レビュー担当・check・compare・ddl]
   end
-  N --> F[7. 仕上げ<br/>全機能を1回で run new → finish]
+  N --> F[7. 仕上げ<br/>全機能を1回で run new → finish → 人の最終受入]
 ```
 
 | 工程 | だれが | 成果物 | 終わりの条件 |
@@ -42,7 +42,7 @@ flowchart TD
 | 4. 元のシステムで実行 | オーケストレーター（実行）、解析担当（直す） | `migration/runs/old/<ID>.json`（結果と画面写真などの証拠、通った画面、確認の回数、データの変化） | 元で実行するシナリオがすべて通り、`bdd.mjs gaps` が何も挙げない |
 | 5. レビュー | 業務の人 | `migration/review/<ID>/`（HTML、回答、`agreed.json`） | `bdd.mjs agree` が通る |
 | 6. 新しいシステム | 実装担当、レビュー担当 | 移行先のコード、`tests/bdd/adapters/new.mjs`、`paths.json`、`migration/runs/new/<ID>.json`、`migration/runs/compare/<ID>.html` | `bdd.mjs check` が通り、`compare` の違いが直るか人がわざとと決め、人が adapters/new.mjs と paths.json を確かめる。DDL があれば `ddl` が通る |
-| 7. 仕上げ | オーケストレーター、照合担当 | 全機能の新しいシステムでの1回の実行、`migration/finish.md`（完了報告） | `bdd.mjs finish` が通り、照合担当が `@変更`・`@元で未確認` どうしの食い違いを見て、人が完了報告を読む |
+| 7. 仕上げ | オーケストレーター、照合担当 | 全機能の新しいシステムでの1回の実行、`migration/finish.md`（完了報告） | `bdd.mjs finish` が通り、照合担当が `@変更`・`@元で未確認` どうしの食い違いを見て、人が完了報告と証拠を確認して `accept` で最終受入を記録する |
 
 人に聞く質問は、工程ごとにファイルにまとめます（調査のあとは hearing.md の Q1…、設計は design.md の D1…、機能を作る間は `migration/questions.md`「進行中の質問」の R1…）。どれも根拠・推奨・理由・探したことつきで、1問ずつではなく、答えが要るときにまとめて聞きます。canvas があれば質問の画面で答え（[CANVAS.md](CANVAS.md)）、なければチャットで一覧を見せて1回で聞きます。進行中の質問（R）は `bdd.mjs questions migrate` で `migration/questions.json` に移すこともできます。移した後は JSON が正（推奨の有無・決まり・答えたかどうかは明示的な値）で、`migration/questions.md` は `bdd.mjs questions sync` で作る表示です。移さなければ今までどおり questions.md が正です。
 
@@ -84,8 +84,8 @@ flowchart TD
 | `migration/survey/`・`plan.md`・`design.md` | 調査、計画、移行先の設計 | 解析担当とオーケストレーター |
 | `migration/approvals.json` | 調査と設計の承認（ファイルごとのハッシュ） | `bdd.mjs approve` だけ |
 | `migration/features/` | シナリオ（日本語の Gherkin） | 解析担当。合意の後は変えない |
-| `migration/runs/` | 実行の記録と証拠 | `bdd.mjs run` だけ |
-| `migration/review/` | レビューの HTML、回答、指摘の処置、合意 | `bdd.mjs review`・`import`・`resolution import`・`agree` だけ |
+| `migration/runs/` | 実行の記録と証拠、仕上げ、最終受入 | `bdd.mjs run`・`compare`・`finish`・`accept` |
+| `migration/review/` | レビューの HTML、回答、判断履歴、合意 | `bdd.mjs review`・`import`・`resolution import`・`decision import`・`agree` だけ |
 | `migration/questions.md`（任意で `migration/questions.json`） | 機能を作る間の進行中の質問（R1…）。`questions migrate` で移した後は JSON が正で、`questions.md` は `questions sync` で作る表示 | オーケストレーターだけ |
 | `migration/lessons.md` | 人の指摘から学んだこと | オーケストレーター（人の了解を得て） |
 | `migration/.work/`・`.local/` | 作業中のファイル、PC ごとの記録（git では無視） | だれでも |
@@ -101,7 +101,7 @@ flowchart TD
 - **ステップが見ない所も記録する。** 通った画面、送ったリクエスト、ステップごとの確認の回数、データの変化（アダプターの `snapshot()`）、最後の画面を毎回残します。抜け（通らない入口、何も確かめない結果）と、新旧の違いはここから機械で出します。違いは完了を止めず、人が決めます（ステップが合意した仕様で、違いの多くは見た目やパスのわざとの変更のため）。
 - **外部のシステムはキットが代わりをする。** 元と新の両方を、`tests/bdd/stubs.json` の受け口（この PC）に向けます。依存ごとに段階（1 検証環境、2 記録と再生、3 契約から作った応答で `@推定`、4 送らない）を設計で決め、受けた呼び出しとメールを毎回記録して新旧で比べます。本番の相手には何も送りません。
 - **日時はシナリオが決める。** 「今日は 2026年12月29日 である」のキットのステップが、ブラウザーと、アダプターの `setNow` を通して両システムの時計を合わせます。合わせられない元のシステムは `@元で未確認` になり、そのことを人が読みます。
-- **仕上げは1回の実行で。** 機能ごとに完了しても、後の機能が前の機能を壊すことがあるので、最後に全機能を1回で新しいシステムに流し、`finish` が確かめて完了報告を書きます。ステップが見ない所の新旧の違いが残っていれば止まり、人が1つずつ認めたときだけ `--accept-differences` で完了にできます。
+- **仕上げは1回の実行で。** 機能ごとに完了しても、後の機能が前の機能を壊すことがあるので、最後に全機能を1回で新しいシステムに流し、`finish` が確かめて完了報告を書きます。未承認の差があれば止まります。`decision list ID` で確認し、人が認めた差を1件ずつ `decision import FILE` で記録します。`finish` が成功しても手動確認・タグ別の記録が不足していれば受入は保留です。[仕上げの手順](BDD.md#仕上げ)に従い、人の判断で `accept` を実行します。
 - **並列で進める。** 調査の読み取り、機能ごとのシナリオ作り、照合は、サブエージェントが同時に進めます。1つのファイルを2つの作業が同時に書くことはありません。レビューは機能ごとに出せるので、早く終わった機能から新しいシステムを作り始められます。
 
 ## 今後の課題

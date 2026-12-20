@@ -226,3 +226,11 @@ export async function joinSession(config) { globalThis.__canvas = { config }; re
     for (const id of opened) await canvas.onClose({ instanceId: id });
   }
 });
+
+test('PR09 進み具合には status の受入状態を表示する', () => {
+  const root = repo();
+  const data = state(root, { fresh: true });
+  assert.equal(data.acceptance.label, '要修正');
+  assert.equal(data.accepted, false);
+  assert.match(pageHtml(root, 'progress'), /<th>受入<\/th><td>要修正<\/td>/);
+});

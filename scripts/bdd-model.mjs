@@ -7,7 +7,7 @@
 //   migration/runs/<old|new>/<feature id>.json          the last run on each system, with evidence
 //   migration/runs/<old|new>/<feature id>/*.jpg         its screenshots
 //   migration/review/<feature id>/answers/*.json        the answers the reviewers sent back
-//   migration/review/<feature id>/resolutions.json     decisions on missing behaviour
+//   migration/review/<feature id>/resolutions.json     feature decision history
 //   migration/review/<feature id>/agreed.json           the scenarios as they were agreed
 //
 // Every such record carries a seal (`sealed`, below), so a record changed
@@ -22,6 +22,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { validDecision, validTime } from './bdd-decisions.mjs';
 import { posix } from './util.mjs';
 import { CHOICES, TAG, answerState, excludedOn, executionProblem, lockChanges, reviewedLocks, evaluateFeature } from './bdd-state.mjs';
 import { runningQuestionsFrom } from './questions.mjs';
@@ -383,7 +384,7 @@ export function openFiles(root) {
 }
 // --- records ------------------------------------------------------------------------
 
-const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+export const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 export const runFile = (root, side, id) => path.join(root, RUNS_DIR, side, `${safeName(id)}.json`);
 export const runImages = (root, side, id) => path.join(root, RUNS_DIR, side, safeName(id));
 export const readRun = (root, side, id) => readJson(runFile(root, side, id));
@@ -398,6 +399,20 @@ export const safeName = (text) => String(text).replace(/[\\/:*?"<>|\u0000-\u001f
 
 export const reservedName = (id) => /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)|[. ]$/i.test(safeName(id));
 export const resolutionFile = (root, id) => path.join(reviewDir(root, id), 'resolutions.json');
+
+// Validate every component before opening the file, including on rechecks.
+export function evidenceHash(root, ref) {
+  const parts = ref.split(/[\\/]/);
+  let file = root;
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || reservedName(part) || /[<>:"|?*]|[. ]$/.test(part) || [...part].some(c => c.charCodeAt(0) < 32)) throw new Error('evidenceRef はリポジトリ内の相対パスを指定してください');
+    file = path.join(file, part);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink()) throw new Error('evidenceRef に存在しないパスやリンクは使えません');
+  }
+  if (!fs.lstatSync(file).isFile()) throw new Error('evidenceRef は通常ファイルを指定してください');
+  return shaBytes(fs.readFileSync(file));
+}
 
 // Every answer file of a feature, oldest first.
 export function readAnswers(root, id) {
@@ -457,6 +472,13 @@ const folders = (dir) => {
   try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch { return []; }
 };
 
+function validHistory(record) {
+  return recordSeal(record) === 'sealed' && record.kind === 'spec-relay-decisions'
+    && typeof record.feature === 'string' && record.feature.trim() && !reservedName(record.feature)
+    && Array.isArray(record.decisions) && record.decisions.every(d => validDecision(d)
+      && (d.differenceId === undefined || d.difference?.feature === record.feature));
+}
+
 // Every record on disk: { problems, legacy: [paths], sealed: count }. With a
 // feature id, only that feature's records (its runs, answers, agreements and
 // page locks, and the screenshots its runs kept); without one, also
@@ -500,13 +522,19 @@ export function recordState(root, featureId = null, includeManifest = true) {
     }
   }
   if (featureId === null && fs.existsSync(path.join(root, RUNS_DIR, 'finish.json'))) checkFile(`${RUNS_DIR}/finish.json`);
+  if (featureId === null && fs.existsSync(path.join(root, RUNS_DIR, 'acceptance.json'))) {
+    const rel = `${RUNS_DIR}/acceptance.json`;
+    const record = checkFile(rel);
+    if (recordSeal(record) !== 'sealed' || record.kind !== 'spec-relay-acceptance' || !validTime(record.at)
+      || ![record.reason, record.reviewer, record.version].every(v => typeof v === 'string' && v.trim())) problems.push(`${rel}: 受入記録または封印が不正です`);
+  }
   for (const dir of folders(path.join(root, REVIEW_DIR))) {
     if (!mine(dir)) continue;
     for (const name of jsonFiles(path.join(root, REVIEW_DIR, dir))) {
       if (name === 'resolutions.json') {
         const rel = `${REVIEW_DIR}/${dir}/${name}`;
         const record = checkFile(rel);
-        if (recordSeal(record) !== 'sealed' || record?.kind !== 'spec-relay-decisions' || !Array.isArray(record.decisions) || safeName(record.feature) !== dir) problems.push(`${rel}: invalid resolution record or missing seal`);
+        if (!validHistory(record) || safeName(record.feature) !== dir || (featureId !== null && record.feature !== featureId)) problems.push(`${rel}: invalid resolution record or missing seal`);
       }
       if (/^agreed(-\d+)?\.json$/.test(name)) checkFile(`${REVIEW_DIR}/${dir}/${name}`);
     }
@@ -527,12 +555,12 @@ export function featureInput(root, feature, options = {}) {
   }
   const validAnswers = answers.filter(a => recordSeal(a) !== 'broken');
   const resolutions = readJson(resolutionFile(root, id));
-  const decisions = recordSeal(resolutions) === 'sealed' && Array.isArray(resolutions.decisions) ? resolutions.decisions : [];
+  const decisions = validHistory(resolutions) && resolutions.feature === id ? resolutions.decisions : [];
   const questions = decisions.length ? runningQuestionsFrom(root).questions : [];
   return {
     feature, answers: validAnswers, lock: options.lock ?? testsLock(root, feature),
     oldRun: Object.hasOwn(options, 'oldRun') ? options.oldRun : readRun(root, 'old', id),
-    newRun: readRun(root, 'new', id),
+    newRun: Object.hasOwn(options, 'newRun') ? options.newRun : readRun(root, 'new', id),
     agreed: readAgreed(root, id), open: openFiles(root), records, decisions, questions, acceptTestChanges: options.acceptTestChanges,
   };
 }

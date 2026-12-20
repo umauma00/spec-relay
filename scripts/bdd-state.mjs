@@ -162,8 +162,8 @@ export function evaluateFeature(input) {
   // 新側の失敗や未比較は新側の再実行を妨げない。
   const runReasons = reasons.slice();
   for (const p of records) if (p.startsWith('migration/runs/new/')) add('new-record-invalid', p, newAction);
-  if (!newRun) add('new-missing', `${id}: not run on the new system yet`, 'implement, run on the new system, then review the new code (reviewer)');
-  else {
+  if (!newRun && scenarios.some(s => !excludedOn(s, 'new'))) add('new-missing', `${id}: not run on the new system yet`, 'implement, run on the new system, then review the new code (reviewer)');
+  else if (newRun) {
     if (newIssue) add('new-execution', newIssue, newAction);
     if (changedOpen.length) add('new-files-changed', `${id}: 新側専用ファイルの変更（${changedOpen.join(', ')}）。新側を再実行してください`, newAction);
     if (newRun.lock !== lock.hash) add('new-tests-changed', `${id}: tests/bdd/ changed after the run on the new system; run it again`, newAction);
