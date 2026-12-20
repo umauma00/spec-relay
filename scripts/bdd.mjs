@@ -105,7 +105,7 @@ import { appendDecisions, findingFor } from './bdd-decisions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { comparisonText, differenceLines, findGaps, issueText, summarizeComparison } from './bdd-trail.mjs';
+import { comparisonText, differenceLines, findGaps, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
@@ -304,7 +304,7 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash, input.open);
   const { reasons, canAgree, agreementValid, canRunNew, automaticDone, next, findings, changedOpen, passedOld, passedNew, state } = evaluateFeature({ ...input, comparison });
   const problems = reasons.map(r => r.exampleKey ? issueText(r) : r.reason);
-  const notices = [];
+  const notices = comparison.notices.map(noticeText);
   if (Array.isArray(agreed?.testsChangedAfterReview) && agreed.testsChangedAfterReview.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
   if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
   for (const s of feature.scenarios) if (s.tags.includes('@手動')) notices.push(`${s.id}: checked by a person (@手動), not by a run`);

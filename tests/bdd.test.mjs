@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import { tempDir, write } from './helpers.mjs';
 import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
-import { summarizeComparison, compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
+import { rowKey, summarizeRows, issueText, summarizeComparison, compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
@@ -1022,6 +1023,132 @@ test('gaps: entry points by address and method, and 結果 steps that check noth
   b.tags = ['@元で未確認'];
 });
 
+// Exercise the deployed template's actual fixture hooks without launching a browser.
+async function recordingTemplate() {
+  const root = tempDir();
+  const env = { SPEC_RELAY_SIDE: 'new', SPEC_RELAY_BASE_URL: 'http://localhost/app/', SPEC_RELAY_BDD_OUT: root, SPEC_RELAY_WRITE_QUERY_KEYS: 'op,id' };
+  const source = fs.readFileSync(path.join(KIT, 'templates/bdd/support.mjs'), 'utf8')
+    .replace('const env = process.env;', `const env = ${JSON.stringify(env)};`)
+    .replace("import { test as base, createBdd } from 'playwright-bdd';", 'const base = { extend: x => x }, createBdd = () => ({ Given() {} });')
+    .replace("import { expect as playwrightExpect } from '@playwright/test';", 'const playwrightExpect = () => {};');
+  write(root, 'support.mjs', source);
+  write(root, 'paths.json', '{"/complete.php":"/orders"}');
+  write(root, 'adapters/new.mjs', 'export default {};');
+  const support = await import(pathToFileURL(path.join(root, 'support.mjs')).href);
+  const capture = async (methods, snapshot) => {
+    support.adapter.snapshot = snapshot;
+    const $bddContext = { stepIndex: 0, bddTestData: { pickleLine: 10 } };
+    const previous = new Set(fs.readdirSync(root));
+    await support.test.evidence({ $bddContext }, evidence =>
+      support.test.specRelayRecord[0]({ $bddContext, $testInfo: { status: 'passed' }, evidence }, async () => {
+        if (!methods) return;
+        const handlers = {};
+        const page = { on: (name, fn) => { handlers[name] = fn; }, isClosed: () => true };
+        await support.test.page({ page, evidence }, async () => {
+          for (const method of methods) {
+            handlers.request({ method: () => method, url: () => 'http://localhost/app/orders?op=save&secret=x&id=1', resourceType: () => 'xhr' });
+          }
+          handlers.request({ method: () => 'POST', url: () => 'http://other.test/orders', resourceType: () => 'fetch' });
+        });
+      }));
+    return JSON.parse(fs.readFileSync(path.join(root, fs.readdirSync(root).find(f => !previous.has(f))), 'utf8'));
+  };
+  return { ...support, capture };
+}
+
+function compareExample(left, right, required = []) {
+  const s = sc('A-1', []);
+  return summarizeComparison({ id: 'A', scenarios: [s] }, trailRun('old', [[s, left]]), trailRun('new', [[s, right]]), undefined, undefined, { required });
+}
+
+test('同じ POST は表示をまとめても全回数を比較し、読み取りや外部宛ては数えない', async () => {
+  const { capture } = await recordingTemplate();
+  const one = await capture(['post']);
+  const two = await capture(['post', 'post']);
+  assert.equal(two.requests.length, 1);
+  assert.deepEqual(two.writeCounts, [{ method: 'POST', path: '/complete.php?id=1&op=save', count: 2 }]);
+  const diff = compareExample(one, two);
+  assert.equal(diff.different, 1);
+  assert.deepEqual(differenceLines(diff.scenarios), ['A-1: POST /complete.php?id=1&op=save　旧1回・新2回']);
+  assert.equal(compareExample(two, await capture(['POST', 'GET', 'POST', 'HEAD', 'OPTIONS'])).equal, 1);
+  const api = await capture(null);
+  assert.equal(api.writeCounts, null);
+  assert.equal(compareExample(api, api).notices[0].code, 'counts-na');
+  const required = compareExample(api, api, ['writeCounts']);
+  assert.equal(required.incomplete, 1);
+  assert.equal(required.issues[0].code, 'counts-na');
+  const cut = await capture(Array.from({ length: 502 }, (_, i) => i % 2 ? 'POST' : 'GET'));
+  assert.equal(cut.writeCounts[0].count, 251);
+  assert.equal(cut.trailCut, true);
+  assert.equal(compareExample(cut, cut).issues[0].code, 'trail-cut');
+});
+
+test('必要な観測だけを要求でき、旧形式の書き込み回数を推測しない', () => {
+  const legacy = { requests: [{ method: 'POST', path: '/orders' }] };
+  const optional = compareExample(legacy, legacy);
+  assert.equal(optional.incomplete, 0);
+  assert.equal(optional.notices[0].code, 'counts-unknown');
+  for (const field of ['writeCounts', 'stateAfter', 'data', 'outside']) {
+    const result = compareExample(legacy, legacy, [field]);
+    assert.equal(result.incomplete, 1);
+    assert.equal(result.issues[0].code, field === 'writeCounts' ? 'counts-unknown' : field);
+    assert.match(issueText(result.issues[0]), /双方とも未取得/);
+  }
+});
+
+test('テンプレートと比較側で列名・ネスト・型・重複を同じキーと集計値にする', async () => {
+  const template = await recordingTemplate();
+  const rows = [{ ID: 10, Meta: { z: null, a: [1, { X: 2 }] } }, { meta: { a: ['1', { X: '2' }], z: null }, id: '10' }, { id: 1 }];
+  const key = '{"id":"10","meta":{"a":["1",{"X":"2"}],"z":null}}';
+  const expected = createHash('sha256').update(JSON.stringify([['{"id":"1"}', 1], [key, 2]])).digest('hex');
+  for (const impl of [template, { rowKey, summarizeRows }]) {
+    assert.equal(impl.rowKey(rows[0]), key);
+    assert.equal(impl.rowKey(rows[1]), key);
+    assert.deepEqual(impl.summarizeRows(rows), { count: 3, digest: expected });
+  }
+  assert.deepEqual(Object.keys(template.dataChanges({ t: [rows[0]] }, { t: [rows[1]] })), []);
+});
+
+test('追加・削除の全件を比較し、実行後の件数と取得失敗を区別する', async () => {
+  const { dataChanges, capture } = await recordingTemplate();
+  const rows = Array.from({ length: 200 }, (_, id) => ({ id }));
+  const all = [...rows, rows[0]];
+  const changed = [...rows, { id: 202 }];
+  for (const removed of [false, true]) {
+    const record = list => ({ data: { changes: removed ? dataChanges({ t: list }, {}) : dataChanges({}, { t: list }) } });
+    const exact = record(rows); const over = record(all);
+    assert.equal(exact.data.changes.t.cut, undefined);
+    assert.equal(over.data.changes.t.cut, true);
+    const kind = removed ? 'removed' : 'added';
+    assert.equal(over.data.changes.t[kind].length, 200);
+    assert.equal(over.data.changes.t.totals[kind].count, 201);
+    assert.equal(compareExample(exact, over).different, 1);
+    assert.deepEqual(over.data.changes.t[kind], record(changed).data.changes.t[kind]);
+    assert.equal(compareExample(over, record(changed)).different, 1);
+    assert.equal(compareExample(over, record([...all].reverse())).equal, 1);
+    delete over.data.changes.t.totals;
+    const missing = compareExample(over, exact);
+    assert.equal(missing.incomplete, 1);
+    assert.equal(missing.issues[0].code, 'data-incomplete');
+    assert.deepEqual(differenceLines(missing.scenarios), []);
+  }
+  const ok = await capture(null, () => ({ t: [] }));
+  const more = await capture(null, () => ({ T: rows }));
+  assert.deepEqual(ok.stateAfter, { tables: { t: 0 } });
+  assert.match(differenceLines(compareExample(ok, more).scenarios).join(), /t 実行後　旧0件・新200件/);
+  let calls = 0;
+  const failed = await capture(null, () => {
+    if (++calls === 2) throw new Error('取得失敗');
+    return { t: [] };
+  });
+  assert.match(failed.stateAfter.error, /取得失敗/);
+  const result = compareExample(ok, failed);
+  assert.equal(result.incomplete, 1);
+  assert.equal(result.different, 0);
+  assert.deepEqual(result.issues.map(i => i.code), ['data', 'stateAfter']);
+  assert.deepEqual(differenceLines(result.scenarios), []);
+});
+
 test('old and new side by side: screens, requests and data beyond what the steps check', () => {
   const a = sc('A-1', [['Action', '確定する'], ['Outcome', '残る']]);
   const c = sc('A-3', [['Action', '新しく']], { tags: ['@変更'] });
@@ -1294,8 +1421,11 @@ test('scenarios run on the old system, go through the review page and then judge
   assert.deepEqual(ord3.visits.map((v) => [v.path, v.title]), [['/cart.php', 'カート'], ['/confirm.php', '注文確認'], ['/complete.php', '注文完了']]);
   assert.ok(ord3.requests.some((q) => q.method === 'POST' && q.path === '/complete.php'), JSON.stringify(ord3.requests));
   // Both snapshots see an empty cart: the Given fills it after reset, and checkout clears it.
-  assert.deepEqual(oldRun.scenarios['ORD-005'].pickles[0].data.changes.cart, { added: [{ name: 'ボールペン 黒', price: 120, qty: 10 }], removed: [] });
-  assert.deepEqual(ord3.data, { changes: { orders: { added: [{ no: 'A-000001', total: 3700, status: '受付' }], removed: [] } } });
+  const change = added => ({ added, removed: [], totals: { added: summarizeRows(added), removed: summarizeRows([]) } });
+  assert.deepEqual(oldRun.scenarios['ORD-005'].pickles[0].data.changes.cart, change([{ name: 'ボールペン 黒', price: 120, qty: 10 }]));
+  assert.deepEqual(ord3.data, { changes: { orders: change([{ no: 'A-000001', total: 3700, status: '受付' }]) } });
+  assert.deepEqual(ord3.stateAfter.tables, { orders: 1, cart: 0 });
+  assert.ok(ord3.writeCounts.some(q => q.path === '/complete.php' && q.method === 'POST' && q.count === 1));
   assert.equal(ord3.checks.length, 9);
   assert.ok(ord3.checks.slice(3).every((n) => n > 0), JSON.stringify(ord3.checks));
   // What the old shop sent to the outside systems: the warehouse call and the mail (ISO-2022-JP through sendmail).
@@ -1767,6 +1897,11 @@ test('record binds one result per source location and fails on missing, duplicat
   const save = (rows) => recordRun(root, 'old', f, rows, { lock: testsLock(root), runId: 'old' }).scenarios['ORD-001'].pickles[0];
   assert.equal(save(records).exampleKey, f.scenarios[0].pickles[0].exampleKey);
   assert.equal(save(records).status, 'passed');
+  const saved = save(records.map(r => ({ ...r, trailCut: true, writeCounts: null })));
+  assert.equal(saved.trailCut, true);
+  assert.equal(saved.writeCounts, null);
+  const s = sc('A-1', []);
+  assert.equal(findGaps({ id: 'A', scenarios: [s] }, trailRun('old', [[s, saved]])).issues[0].code, 'trail-cut');
   assert.match(save(records.slice(1)).error, /0件/);
   assert.match(save([...records, records[0]]).error, /2件/);
   edit(root, '# language: ja', '# language: ja\n# 移動');
@@ -1938,6 +2073,7 @@ test('HTTP の検査が通っても globalTeardown が失敗したら CLI・正�
   write(root, 'tests/bdd/support.mjs', "export { test } from 'playwright-bdd';");
   write(root, 'tests/bdd/steps/order.mjs', `
     import fs from 'node:fs';
+import { createHash } from 'node:crypto';
     import path from 'node:path';
     import { createBdd } from 'playwright-bdd';
     import { expect } from '@playwright/test';

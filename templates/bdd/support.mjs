@@ -123,7 +123,25 @@ export const expect = countingExpect(playwrightExpect);
 // What changed between two snapshots: per table, the rows that came and went
 // (a changed row is one of each).
 const ROWS_KEPT = 200;
-const rowKey = (row) => JSON.stringify(row && typeof row === 'object' ? Object.keys(row).sort().map((k) => [k, row[k]]) : row);
+// Keep in sync with scripts/bdd-trail.mjs. Only column names fold case.
+function plain(value) {
+  if (value == null) return null;
+  if (Array.isArray(value)) return value.map(plain);
+  if (typeof value !== 'object') return String(value);
+  return Object.fromEntries(Object.keys(value).sort().map(k => [k, plain(value[k])]));
+}
+export function rowKey(row) {
+  const columns = row && typeof row === 'object' && !Array.isArray(row)
+    ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v])) : row;
+  return JSON.stringify(plain(columns));
+}
+function summarizeKeys(keys) {
+  const counts = new Map();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  const sorted = [...counts.keys()].sort().map(key => [key, counts.get(key)]);
+  return { count: keys.length, digest: crypto.createHash('sha256').update(JSON.stringify(sorted)).digest('hex') };
+}
+export const summarizeRows = rows => summarizeKeys(rows.map(rowKey));
 // At most this many screens and requests per scenario (a page that polls sends thousands).
 const TRAIL_KEPT = 500;
 const keepIn = (list, item, same) => {
@@ -132,21 +150,56 @@ const keepIn = (list, item, same) => {
   if (list.length < TRAIL_KEPT) list.push(item); else list.cut = true;
 };
 export function dataChanges(before, after) {
-  const changes = {};
+  const changes = Object.create(null);
   const tables = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort();
   for (const table of tables) {
+    const original = before?.[table] ?? [];
     const left = new Map();
-    for (const row of before?.[table] ?? []) { const k = rowKey(row); left.set(k, [...(left.get(k) ?? []), row]); }
+    original.forEach((row, index) => {
+      const key = rowKey(row);
+      if (!left.has(key)) left.set(key, []);
+      left.get(key).push(index);
+    });
+    const matched = new Set();
     const added = [];
     for (const row of after?.[table] ?? []) {
-      const k = rowKey(row);
-      const same = left.get(k);
-      if (same?.length) same.pop(); else added.push(row);
+      const same = left.get(rowKey(row));
+      if (same?.length) matched.add(same.pop()); else added.push(row);
     }
-    const removed = [...left.values()].flat();
-    if (added.length || removed.length) changes[table] = { added: added.slice(0, ROWS_KEPT), removed: removed.slice(0, ROWS_KEPT), ...(added.length > ROWS_KEPT || removed.length > ROWS_KEPT ? { cut: true } : {}) };
+    const removed = original.filter((_, index) => !matched.has(index));
+    if (added.length || removed.length) changes[table] = {
+      totals: { added: summarizeRows(added), removed: summarizeRows(removed) },
+      added: added.slice(0, ROWS_KEPT), removed: removed.slice(0, ROWS_KEPT),
+      ...(added.length > ROWS_KEPT || removed.length > ROWS_KEPT ? { cut: true } : {}),
+    };
   }
   return changes;
+}
+
+function validateSnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.values(value).every(Array.isArray)) {
+    throw new Error('snapshot() はテーブルごとの行配列を返してください');
+  }
+  return value;
+}
+
+const writeQueryKeys = new Set((env.SPEC_RELAY_WRITE_QUERY_KEYS ?? '').split(',').map(k => k.trim()).filter(Boolean));
+function recordRequest(trail, request, step) {
+  const where = systemPath(request.url());
+  if (!where) return;
+  const method = request.method().toUpperCase();
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const query = new URLSearchParams([...new URLSearchParams(where.query)].filter(([k]) => writeQueryKeys.has(k)));
+    query.sort();
+    const path = where.path + (query.size ? `?${query}` : '');
+    const key = `${method} ${path}`;
+    if (!trail.writes.has(key)) trail.writes.set(key, { method, path, count: 0 });
+    trail.writes.get(key).count++;
+  }
+  const type = request.resourceType();
+  if (['document', 'xhr', 'fetch'].includes(type)) {
+    keepIn(trail.requests, { step, method, type, ...where }, (a, b) => a.method === b.method && a.path === b.path && a.query === b.query && a.step === b.step);
+  }
 }
 
 // What differs between the two systems, behind the same names on both sides.
@@ -251,12 +304,8 @@ export const test = base.extend({
       readTitle(trail.visits[trail.visits.length - 1]);
     });
     page.on('domcontentloaded', () => { const visit = trail.visits[trail.visits.length - 1]; if (visit && !visit.title) readTitle(visit); });
-    page.on('request', (request) => {
-      const type = request.resourceType();
-      if (!['document', 'xhr', 'fetch'].includes(type)) return;
-      const where = systemPath(request.url());
-      if (where !== null) keepIn(trail.requests, { step: evidence.stepOf().step, method: request.method(), type, ...where }, (a, b) => a.method === b.method && a.path === b.path && a.query === b.query && a.step === b.step);
-    });
+    trail.writes = new Map();
+    page.on('request', request => recordRequest(trail, request, evidence.stepOf().step));
     await use(page);
     if (!page.isClosed()) { const visit = trail.visits[trail.visits.length - 1]; if (visit && !visit.title) readTitle(visit); }
     await Promise.all(titles);
@@ -271,6 +320,7 @@ export const test = base.extend({
     const info = $testInfo;
     const counts = [];
     let data = null;
+    let stateAfter = null;
     let outsideSeen = null;
     const ids = ($bddContext.tags ?? []).filter((t) => t.startsWith('@id:')).map((t) => t.slice(4));
     const write = (status, error, failedStep) => {
@@ -288,6 +338,8 @@ export const test = base.extend({
         evidence: evidence.items,
         visits: evidence.trail.visits,
         requests: evidence.trail.requests,
+        writeCounts: evidence.trail.writes ? [...evidence.trail.writes.values()] : null,
+        ...(stateAfter ? { stateAfter } : {}),
         ...(evidence.trail.visits.cut || evidence.trail.requests.cut ? { trailCut: true } : {}),
         last: evidence.trail.last,
         steps: ($bddContext.bddTestData?.steps ?? []).length,
@@ -305,7 +357,8 @@ export const test = base.extend({
     const snapshot = typeof adapter.snapshot === 'function' ? adapter.snapshot.bind(adapter) : null;
     let before = null;
     if (snapshot) {
-      try { before = await snapshot(); if (!before || typeof before !== 'object') { data = { error: 'snapshot() returned no { table: [rows] } object' }; before = null; } } catch (error) { data = { error: `snapshot() before the scenario: ${error.message}` }; }
+      try { before = validateSnapshot(await snapshot()); }
+      catch (error) { data = { error: `実行前の snapshot()：${error.message}` }; }
     }
     counting = { counts, step: () => $bddContext.stepIndex };
     try { await use(); } finally { counting = null; }
@@ -318,7 +371,7 @@ export const test = base.extend({
     if (CONTROL) {
       try {
         const seen = await ask('/end');
-        outsideSeen = { calls: seen.calls, mails: seen.mails, ...(seen.cut ? { cut: true } : {}) };
+        outsideSeen = seen;
         // A mail is evidence the business reads, also when no step showed it.
         for (const mails of Object.values(seen.mails)) {
           for (const m of mails) {
@@ -327,7 +380,16 @@ export const test = base.extend({
         }
       } catch (error) { outsideSeen = { error: error.message }; }
     }
-    if (snapshot && before) { try { data = { changes: dataChanges(before, await snapshot()) }; } catch (error) { data = { error: `snapshot() after the scenario: ${error.message}` }; } }
+    if (snapshot) {
+      try {
+        const result = validateSnapshot(await snapshot());
+        stateAfter = { tables: Object.fromEntries(Object.entries(result).map(([table, rows]) => [table, rows.length])) };
+        if (before) data = { changes: dataChanges(before, result) };
+      } catch (error) {
+        data = { error: `実行後の snapshot()：${error.message}` };
+        stateAfter ??= data;
+      }
+    }
     const failed = info.status !== 'passed' && info.status !== 'skipped';
     if (after && !failed) { write('failed', after, null); throw new Error(after); }
     write(info.status, failed ? info.error?.message ?? info.errors?.[0]?.message ?? '' : '', failed ? $bddContext.stepIndex : null);

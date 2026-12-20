@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RUNS_DIR, openFiles, readFeatures, readRun, recordState, runImages, safeName, testsLock } from './bdd-model.mjs';
-import { comparisonText, issueText, summarizeComparison } from './bdd-trail.mjs';
+import { comparisonText, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
 import { esc } from './util.mjs';
 
 // The page loads nothing from elsewhere. Because script-src allows
@@ -111,31 +111,31 @@ export function renderCompare(root, id, { out } = {}) {
     const differs = c.pickles.some((p) => p.differs);
     if (differs) differing += 1;
     const pickles = c.pickles.map((p) => {
-      const note = p.excluded ? `比較対象外（${p.excluded}）` : p.issues.map(issueText).join('／');
+      const note = p.excluded ? `比較対象外（${p.excluded}）` : [...p.issues.map(issueText), ...p.notices.map(noticeText)].join('／');
       const vals = p.values ? `<div class="vals">${Object.entries(p.values).map(([k, v]) => `${esc(k)} ${esc(v)}`).join('・')}</div>` : '';
       const flowNote = p.flow.paths ? '<div class="diff">画面の流れが違います</div>' : p.flow.titles ? '<div class="diff">画面のタイトルが違います</div>' : '';
       const failed = !p.compared && p.old && p.new && (p.old.status !== 'passed' || p.new.status !== 'passed') ? '<div class="none">どちらかが通らなかったので、画面の流れ・書き込み・データ・外部への送信は比べていません。</div>' : '';
-      const req = p.requests.onlyOld.length || p.requests.onlyNew.length ? `<div class="diff">書き込みのリクエスト（GET 以外）が違います。元だけ：${p.requests.onlyOld.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}／新だけ：${p.requests.onlyNew.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}</div>` : '';
-      const data = p.data.map((d) => (d.what === 'snapshot'
-        ? `<div class="diff">データの記録（snapshot）：元 ${esc(d.old)}／新 ${esc(d.new)}</div>`
-        : `<div class="diff">データ <code>${esc(d.table)}</code> の${d.what === 'added' ? '増えた行' : '消えた行'}が違います<div class="two"><div class="side"><h3>元</h3>${rowsTable(d.old)}</div><div class="side"><h3>新</h3>${rowsTable(d.new)}</div></div></div>`)).join('');
+      const req = p.requests.counts.length ? `<div class="diff">${p.requests.counts.map(x => esc(x)).join('／')}</div>`
+        : p.requests.onlyOld.length || p.requests.onlyNew.length ? `<div class="diff">書き込みのリクエスト（GET・HEAD・OPTIONS を除く）が違います。元だけ：${p.requests.onlyOld.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}／新だけ：${p.requests.onlyNew.map((x) => `<code>${esc(x)}</code>`).join(' ') || 'なし'}</div>` : '';
+      const state = p.stateAfter.map(d => `<div class="diff">${esc(d.table)} 実行後　旧${esc(d.old)}件・新${esc(d.new)}件</div>`).join('');
+      const data = p.data.map(d => `<div class="diff">データ <code>${esc(d.table)}</code> の${d.what === 'added' ? '増えた行' : '消えた行'}が違います（旧${esc(d.oldCount ?? d.old.length)}件・新${esc(d.newCount ?? d.new.length)}件、表示は各200件まで）<div class="two"><div class="side"><h3>元</h3>${rowsTable(d.old)}</div><div class="side"><h3>新</h3>${rowsTable(d.new)}</div></div></div>`).join('');
       const sent = (items) => (items.length ? items.map((x) => ('subject' in x
         ? `<div class="item"><div>宛先 ${esc((x.to ?? []).join(', '))}</div><div>件名 ${esc(x.subject)}</div><pre>${esc(x.body)}</pre></div>`
         : `<div class="item"><code>${esc(`${x.method} ${x.path}${x.query ?? ''}`)}</code>${x.body ? `<pre>${esc(x.body)}</pre>` : ''}</div>`)).join('') : '<div class="none">なし</div>');
-      const out = (p.outside ?? []).map((d) => (d.kind === 'error'
-        ? `<div class="diff">外部への送信の記録：元 ${esc(d.onlyOld[0])}／新 ${esc(d.onlyNew[0])}</div>`
+      const out = (p.outside ?? []).map((d) => (d.oldCount !== undefined
+        ? `<div class="diff">${esc(d.name)} の外部送信に差があります（旧${esc(d.oldCount)}件・新${esc(d.newCount)}件）。全件集計で比較しました。</div>`
         : `<div class="diff">${d.kind === 'mails' ? 'メール' : '外部への呼び出し'} <code>${esc(d.name)}</code> が違います<div class="two"><div class="side"><h3>元だけ</h3>${sent(d.old)}</div><div class="side"><h3>新だけ</h3>${sent(d.new)}</div></div></div>`)).join('');
       const a = img('old', p.old?.last); const b = img('new', p.new?.last);
       const shot = (key, caption) => (key ? `<figure><img data-shot="${key}" alt="${caption}"><figcaption>${caption}</figcaption></figure>` : `<figure><div class="none">${caption}はありません</div></figure>`);
       const shots = a || b ? `<div class="shots"${a && b ? ' data-pair' : ''}>${shot(a, '元の最後の画面')}${shot(b, '新の最後の画面')}${a && b ? '<figure><canvas></canvas><figcaption class="px">表示すると違う画素を計算します</figcaption></figure>' : ''}</div>` : '';
-      return `<div class="pk">${vals}${note ? `<div class="none">${esc(note)}</div>` : ''}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${data}${out}${shots}</div>`;
+      return `<div class="pk">${vals}${note ? `<div class="none">${esc(note)}</div>` : ''}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${state}${data}${out}${shots}</div>`;
     }).join('');
     return `<section class="sc${differs ? ' differs' : ''}" id="sc-${esc(c.s.id)}"><h2><code>${esc(c.s.id)}</code> ${esc(c.s.name)}${differs ? '<span class="tag ng">差あり</span>' : ''}</h2>${pickles}</section>`;
   }).join('');
   const html = `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${CSP}<title>新旧の比較：${esc(feature.name)}</title><style>${CSS}</style></head>
 <body><h1>新旧の比較：${esc(feature.name)} <code>${esc(feature.id)}</code></h1>
-<p class="lead">同じシナリオを元と新のシステムで動かしたときの、ステップが確かめていない所の違いです。画面の流れ、ブラウザーが送った書き込みのリクエスト（GET 以外）、データの変化（アダプターに snapshot() があるとき）、最後の画面。違いがあっても、それだけでは誤りとは限りません。わざとの違いか、ステップの見落としかを人が判断します。</p>
+<p class="lead">同じシナリオを元と新のシステムで動かしたときの、ステップが確かめていない所の違いです。画面の流れ、ブラウザーが送った書き込みのリクエスト（GET・HEAD・OPTIONS を除く）、データの変化（アダプターに snapshot() があるとき）、最後の画面。違いがあっても、それだけでは誤りとは限りません。わざとの違いか、ステップの見落としかを人が判断します。</p>
 <div class="sum"><div><b>${compared.length}</b>シナリオ</div><div>${esc(comparisonText(comparison))}</div><div>元 ${esc(stamp(oldRun?.at) || '未実行')}<br>新 ${esc(stamp(newRun?.at) || '未実行')}</div></div>
 ${cards}
 <script type="application/json" id="shots">${JSON.stringify(Object.fromEntries([...shotKeys.values()].map((v) => [v.key, v.uri]))).replace(/</g, '\\u003c')}</script>

@@ -14,7 +14,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { changedNewFiles } from './bdd-state.mjs';
 import { TAG, excludedOn } from './bdd-model.mjs';
-import { outsideKey } from './outside.mjs';
+import { outsideKey, summarizeKeys } from './outside.mjs';
 import { esc } from './util.mjs';
 
 
@@ -195,10 +195,12 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
   // A 結果 step that made no check passes on any system.
   const unchecked = [];
   const notes = [];
+  const issues = [];
   for (const { s, r } of runs) {
     const kinds = stepKinds(s);
     const empty = new Set();
     for (const p of r.pickles ?? []) {
+      if (p.trailCut) issues.push({ code: 'trail-cut', scenario: s.id, line: p.line, reason: '画面・リクエストの記録上限を超えたため、入口の網羅を確認できません' });
       if (p.last && !(p.visits ?? []).length) notes.push(`${s.id}: used a browser but recorded no screen of the system (did it go to another address than --base?)`);
       if (p.status !== 'passed' || !Array.isArray(p.checks)) continue;
       if (p.checks.length !== kinds.length) { notes.push(`${s.id}: ${p.checks.length} step(s) counted, ${kinds.length} in the scenario; its checks were not compared (run it again with this kit's support.mjs)`); continue; }
@@ -206,10 +208,10 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
     }
     for (const step of empty) unchecked.push({ id: s.id, step });
   }
-  const problems = [];
+  const problems = issues.map(i => `${i.scenario}（${i.line}行目）：${i.reason}`);
   for (const e of entryRows) {
     if (e.manual) continue;
-    if (!e.reached) problems.push(`entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or, when the old system cannot run it, name it in the description of the @元で未確認 or @手動 scenario that covers it, or move the entry to the feature that does`);
+    if (!e.reached && !issues.length) problems.push(`entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or, when the old system cannot run it, name it in the description of the @元で未確認 or @手動 scenario that covers it, or move the entry to the feature that does`);
   }
   for (const u of unchecked) problems.push(`${u.id}: the 結果 step 「${u.step}」 checked nothing (no expect), so it passes on any system; make its step definition check what it says`);
   const level = new Map(deps.map((d) => [d.name, d.level]));
@@ -230,34 +232,78 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
     if (why.length && !String(s.description ?? '').trim()) problems.push(`${s.id}: ${why.join(' and ')} without a description; say under the scenario's name what could not be run or read (the old system cannot reach it, an outside API's answer from its contract, a library without source) so the reviewers know what is a guess`);
   }
   if (!runs.length) problems.push(`${feature.id}: no run on the old system for the scenarios as they are now`);
-  return { entries: entryRows, unchecked, problems, notes: [...new Set(notes)] };
+  return { entries: entryRows, unchecked, problems, issues, notes: [...new Set(notes)] };
 }
 
 // --- the old and the new run ------------------------------------------------------------
 
-const lowerKeys = (row) => (row && typeof row === 'object' && !Array.isArray(row) ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v])) : row);
-// A number the database driver gives as text ("10") is the same value as 10.
-const plain = (v) => (v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
-const rowKey = (row) => { const r = lowerKeys(row); return JSON.stringify(r && typeof r === 'object' ? Object.keys(r).sort().map((k) => [k, plain(r[k])]) : plain(r)); };
-const tally = (rows) => { const m = new Map(); for (const row of rows ?? []) { const k = rowKey(row); m.set(k, (m.get(k) ?? 0) + 1); } return m; };
-const sameTally = (a, b) => a.size === b.size && [...a].every(([k, n]) => b.get(k) === n);
+// Keep in sync with templates/bdd/support.mjs. Only column names fold case.
+function plain(value) {
+  if (value == null) return null;
+  if (Array.isArray(value)) return value.map(plain);
+  if (typeof value !== 'object') return String(value);
+  return Object.fromEntries(Object.keys(value).sort().map(k => [k, plain(value[k])]));
+}
+export function rowKey(row) {
+  const columns = row && typeof row === 'object' && !Array.isArray(row)
+    ? Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v])) : row;
+  return JSON.stringify(plain(columns));
+}
+export const summarizeRows = rows => summarizeKeys(rows.map(rowKey));
+const validTotal = (total, shown) => Number.isSafeInteger(total?.count) && total.count >= shown && /^[a-f0-9]{64}$/.test(total.digest);
+const sameTotal = (a, b) => a.count === b.count && a.digest === b.digest;
+const byName = obj => new Map(Object.entries(obj ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+const namesOf = (a, b) => [...new Set([...a.keys(), ...b.keys()])].sort();
 
-// Where the data changes of two runs differ: [{ table, what, old, new }].
+function completeData(data) {
+  return data?.changes && Object.values(data.changes).every(c => {
+    if (!c?.cut) return Boolean(c);
+    const kinds = ['added', 'removed'];
+    return kinds.every(k => validTotal(c.totals?.[k], c[k]?.length ?? 0))
+      && kinds.some(k => c.totals[k].count > (c[k]?.length ?? 0));
+  });
+}
+
+function completeOutside(outside) {
+  if (!outside?.cut) return true;
+  let exceeded = false;
+  for (const kind of ['calls', 'mails']) {
+    for (const [name, items] of Object.entries(outside[kind] ?? {})) {
+      const total = outside.totals?.[kind]?.[name];
+      if (!validTotal(total, items.length)) return false;
+      if (total.count > items.length) exceeded = true;
+    }
+  }
+  return exceeded;
+}
+
 export function dataDifferences(oldData, newData) {
   if (!oldData && !newData) return [];
-  if (oldData?.error || newData?.error) return [{ table: '', what: 'snapshot', old: oldData?.error ?? '', new: newData?.error ?? '' }];
-  if (!oldData || !newData) return [{ table: '', what: 'snapshot', old: oldData ? 'recorded' : 'no snapshot()', new: newData ? 'recorded' : 'no snapshot()' }];
-  const byName = (changes) => new Map(Object.entries(changes ?? {}).map(([t, c]) => [t.toLowerCase(), { name: t, ...c }]));
+  if (oldData?.error || newData?.error || !completeData(oldData) || !completeData(newData)) {
+    return [{ table: '', what: 'snapshot', old: oldData?.error, new: newData?.error }];
+  }
   const o = byName(oldData.changes); const n = byName(newData.changes);
   const out = [];
-  for (const t of [...new Set([...o.keys(), ...n.keys()])].sort()) {
-    const a = o.get(t) ?? { name: t, added: [], removed: [] };
-    const b = n.get(t) ?? { name: t, added: [], removed: [] };
+  for (const table of namesOf(o, n)) {
+    const a = o.get(table); const b = n.get(table);
     for (const what of ['added', 'removed']) {
-      if (!sameTally(tally(a[what]), tally(b[what]))) out.push({ table: a.name ?? b.name, what, old: a[what] ?? [], new: b[what] ?? [] });
+      const left = a?.[what] ?? []; const right = b?.[what] ?? [];
+      const x = a?.totals?.[what] ?? summarizeRows(left);
+      const y = b?.totals?.[what] ?? summarizeRows(right);
+      if (!sameTotal(x, y)) out.push({
+        table, what, old: left, new: right,
+        ...(a?.cut || b?.cut ? { oldCount: x.count, newCount: y.count } : {}),
+      });
     }
   }
   return out;
+}
+
+function stateDifferences(a, b) {
+  if (!a?.tables || !b?.tables || a.error || b.error) return [];
+  const o = byName(a.tables); const n = byName(b.tables);
+  return namesOf(o, n).filter(t => o.has(t) && n.has(t) && o.get(t) !== n.get(t))
+    .map(table => ({ table, old: o.get(table), new: n.get(table) }));
 }
 
 // What the systems sent to the outside systems (calls and mails) and the other
@@ -266,12 +312,20 @@ const outsideLabel = (item) => ('subject' in item ? `mail 「${item.subject}」 
 export function outsideDifferences(po, pn) {
   const a = po?.outside; const b = pn?.outside;
   if (!a && !b) return [];
-  if (a?.error || b?.error || !a || !b) return [{ name: '', kind: 'error', onlyOld: [a?.error ?? (a ? 'recorded' : 'not recorded')], onlyNew: [b?.error ?? (b ? 'recorded' : 'not recorded')] }];
+  if (a?.error || b?.error || !a || !b || !completeOutside(a) || !completeOutside(b)) return [{ name: '', kind: 'error', onlyOld: [a?.error ?? (a ? 'recorded' : 'not recorded')], onlyNew: [b?.error ?? (b ? 'recorded' : 'not recorded')] }];
   const out = [];
   for (const kind of ['calls', 'mails']) {
     const names = [...new Set([...Object.keys(a[kind] ?? {}), ...Object.keys(b[kind] ?? {})])].sort();
     for (const name of names) {
       const left = [...(a[kind]?.[name] ?? [])]; const right = [...(b[kind]?.[name] ?? [])];
+      const x = a.totals?.[kind]?.[name] ?? summarizeKeys(left.map(outsideKey));
+      const y = b.totals?.[kind]?.[name] ?? summarizeKeys(right.map(outsideKey));
+      if (sameTotal(x, y)) continue;
+      if (x.count > left.length || y.count > right.length) {
+        // Samples may be in different orders. Only the full totals establish a difference.
+        out.push({ name, kind, oldCount: x.count, newCount: y.count, onlyOld: [], onlyNew: [] });
+        continue;
+      }
       const onlyNew = [];
       for (const item of right) {
         const i = left.findIndex((x) => outsideKey(x) === outsideKey(item));
@@ -289,7 +343,82 @@ export function outsideDifferences(po, pn) {
 
 // What the browser asked the system to change: reads (GET) differ whenever a
 // page becomes a single-page app with an API, so only the writes compare.
-const requestSet = (p) => [...new Set((p?.requests ?? []).filter((q) => !['GET', 'HEAD', 'OPTIONS'].includes(String(q.method).toUpperCase())).map((q) => `${q.method} ${q.path}`))];
+function writeDifferences(a, b) {
+  const result = { counts: [], onlyOld: [], onlyNew: [] };
+  if (!a || !b || a.writeCounts === null || b.writeCounts === null) return result;
+  const known = Array.isArray(a.writeCounts) && Array.isArray(b.writeCounts);
+  if (!known && (a.trailCut || b.trailCut)) return result;
+  const counts = p => {
+    const map = new Map();
+    const items = Array.isArray(p.writeCounts) ? p.writeCounts : p.requests ?? [];
+    for (const item of items) {
+      const method = String(item.method).toUpperCase();
+      if (['GET', 'HEAD', 'OPTIONS'].includes(method)) continue;
+      // Legacy requests have the query in a separate field, without an allowlist.
+      const path = known ? item.path : String(item.path).split('?')[0];
+      map.set(`${method} ${path}`, item.count);
+    }
+    return map;
+  };
+  const left = counts(a); const right = counts(b);
+  for (const key of namesOf(left, right)) {
+    if (!known) {
+      if (!left.has(key)) result.onlyNew.push(key);
+      if (!right.has(key)) result.onlyOld.push(key);
+      continue;
+    }
+    const old = left.get(key) ?? 0; const next = right.get(key) ?? 0;
+    if (old !== next) result.counts.push(`${key}　旧${old}回・新${next}回`);
+  }
+  return result;
+}
+
+function observations(po, pn, required, issue, notice) {
+  for (const [field, label] of [['data', 'データの変化'], ['outside', '外部への送信'], ['stateAfter', '実行後の件数'], ['writeCounts', '書き込み回数']]) {
+    const needed = required.includes(field);
+    if (po[field] == null && pn[field] == null && needed) {
+      if (field === 'writeCounts') {
+        const api = po[field] === null && pn[field] === null;
+        issue('both', api ? 'counts-na' : 'counts-unknown', `${label}は双方とも未取得（${api ? 'page 未使用のため対象外' : 'counts-unknown'}）`);
+      } else issue('both', field, `${label}は双方とも未取得`);
+      continue;
+    }
+    for (const [side, p] of [['old', po], ['new', pn]]) {
+      const value = p[field];
+      if (field === 'writeCounts' && !Array.isArray(value)) {
+        const api = value === null;
+        (needed ? issue : notice)(side, api ? 'counts-na' : 'counts-unknown', api
+          ? 'page 未使用のため書き込み回数は対象外です'
+          : '書き込み回数は不明です（counts-unknown）。回数の確認には最新の support.mjs で再実行してください');
+      } else if (!value) {
+        if (needed || (field !== 'stateAfter' && (po[field] || pn[field]))) issue(side, field, `${label}の記録がありません`);
+        else if (field === 'stateAfter' && (po[field] || pn[field])) notice(side, field, '実行後の件数は未取得です');
+      } else if (value.error) {
+        issue(side, field, `${label}を確認できません（${value.error}）`);
+      } else if (field === 'data' && !completeData(value)) {
+        issue(side, 'data-incomplete', 'データの変化の全件集計がありません');
+      } else if (field === 'outside' && !completeOutside(value)) {
+        issue(side, 'outside-incomplete', '外部送信の記録上限を超え、全件集計がありません');
+      } else if (field === 'stateAfter' && (!value.tables || !Object.values(value.tables).every(n => Number.isSafeInteger(n) && n >= 0))) {
+        issue(side, field, '実行後のテーブル件数を確認できません');
+      }
+    }
+  }
+  if (po.stateAfter?.tables && pn.stateAfter?.tables) {
+    const a = byName(po.stateAfter.tables); const b = byName(pn.stateAfter.tables);
+    for (const table of namesOf(a, b)) {
+      if (!a.has(table) || !b.has(table)) issue(a.has(table) ? 'new' : 'old', 'stateAfter', `${table} の実行後の件数は未取得です`);
+    }
+  }
+  for (const [side, p] of [['old', po], ['new', pn]]) {
+    if (p.trailCut) issue(side, 'trail-cut', '画面・リクエストの記録上限を超えました');
+    for (const kind of ['calls', 'mails']) {
+      for (const [name, total] of Object.entries(p.outside?.totals?.[kind] ?? {})) {
+        if (total?.count > 200) notice(side, 'outside-cut', `${name} の外部送信は全${total.count}件です（明細は先頭200件）`);
+      }
+    }
+  }
+}
 
 // Legacy records can only be trusted at the original line, with the same values.
 export function resolveExample(s, sp, record) {
@@ -312,7 +441,7 @@ export function resolveExample(s, sp, record) {
   return { pickle };
 }
 
-export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newRun?.lock, open = newRun?.open) {
+export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newRun?.lock, open = newRun?.open, { required = [] } = {}) {
   const staleNew = changedNewFiles(newRun, open).length > 0;
   const out = [];
   for (const s of feature.scenarios) {
@@ -320,10 +449,12 @@ export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newR
     const current = (run) => run?.lock === lock && run?.scenarios?.[s.id]?.hash === s.hash ? run.scenarios[s.id] : null;
     const o = current(oldRun); const n = staleNew ? null : current(newRun);
     const pickles = s.pickles.map((sp) => {
+      const notices = [];
+      const notice = (side, code, reason) => notices.push({ code, side, scenario: s.id, line: sp.line, reason });
       const issues = [];
       const issue = (side, code, reason) => issues.push({
         code, feature: feature.id, scenario: s.id, exampleKey: sp.exampleKey, line: sp.line, side, reason,
-        nextAction: side === 'old' ? `bdd.mjs run old --feature ${feature.id} --base <URL>` : 'bdd.mjs run new --base <URL>',
+        nextAction: side === 'both' ? '新旧両方で記録を取得してください' : side === 'old' ? `bdd.mjs run old --feature ${feature.id} --base <URL>` : 'bdd.mjs run new --base <URL>',
       });
       const lookup = (run, side) => {
         if (side === 'new' && staleNew) {
@@ -341,46 +472,41 @@ export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newR
       const po = lookup(oldRun, 'old'); const pn = lookup(newRun, 'new');
       const fo = screenFlow(po); const fn = screenFlow(pn);
       const both = !excluded && !issues.length;
-      if (both) {
-        for (const [field, label] of [['data', 'データの変化'], ['outside', '外部への送信']]) {
-          if (!po[field] && !pn[field]) continue;
-          for (const [side, p] of [['old', po], ['new', pn]]) {
-            if (!p[field] || p[field].error) issue(side, field, `${label}を確認できません（${p[field]?.error || '記録なし'}）`);
-          }
-        }
-      }
-      const flow = both ? {
+      if (both) observations(po, pn, required, issue, notice);
+      const flow = both && !po.trailCut && !pn.trailCut ? {
         paths: fo.map((f) => f.path).join(' → ') !== fn.map((f) => f.path).join(' → '),
         titles: fo.length === fn.length && fo.some((f, i) => f.title && fn[i].title && f.title !== fn[i].title),
       } : { paths: false, titles: false };
-      const ro2 = requestSet(po); const rn2 = requestSet(pn);
-      const requests = both ? { onlyOld: ro2.filter((x) => !rn2.includes(x)), onlyNew: rn2.filter((x) => !ro2.includes(x)) } : { onlyOld: [], onlyNew: [] };
+      const requests = writeDifferences(both ? po : null, pn);
+      const stateAfter = both ? stateDifferences(po.stateAfter, pn.stateAfter) : [];
       const data = both ? dataDifferences(po.data, pn.data).filter((d) => d.what !== 'snapshot') : [];
       const outside = both ? outsideDifferences(po, pn).filter((d) => d.kind !== 'error') : [];
-      const differs = flow.paths || flow.titles || requests.onlyOld.length > 0 || requests.onlyNew.length > 0 || data.length > 0 || outside.length > 0;
+      const differs = flow.paths || flow.titles || stateAfter.length > 0 || requests.counts.length > 0 || requests.onlyOld.length > 0 || requests.onlyNew.length > 0 || data.length > 0 || outside.length > 0;
       const state = excluded ? 'excluded' : issues.length ? 'incomplete' : differs ? 'different' : 'equal';
-      return { state, excluded, issues, exampleKey: sp.exampleKey, values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both && !issues.length, flow, requests, data, outside, differs };
+      return { state, excluded, issues, notices, stateAfter, exampleKey: sp.exampleKey, values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both && !issues.length, flow, requests, data, outside, differs };
     });
     out.push({ s, old: o, new: n, pickles });
   }
   return out;
 }
 
-export function summarizeComparison(feature, oldRun, newRun, lock, open) {
-  const scenarios = compareRuns(feature, oldRun, newRun, lock, open);
+export function summarizeComparison(feature, oldRun, newRun, lock, open, options = {}) {
+  const scenarios = compareRuns(feature, oldRun, newRun, lock, open, options);
   const counts = { required: 0, compared: 0, equal: 0, different: 0, incomplete: 0, excluded: 0 };
   const issues = [];
   const exclusions = [];
+  const notices = [];
   for (const { s, pickles } of scenarios) {
     for (const p of pickles) {
       counts[p.state]++;
       issues.push(...p.issues);
+      notices.push(...p.notices);
       if (p.excluded) exclusions.push({ scenario: s.id, exampleKey: p.exampleKey, reason: p.excluded });
     }
   }
   counts.compared = counts.equal + counts.different;
   counts.required = counts.compared + counts.incomplete;
-  return { ...counts, issues, exclusions, scenarios };
+  return { ...counts, issues, notices, exclusions, scenarios };
 }
 
 export function comparisonText(c) {
@@ -388,7 +514,12 @@ export function comparisonText(c) {
   return `比較対象${c.required ? ` ${c.required}例` : 'なし'}・比較済み ${c.compared}例・未比較 ${c.incomplete}例・差あり ${c.different}例・対象外 ${c.excluded}例${tags.length ? `（${tags.join('、')}）` : ''}`;
 }
 
+export function noticeText(i) {
+  return `${i.scenario}（${i.line}行目）${i.side === 'old' ? '旧' : '新'}：${i.reason}`;
+}
+
 export function issueText(i) {
+  if (i.side === 'both') return `${i.scenario}（${i.line}行目）未比較：${i.reason}。${i.nextAction}`;
   return `${i.scenario}（${i.line}行目）未比較：${i.side === 'old' ? '元' : '新'}のシステムで${i.reason}。再実行：${i.nextAction}`;
 }
 
@@ -402,10 +533,12 @@ export function differenceLines(compared) {
       const what = [
         p.flow.paths && `screens ${p.oldFlow.map((f) => f.path).join('→') || '(none)'} / new ${p.newFlow.map((f) => f.path).join('→') || '(none)'}`,
         p.flow.titles && 'screen titles',
+        ...p.requests.counts,
+        ...p.stateAfter.map(d => `${d.table} 実行後　旧${d.old}件・新${d.new}件`),
         p.requests.onlyOld.length && `writes only on old: ${p.requests.onlyOld.join(', ')}`,
         p.requests.onlyNew.length && `writes only on new: ${p.requests.onlyNew.join(', ')}`,
-        p.data.length && `data: ${p.data.map((d) => (d.what === 'snapshot' ? `snapshot (old: ${d.old}; new: ${d.new})` : `${d.table} ${d.what} ${d.old.length}/${d.new.length}`)).join(', ')}`,
-        ...(p.outside ?? []).map((d) => (d.kind === 'error' ? `outside systems (old: ${d.onlyOld[0]}; new: ${d.onlyNew[0]})` : `${d.name}: ${[d.onlyOld.length && `only on old ${d.onlyOld.join(', ')}`, d.onlyNew.length && `only on new ${d.onlyNew.join(', ')}`].filter(Boolean).join('; ')}`)),
+        p.data.length && `data: ${p.data.map(d => `${d.table} ${d.what} ${d.oldCount ?? d.old.length}/${d.newCount ?? d.new.length}`).join(', ')}`,
+        ...(p.outside ?? []).map((d) => (d.oldCount !== undefined ? `${d.name} 外部送信に差あり　旧${d.oldCount}件・新${d.newCount}件` : `${d.name}: ${[d.onlyOld.length && `only on old ${d.onlyOld.join(', ')}`, d.onlyNew.length && `only on new ${d.onlyNew.join(', ')}`].filter(Boolean).join('; ')}`)),
       ].filter(Boolean);
       lines.push(`${c.s.id}${where}: ${what.join('; ')}`);
     }

@@ -271,6 +271,9 @@ export function record(root, side, feature, records, { evidenceDir, open = side 
         ...identity, status: rec.status, error: rec.error, failedStep: rec.failedStep, evidence: rec.evidence,
         // Recorded by the kit for every scenario: what the scenario went through.
         visits: rec.visits ?? [], requests: rec.requests ?? [], last: rec.last ?? null, checks: rec.checks ?? [], ...(rec.data ? { data: rec.data } : {}),
+        ...(rec.writeCounts !== undefined ? { writeCounts: rec.writeCounts } : {}),
+        ...(rec.trailCut ? { trailCut: true } : {}),
+        ...(rec.stateAfter ? { stateAfter: rec.stateAfter } : {}),
         ...(rec.outside ? { outside: rec.outside } : {}),
       };
     });
