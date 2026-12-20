@@ -2730,6 +2730,10 @@ test('PR08 モードと合意・手動・旧側なし', withInventory, async () 
   const lock = testsLock(root, ord(root));
   const before = report();
   assert.equal(before.counts.compared, 4);
+  // The analysis scope is part of the survey approval: adding it after the
+  // approval asks the person to approve again before finish can pass.
+  assert.equal(finish(root).code, 1);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(finish(root).code, 0);
   rule.reason += 'を確認';
   save();
@@ -2742,6 +2746,7 @@ test('PR08 モードと合意・手動・旧側なし', withInventory, async () 
   for (const mode of ['required', 'warn', 'off']) {
     configure(mode);
     await scan(root);
+    assert.equal(approve(root, 'survey', quietly).code, 0);
     const required = mode === 'required';
     for (const r of [gaps(root, ord(root)), status(root)]) {
       assert.equal(r.inventory.findings.some(i => i.code === 'missing-example'), mode !== 'off');
@@ -2804,6 +2809,7 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   }
   configure('required', { highRiskCandidateIds: rule.candidateIds });
   await scan(root);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
   const excluded = { ...rule, decision: 'exclude', cases: undefined, reason: '別機能で扱う' };
   save([excluded]);
   assert.equal(report().code, 2);
@@ -2818,5 +2824,9 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   fs.unlinkSync(path.join(root, inventoryConfig));
   assert.equal(status(root).inventory.previousScope.mode, 'required');
   assert.equal(report().mode, 'off');
+  // Deleting the approved required settings does not finish quietly: the
+  // person approves the survey again, now without analysis.
+  assert.equal(finish(root).code, 1);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(finish(root).code, 0);
 });

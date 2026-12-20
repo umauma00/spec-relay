@@ -78,7 +78,7 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 短絡評価の右辺にある呼び出しには、左辺の条件を関連付けます。たとえば `active && fetch("/orders")` の HTTP 候補には「`active` が真のとき」という guard が付きます。
 
-未対応の構文は無言で0件にせず、件数と位置を診断で報告します。現在の未対応は C# の `switch`、PHP の `match`、Python の `match`、Ruby の `case/in`、Go の型 `switch` です。未対応の文法を解析済みとして扱いません。
+未対応の構文は無言で0件にせず、件数と位置を診断で報告します。現在の未対応は C# の `switch`、PHP の `match`、Python の `match`、Ruby の `case/in`、Go の型 `switch` です。未対応の構文を含むファイルは、対応部分の候補は残しますが完全解析には数えず、`requiredExtensions` の充足にも使わず、状態は `incomplete` になります（`required` では完了を保留し、`warn` では注意として出します）。C# の `switch` を含む案件では、対応表で人が確認できるようになるまで `warn` で運用するか、対象を明示的に除外してください。
 
 別名解決は初版の限界です。`const ship = fetch; ship("/orders")` や `import` の別名は、候補として数えず `alias-not-resolved` の診断で限界を表示します。
 
@@ -103,16 +103,18 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 候補 ID は言語・相対パス・クラスと関数の識別子・構文種別・正規化したトークン列から作るハッシュで、秘密のリテラルを含みません。空白やコメントの違いでは変わらず（`if(x>=5000)` と `if(x >= 5000)` は同じ ID）、演算子が変われば別 ID になります（`>=` と `>`）。文字列内部の空白や演算子は保持します。同一関数内で同じ候補が重なる場合は出現順と親の分岐を記録し、対応が曖昧なものは `ambiguous` とします。
 
-同じ入力なら、時刻を除いて同じ結果を同じ並び順で出力します。書き込みは同一ディレクトリの一時ファイルを検証してから入れ替えます。ソースの追加・削除・内容、設定、ルール、文法の版が変われば結果は `stale` になります。時刻だけで一致は決めません。解析に失敗した場合は、以前の成功結果を最新扱いにしません。
+同じ入力なら、時刻を除いて同じ結果を同じ並び順で出力します。書き込みは同一ディレクトリの一時ファイルを検証してから入れ替えます。出力先の祖先やファイル自体がリンク・ジャンクションの場合は、リンク先を壊さないよう書き込みを拒否します。ソースの追加・削除・内容、設定、ルール、文法の版が変われば結果は `stale` になります。時刻だけで一致は決めません。解析に失敗した場合は失敗を共有の `manifest.json` に記録し、以前の成功結果を最新扱いにしません（`.work/` を消したり別の環境で開いたりしても復活しません）。走査中にソースが追加・変更された場合も成功として封印しません。
 
-`status` は設定がある場合に解析状態（未実施・最新・`stale`・失敗・件数・確認時刻）を表示します。`finish` は `mode: "required"` のとき実ファイルから鮮度を再確認し、結果がない・古い・解析に失敗していれば完了を保留します。`warn` では注意として出します。
+再走査時の変更・削除・移動の照合と再対応候補の提示は、対応表と一緒に扱う次の工程（`inventory check`）の担当です。この工程では候補 ID・出現順・`ambiguous` を記録するところまでを行います。
+
+`status` は設定がある場合に保存済みの解析状態（未実施・最新・`stale`・失敗・`incomplete`・件数・確認時刻）を表示します。通常の `status` はソース全体を読み直しません。`finish` は実ファイルから鮮度を再確認し、`mode: "required"` で結果がない・古い・失敗・`incomplete` なら完了を保留します。`warn` では注意として出し、`off` では判定に使いません（壊れた `manifest.json` も `required` のときだけ完了を止めます）。
 
 ## 終了コードと診断
 
 | 終了コード | 意味 |
 |---|---|
 | `0` | 成功、または警告のみ |
-| `1` | 要求した解析の未達（対象0件、`requiredExtensions` の解析済み0件、対象の構文エラーなど） |
+| `1` | 要求した解析の未達（対象0件、`requiredExtensions` の解析済み0件、構文エラー、未対応構文など）。`mode` によらず、完全解析できなかったものがあれば `1` です。`mode` は `finish` での扱いだけを決めます |
 | `2` | 使い方・設定・依存不足 |
 
 `--json` の標準出力には JSON だけを出します。
@@ -127,7 +129,9 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 | `unsupported-syntax` | 未対応の構文（件数と位置付き） |
 | `alias-not-resolved` | 別名解決の限界 |
 | `syntax-error` / `partial` | 構文エラー。ファイルは完全解析に入らない |
-| `empty-file` | 空ファイル |
+| `empty-file` | 空ファイル（`__init__.py` のような目印。失敗にはせず、必須拡張子の充足にも数えません） |
+| `parse-error` | そのファイルの解析が例外で終わった（他のファイルの走査は続けます） |
+| `http-context-unresolved` | `file_get_contents` の文脈引数が変数経由などで、HTTP 用か確定できない |
 | `invalid-encoding` | 指定した文字コードで読めない |
 | `too-large` | `maxFileBytes` 超過 |
 | `read-error` / `source-changed` | 読み取り失敗、解析中の変更 |
@@ -140,12 +144,14 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 解析は導入先の `migration/.local/analysis/node_modules` のコードを実行するため、`inventory scan` の起動前と `doctor.mjs` で次を検証します。
 
-- `git ls-files migration/.local/analysis/node_modules` が空であること（リポジトリに含まれたコードは実行しません。`.gitignore` は追跡済みファイルには効かないためです）。
+- `git ls-files migration/.local/analysis migration/.work/analysis` が空であること（リポジトリに含まれたコードは実行せず、作業結果も混入させません。`.gitignore` は追跡済みファイルには効かないためです）。未追跡でも、否定パターンなどで実効的に除外されていなければ止めます。
 - `migration/.local/analysis/package-lock.json` がキットの `templates/analysis/package-lock.json` と一致すること。
+- 依存までの祖先と読み込む JS・WASM がリンク・ジャンクションでないこと（追跡検査の見えない場所にある実体を実行しません）。
+- git リポジトリなのに git が使えず検査できない場合は、検査済みとは扱わず止めます（git のないただのフォルダでは診断を出して続けます）。
 
-どちらかが崩れていれば実行せず、復旧コマンド（`git rm -r --cached`、`inventory init` の再実行、`npm.cmd ci`）を表示します。
+どれかが崩れていれば実行せず、復旧コマンド（`git rm -r --cached`、`inventory init` の再実行、`npm.cmd ci`）を表示します。
 
-`migration/analysis/config.json` は人の設定として、`manifest.json` はキットが書く記録として、フックがエージェントの編集を止めます。`mode: "required"` を書き換えて完了条件を無力化することはできません。
+`migration/analysis/config.json` のモードと対象範囲（`mode`・`include`・`exclude`・`requiredExtensions`・上限・文字コードと、`kit.json` の `sourceRoot`・`targetRoot`）は調査承認の対象です。承認後に `required` を緩める、範囲を狭める、設定ファイルを消す、といった変更は調査の再承認が必要になります。案件ルール（`rules`）の追加・調整と解析結果そのものは承認対象に含めません。フック（既定は無効）は補助策で、エージェントによる設定・manifest の編集やフォルダごとの削除を止めます。封印と承認の限界は [SAFEGUARDS.md](SAFEGUARDS.md) と同じです。
 
 ## サンプルでの再現値
 
