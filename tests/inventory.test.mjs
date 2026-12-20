@@ -7,7 +7,7 @@ import { init, finish, status, approvalState } from '../scripts/bdd.mjs';
 import { recordState, recordSeal, sealRecord, sha, testsLock } from '../scripts/bdd-model.mjs';
 import { KIT_ROOT } from '../scripts/config.mjs';
 import { initInventory, scan, analysisSummary, analysisConfigDigest } from '../scripts/inventory/index.mjs';
-import { tempDir, write } from './helpers.mjs';
+import { copyTree, tempDir, write } from './helpers.mjs';
 
 const local = 'migration/.local/analysis';
 const config = 'migration/analysis/config.json';
@@ -27,9 +27,17 @@ const run = (root) => cli(root, 'inventory', 'scan', '--json');
 
 function repo(fixture) {
   const root = tempDir('旧 コード ');
-  if (fixture) fs.cpSync(path.join(KIT_ROOT, 'tests/fixtures', fixture), root, { recursive: true });
+  if (fixture) copyTree(path.join(KIT_ROOT, 'tests/fixtures', fixture), root);
   initInventory(root);
-  fs.cpSync(installed, path.join(root, local, wasm), { recursive: true });
+  const target = path.join(root, local, wasm);
+  copyTree(installed, target);
+  // Fail here, not inside scan(), if the test copy itself is incomplete.
+  const pkg = path.join(target, 'package.json');
+  assert.equal(fs.existsSync(pkg) && JSON.parse(fs.readFileSync(pkg, 'utf8')).version, '0.3.1',
+    `copyTree failed from ${installed} to ${target}`);
+  for (const file of ['tree-sitter.js', 'tree-sitter.wasm']) {
+    assert.ok(fs.existsSync(path.join(target, 'wasm', file)), `missing copied wasm/${file} in ${target}`);
+  }
   return root;
 }
 
