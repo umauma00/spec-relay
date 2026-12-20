@@ -10,6 +10,7 @@
       "scripts/**/*.mjs",
       "scripts/bdd-review/review.js",
       "tests/*.test.mjs",
+      "tests/evaluation/**/*.mjs",
       "tests/helpers.mjs",
       "com.github.copilot/**/*.mjs",
       "templates/bdd/*.mjs",

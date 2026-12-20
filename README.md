@@ -96,6 +96,7 @@ Windows での注意点は [WINDOWS.md](docs/WINDOWS.md) にあります。
 | [DATABASE.md](docs/DATABASE.md) | データベースの扱いと定義の書き出し方 |
 | [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 止まったときの対処と、フック（試験中） |
 | [UPGRADING.md](docs/UPGRADING.md) | 前の版から更新するとき |
+| [EVALUATION.md](docs/EVALUATION.md) | 移行品質とレビュー負担の比較手順、採点と記録欄 |
 | [DEVELOPMENT.md](docs/DEVELOPMENT.md) | キットの開発（リポジトリの構成とテスト） |
 
 ## ライセンス
