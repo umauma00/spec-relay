@@ -13,7 +13,7 @@ export function identities(language, path) {
   return (scope, syntax, node, parent) => {
     const id = sha(JSON.stringify([language, path, scope, syntax, tokens(node)]), 64);
     const matches = seen.get(id) ?? [];
-    const identity = { id, occurrence: matches.length + 1, parent, ambiguous: false };
+    const identity = { id, scope: scope.map(name => /^[\p{L}\p{N}_$]+$/u.test(name) ? name : '?').join('.'), occurrence: matches.length + 1, parent, ambiguous: false };
     matches.push(identity);
     seen.set(id, matches);
     if (matches.length > 1) identity.ambiguous = matches[0].ambiguous = true;

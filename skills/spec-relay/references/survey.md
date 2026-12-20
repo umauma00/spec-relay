@@ -48,6 +48,8 @@ come at once with the code's evidence.
    side effects as material for the survey and the scenarios; the scan never
    rewrites `inventory.md`, which stays the person's entry-point list
    (docs/INVENTORY.md).
+   解析を使う場合は対象範囲と高リスク指定を人と確認する。未対応言語・解析失敗を調べ、
+   `bdd.mjs status --json` の未割当候補を先に整理し、人に分類を提案する。
 3. **Check the inventory.** One checker per folder group: entry points the
    inventory missed or misdescribed, written to
    `migration/.work/survey/check-<n>.md`. Give the findings to one analyst

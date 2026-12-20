@@ -194,9 +194,9 @@ test('main prints an ASCII deny, nothing otherwise, and survives bad input', () 
   assert.equal(r.status, 0);
 });
 
-test('agents cannot edit the inventory settings or sealed manifest', () => {
+test('agents cannot edit the inventory settings, decisions or sealed manifest', () => {
   const dir = on();
-  for (const file of ['migration/analysis/config.json', 'migration/analysis/manifest.json']) {
+  for (const file of ['migration/analysis/config.json', 'migration/analysis/manifest.json', 'migration/analysis/features/ORD.json']) {
     assert.ok(edit(dir, file));
     assert.ok(shell(dir, `Set-Content ${file} x`));
   }

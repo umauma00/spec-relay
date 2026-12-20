@@ -87,7 +87,7 @@ Windows での注意点は [WINDOWS.md](docs/WINDOWS.md) にあります。
 |---|---|
 | [WORKFLOW.md](docs/WORKFLOW.md) | 流れと設計、置き場所、今後の課題 |
 | [BDD.md](docs/BDD.md) | シナリオの書き方、コマンド、レビューの HTML、合意の決まり |
-| [INVENTORY.md](docs/INVENTORY.md) | 旧コードの条件式と副作用候補の抽出（任意） |
+| [INVENTORY.md](docs/INVENTORY.md) | 任意の旧コード解析（`bdd.mjs inventory init`・`inventory scan`）と具体例・実行記録の照合（`bdd.mjs inventory check ORD [--json]`） |
 | [CANVAS.md](docs/CANVAS.md) | 質問と進み具合を canvas で見る（任意） |
 | [SETUP.md](docs/SETUP.md) | 導入の詳しい手順 |
 | [WINDOWS.md](docs/WINDOWS.md) | Windows での準備と注意点 |

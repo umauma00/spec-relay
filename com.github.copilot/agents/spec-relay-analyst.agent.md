@@ -224,3 +224,5 @@ or `tests/bdd/steps/common.mjs` only when the task gives them to you.
 - A correction after a failed old run: the old system is right. Fix the
   scenario or the step so that it describes what the old system does; never
   loosen an `expect` to make it pass.
+
+解析を使う場合は、設定・対応表の編集は人に任せる。入口から通常・例外・境界の具体例を選ぶ。候補数をシナリオ数の目標にせず、期待値は Gherkin に書く。

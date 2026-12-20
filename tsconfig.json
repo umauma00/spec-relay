@@ -16,6 +16,7 @@
     "types": ["node"]
   },
   "files": [
+    "scripts/inventory/coverage.mjs",
     "scripts/bdd-state.mjs",
     "scripts/bdd-decisions.mjs",
     "scripts/util.mjs",

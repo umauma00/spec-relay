@@ -82,3 +82,5 @@ code behind them contradicts. 場所 names both scenario ids.
 
 Do not judge whether the behavior is good; only whether the scenarios
 describe the code.
+
+解析を使う場合は、設定・対応表の編集は人に任せる。旧コードを独立に読み、人の対応表とオーケストレーターから渡された `inventory check` の結果を突き合わせる。抽出漏れもファイル・関数・行と必要な例を判定表に書く。境界値の選び方は docs/INVENTORY.md に従う。
