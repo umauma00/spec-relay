@@ -7,6 +7,7 @@
 //   migration/runs/<old|new>/<feature id>.json          the last run on each system, with evidence
 //   migration/runs/<old|new>/<feature id>/*.jpg         its screenshots
 //   migration/review/<feature id>/answers/*.json        the answers the reviewers sent back
+//   migration/review/<feature id>/resolutions.json     decisions on missing behaviour
 //   migration/review/<feature id>/agreed.json           the scenarios as they were agreed
 //
 // Every such record carries a seal (`sealed`, below), so a record changed
@@ -22,19 +23,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { posix } from './util.mjs';
+import { CHOICES, TAG, answerState, excludedOn, executionProblem, lockChanges, reviewedLocks, evaluateFeature } from './bdd-state.mjs';
+import { runningQuestionsFrom } from './questions.mjs';
+export { CHOICES, TAG, answerState, excludedOn, executionProblem, lockChanges, reviewedLocks };
 
 export const FEATURES_DIR = 'migration/features';
 export const RUNS_DIR = 'migration/runs';
 export const REVIEW_DIR = 'migration/review';
 export const BDD_DIR = 'tests/bdd';
 
-// Tags with a meaning for the kit. Any other tag is kept and shown as it is.
-export const TAG = {
-  change: '@変更', // the new system behaves differently on purpose: not run on the old system
-  unverified: '@元で未確認', // could not be run on the old system: the reason is in notes.md
-  manual: '@手動', // checked by a person (printouts and the like): not run on either system
-  estimated: '@推定', // an outside system answers from a contract, not from a recording
-};
 const ID = /^@id:(.+)$/;
 const MEANING = new Set([TAG.change, TAG.unverified, TAG.manual]);
 export const sha = (text, size = 16) => crypto.createHash('sha256').update(text).digest('hex').slice(0, size);
@@ -102,6 +99,7 @@ export function readFeatures(root, lib = gherkinLib(root)) {
   // Ids name files (runs, answers), and Windows does not tell ORD-1 from ord-1.
   const claim = (id, where) => {
     const key = safeName(id).toLowerCase();
+    if (reservedName(key)) problems.push(`${where}: Windows reserved name: ${id}`);
     if (seen.has(key)) problems.push(`${where}: the id @id:${id} is also used at ${seen.get(key)} (ids that differ only in upper and lower case or in \\/:*?"<>| count as the same); every feature and scenario needs its own`);
     else seen.set(key, where);
   };
@@ -257,23 +255,6 @@ export function scenarioText(s) {
   return lines;
 }
 
-// 例が通っていても、後処理を含む実行全体の終了を別に確認する。
-export function executionProblem(run) {
-  if (!run) return null;
-  const e = run.execution;
-  if (e?.status === 'passed' || e?.status === 'not-required') return null;
-  const why = !e || e.status === 'running' ? '全体終了未確認'
-    : `実行失敗（${e.stage ?? '検査'}、${e.reason}${e.launchError ? `、${e.launchError}` : ''}）`;
-  return `${run.feature} (${run.side})：${why}。bdd.mjs run ${run.side} で再実行してください`;
-}
-
-// Whether a scenario runs on a side, or the tag that keeps it off.
-export function excludedOn(scenario, side) {
-  if (scenario.tags.includes(TAG.manual)) return TAG.manual;
-  if (side === 'old' && scenario.tags.includes(TAG.change)) return TAG.change;
-  if (side === 'old' && scenario.tags.includes(TAG.unverified)) return TAG.unverified;
-  return null;
-}
 export const tagFilter = (side) => (side === 'old' ? `not ${TAG.manual} and not ${TAG.change} and not ${TAG.unverified}` : `not ${TAG.manual}`);
 
 // --- the tests the scenarios run with ---------------------------------------------
@@ -400,8 +381,6 @@ export function openFiles(root) {
   }
   return out;
 }
-export const lockChanges = (before = {}, after = {}) => [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((f) => before[f] !== after[f]).sort();
-
 // --- records ------------------------------------------------------------------------
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
@@ -417,6 +396,9 @@ export const pageLockFile = (root, id, lock) => path.join(reviewDir(root, id), '
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Windows forbids ASCII control characters in file names.
 export const safeName = (text) => String(text).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^\.+/, '_').slice(0, 120) || '_';
 
+export const reservedName = (id) => /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)|[. ]$/i.test(safeName(id));
+export const resolutionFile = (root, id) => path.join(reviewDir(root, id), 'resolutions.json');
+
 // Every answer file of a feature, oldest first.
 export function readAnswers(root, id) {
   const dir = path.join(reviewDir(root, id), 'answers');
@@ -426,13 +408,11 @@ export function readAnswers(root, id) {
     .sort((a, b) => String(a.exportedAt).localeCompare(String(b.exportedAt)));
 }
 export const ANSWERS_KIND = 'spec-relay-review-answers';
-export const CHOICES = { keep: 'このままでよい', change: '変えたい', unused: '使っていない', unsure: '分からない' };
-
 // --- seals on the records -------------------------------------------------------------
 //
 // The hook (scripts/hook.mjs) refuses the writes it can recognise, but a shell
 // command can write a file in ways no pattern reads. So every record the kit
-// writes (approvals, runs, answers, agreements, the page locks, finish) carries
+// writes (approvals, runs, answers, resolutions, agreements, the page locks, finish) carries
 // a seal: the SHA-256 of the record without the seal itself, in a `sealed`
 // field. A record edited afterwards no longer matches its seal, and the
 // commands that decide on it (status, check, agree, run new, review, finish)
@@ -521,6 +501,11 @@ export function recordState(root, featureId = null) {
   for (const dir of folders(path.join(root, REVIEW_DIR))) {
     if (!mine(dir)) continue;
     for (const name of jsonFiles(path.join(root, REVIEW_DIR, dir))) {
+      if (name === 'resolutions.json') {
+        const rel = `${REVIEW_DIR}/${dir}/${name}`;
+        const record = checkFile(rel);
+        if (recordSeal(record) !== 'sealed' || record?.kind !== 'spec-relay-decisions' || !Array.isArray(record.decisions) || safeName(record.feature) !== dir) problems.push(`${rel}: invalid resolution record or missing seal`);
+      }
       if (/^agreed(-\d+)?\.json$/.test(name)) checkFile(`${REVIEW_DIR}/${dir}/${name}`);
     }
     for (const name of jsonFiles(path.join(root, REVIEW_DIR, dir, 'answers'))) checkFile(`${REVIEW_DIR}/${dir}/answers/${name}`);
@@ -529,63 +514,27 @@ export function recordState(root, featureId = null) {
   return { problems, legacy, sealed };
 }
 
-// For each scenario of a feature, the latest answer of each reviewer to the
-// scenario as it is now (the same hash), and whether anyone answered an
-// earlier version: { [id]: { current: [{ reviewer, choice, comment, at }], earlier: { text, at } | null } }.
-export function answerState(feature, answers) {
-  const out = {};
-  for (const s of feature.scenarios) out[s.id] = { current: [], earlier: null };
-  const latest = new Map();
+// 判定に必要な記録をここで読み、表示や判定からファイル操作を切り離す。
+export function featureInput(root, feature, options = {}) {
+  const id = feature.id;
+  const answers = options.answers ?? readAnswers(root, id);
+  const records = recordState(root, id).problems;
   for (const file of answers) {
-    for (const a of file.answers ?? []) {
-      const entry = out[a.id];
-      if (!entry) continue;
-      const s = feature.scenarios.find((x) => x.id === a.id);
-      if (a.hash === s.hash) latest.set(`${a.id}\u0000${file.reviewer}`, { reviewer: file.reviewer, choice: a.choice, comment: a.comment ?? '', at: file.exportedAt, lock: file.lock ?? null });
-      else if (Array.isArray(a.text)) entry.earlier = { text: a.text, at: file.exportedAt };
-    }
+    const problem = recordProblem(`the answers of ${file.reviewer} for ${id} (${REVIEW_DIR}/${safeName(id)}/answers/)`, file);
+    if (problem) records.push(problem);
   }
-  for (const [key, value] of latest) out[key.split('\u0000')[0]].current.push(value);
-  return out;
+  const validAnswers = answers.filter(a => recordSeal(a) !== 'broken');
+  const resolutions = readJson(resolutionFile(root, id));
+  const decisions = recordSeal(resolutions) === 'sealed' && Array.isArray(resolutions.decisions) ? resolutions.decisions : [];
+  const questions = decisions.length ? runningQuestionsFrom(root).questions : [];
+  return {
+    feature, answers: validAnswers, lock: options.lock ?? testsLock(root, feature),
+    oldRun: Object.hasOwn(options, 'oldRun') ? options.oldRun : readRun(root, 'old', id),
+    newRun: readRun(root, 'new', id),
+    agreed: readAgreed(root, id), open: openFiles(root), records, decisions, questions, acceptTestChanges: options.acceptTestChanges,
+  };
 }
 
-// The tests (lock hashes) of the pages whose answers count now; null for an
-// answer file without one.
-export const reviewedLocks = (state) => [...new Set(Object.values(state).flatMap((s) => s.current.map((a) => a.lock ?? null)))];
-
-// What still stands between a feature and its agreement: a list of problems,
-// empty when it can be agreed. Every scenario needs at least one answer
-// "このままでよい" to its current text and no other answer to it; a scenario
-// that runs on the old system must have passed there as it is now.
-export function agreementProblems(root, feature, { answers = readAnswers(root, feature.id), oldRun = readRun(root, 'old', feature.id), lock = testsLock(root, feature), acceptTestChanges = false } = {}) {
-  const problems = [...lock.problems];
-  // The answers and the old run are records: one changed after the kit wrote
-  // it (its seal no longer matches) decides nothing.
-  for (const file of answers) {
-    const problem = recordProblem(`the answers of ${file.reviewer} for ${feature.id} (${REVIEW_DIR}/${safeName(feature.id)}/answers/)`, file);
-    if (problem) problems.push(problem);
-  }
-  const runProblem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
-  if (runProblem) problems.push(runProblem);
-  const issue = executionProblem(oldRun);
-  if (issue) problems.push(issue);
-  const state = answerState(feature, answers);
-  // The reviewers judged what the old system showed with the tests of their
-  // page. Tests changed since then (a step that checks less passes the old
-  // system just as well) need the page made again, or a person who read the change.
-  const stale = reviewedLocks(state).filter((l) => l !== lock.hash);
-  if (stale.length && !acceptTestChanges) problems.push(`${feature.id}: tests/bdd/ changed after the review page the answers came from was made. Make the page again (bdd.mjs review) and ask again, or, when a person has read the change and it checks no less, agree with --tests-changed-after-review (it is recorded)`);
-  for (const s of feature.scenarios) {
-    const { current } = state[s.id];
-    const label = `${s.id} 「${s.name}」`;
-    const others = current.filter((a) => a.choice !== 'keep');
-    if (others.length) for (const a of others) problems.push(`${label}: ${a.reviewer} answered 「${CHOICES[a.choice] ?? a.choice}」${a.comment ? `: ${a.comment}` : ''} (change the scenario and ask again, or delete it)`);
-    else if (!current.length) problems.push(`${label}: no reviewer has answered it as it is now`);
-    if (!excludedOn(s, 'old')) {
-      const r = oldRun?.scenarios?.[s.id];
-      if (!r || r.hash !== s.hash) problems.push(`${label}: not run on the old system as it is now (run \`bdd.mjs run old\`)`);
-      else if (r.status !== 'passed') problems.push(`${label}: failed on the old system`);
-    }
-  }
-  return problems;
+export function agreementProblems(root, feature, options = {}) {
+  return evaluateFeature(featureInput(root, feature, options)).agreementReasons.map(r => r.reason);
 }

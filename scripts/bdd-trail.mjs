@@ -12,6 +12,7 @@
 //     beyond what the steps check: other screens, other requests, other data,
 //     other calls and mails to the outside systems.
 import { isDeepStrictEqual } from 'node:util';
+import { changedNewFiles } from './bdd-state.mjs';
 import { TAG, excludedOn } from './bdd-model.mjs';
 import { outsideKey } from './outside.mjs';
 import { esc } from './util.mjs';
@@ -311,12 +312,13 @@ export function resolveExample(s, sp, record) {
   return { pickle };
 }
 
-export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newRun?.lock) {
+export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newRun?.lock, open = newRun?.open) {
+  const staleNew = changedNewFiles(newRun, open).length > 0;
   const out = [];
   for (const s of feature.scenarios) {
     const excluded = excludedOn(s, 'old') || excludedOn(s, 'new');
     const current = (run) => run?.lock === lock && run?.scenarios?.[s.id]?.hash === s.hash ? run.scenarios[s.id] : null;
-    const o = current(oldRun); const n = current(newRun);
+    const o = current(oldRun); const n = staleNew ? null : current(newRun);
     const pickles = s.pickles.map((sp) => {
       const issues = [];
       const issue = (side, code, reason) => issues.push({
@@ -324,6 +326,10 @@ export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newR
         nextAction: side === 'old' ? `bdd.mjs run old --feature ${feature.id} --base <URL>` : 'bdd.mjs run new --base <URL>',
       });
       const lookup = (run, side) => {
+        if (side === 'new' && staleNew) {
+          if (!excluded) issue(side, 'new-files-changed', '新側専用ファイルが変更されました');
+          return null;
+        }
         if (run && run.lock !== lock) {
           if (!excluded) issue(side, 'test-version', 'テストの版が違います');
           return null;
@@ -360,8 +366,8 @@ export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newR
   return out;
 }
 
-export function summarizeComparison(feature, oldRun, newRun, lock) {
-  const scenarios = compareRuns(feature, oldRun, newRun, lock);
+export function summarizeComparison(feature, oldRun, newRun, lock, open) {
+  const scenarios = compareRuns(feature, oldRun, newRun, lock, open);
   const counts = { required: 0, compared: 0, equal: 0, different: 0, incomplete: 0, excluded: 0 };
   const issues = [];
   const exclusions = [];

@@ -19,7 +19,7 @@ import { summarizeComparison, compareRuns, differenceLines, entryPattern, featur
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
-import { readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
+import { openFiles, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
 import { renderReview } from '../scripts/bdd-review.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,8 +48,7 @@ const edit = (root, from, to) => {
 };
 
 // A run record as `bdd.mjs run` writes it, every scenario with the given status.
-function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsLock(root), run: runId = null, pickle = {} } = {}) {
-  const f = ord(root);
+function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsLock(root), run: runId = null, pickle = {}, feature: f = ord(root) } = {}) {
   const images = runImages(root, side, f.id);
   fs.mkdirSync(images, { recursive: true });
   if (shot) fs.writeFileSync(path.join(images, 'aaaa.jpg'), Buffer.from('fake jpeg'));
@@ -58,7 +57,7 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
     pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
-  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, scenarios }));
+  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios }));
 }
 
 let clock = Date.parse('2026-12-17T00:00:00Z');
@@ -263,6 +262,8 @@ test('the new system runs only against agreed scenarios that passed on the old s
   fs.appendFileSync(path.join(root, 'tests/bdd/steps/order.mjs'), '// weaker\n');
   assert.match(newRunProblems(root, ord(root), lock()).join(), /tests\/bdd\/ changed after the last run on the old system \(steps\/order\.mjs\)/);
   fakeRun(root, 'old');
+  assert.match(newRunProblems(root, ord(root), lock()).join(), /changed after the agreement/);
+  assert.equal(agree(root, 'ORD', { ...quietly, testsChangedAfterReview: true }).code, 0);
   assert.deepEqual(newRunProblems(root, ord(root), lock()), []);
   edit(root, '残り 10）', '残り 10 個）');
   const problems = newRunProblems(root, ord(root), lock()).join('\n');
@@ -270,7 +271,7 @@ test('the new system runs only against agreed scenarios that passed on the old s
   assert.match(problems, /ORD-002: did not pass on the old system as it is now/);
 });
 
-test('a feature is done when every scenario passed on the new system; changed tests are pointed out', () => {
+test('a feature is done when every scenario passed on the new system; changed tests require fresh agreement', () => {
   const root = repo();
   fakeRun(root, 'old');
   take(root, answers(root, '佐藤', allKeep));
@@ -281,15 +282,15 @@ test('a feature is done when every scenario passed on the new system; changed te
   fakeRun(root, 'new');
   let r = check(root, ord(root));
   assert.equal(r.done, true, r.problems.join('\n'));
-  assert.deepEqual(r.notices, []);
+  assert.match(r.notices.join(), /written for the new system/);
   assert.equal(status(root).rows[0].done, true);
-  // The steps changed after the agreement and passed on the old system again: done, but shown.
+  // The steps changed after the agreement and passed on the old system again: both runs pass, but the agreement is stale.
   fs.appendFileSync(path.join(root, 'tests/bdd/steps/order.mjs'), '// changed\n');
   fakeRun(root, 'old');
   fakeRun(root, 'new');
   r = check(root, ord(root));
-  assert.equal(r.done, true);
-  assert.match(r.notices.join(), /changed after the agreement: steps\/order\.mjs/);
+  assert.equal(r.done, false);
+  assert.match(r.problems.join(), /changed after the agreement: steps\/order\.mjs/);
 });
 
 test('records are sealed: one changed after the kit wrote it is named and decides nothing; one from before seals is accepted', () => {
@@ -1747,7 +1748,7 @@ test('finish must not lose an order difference after comments move the examples'
   assert.equal(finish(root).code, 1);
 
   const lang = '# language: ja';
-  edit(root, lang, lang + '\n# 受注\n# 配送\n# 金額\n# 注文');
+  edit(root, lang, `${lang}\n# 受注\n# 配送\n# 金額\n# 注文`);
   assert.equal(finish(root).code, 1, '差分あり、または未比較のため停止する');
 });
 
@@ -1961,4 +1962,208 @@ test('同じ実行で生成が中断した機能、成功した機能、手動�
   assert.equal(runs.MAN.run, runs.ORD.run);
   assert.equal(runs.EXP.run, runs.ORD.run);
   assert.equal(renderReview(root, 'ORD').code, 0);
+});
+
+function completedOrder(without) {
+  const root = repo();
+  if (without) fs.unlinkSync(path.join(root, 'tests/bdd', without));
+  documents(root);
+  for (const [file, drop] of [['migration/plan.md', '| EXP |'], ['migration/survey/inventory.md', '/export.php']]) {
+    write(root, file, fs.readFileSync(path.join(root, file), 'utf8').split('\n').filter(line => !line.includes(drop)).join('\n'));
+  }
+  for (const step of ['survey', 'design']) assert.equal(approve(root, step, quietly).code, 0);
+  const requests = ['/cart.php', '/confirm.php'].map(path => ({ method: 'GET', path }));
+  fakeRun(root, 'old', { run: 'old', pickle: { requests } });
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(status(root).rows[0].canAgree, true);
+  assert.equal(status(root).rows[0].agreementValid, false);
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  fakeRun(root, 'new', { run: 'new', pickle: { requests } });
+  assert.equal(finish(root).code, 0);
+  return root;
+}
+
+test('PR03 変更の範囲と理由が各コマンドと Canvas で一致する', async t => {
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const { state } = await import('../scripts/canvas.mjs');
+  const output = [];
+  t.mock.method(console, 'log', line => output.push(line));
+  t.mock.method(globalThis, 'fetch', async () => new Response('注文済み'));
+  const cases = [
+    ...['change', 'unused', 'unsure'].map(choice => [choice, root => take(root, answers(root, '鈴木', { 'ORD-001': choice })), 'answer-objection']),
+    ['不足', root => take(root, { ...answers(root, '鈴木', allKeep), missing: '休日の処理' }), 'missing-unresolved'],
+    ...['steps/ORD.mjs', 'adapters/old.mjs', 'steps/order.mjs'].map(file => [file, root => write(root, `tests/bdd/${file}`, '// 変更'), 'old-tests-changed']),
+    ...['paths.json', 'adapters/new.mjs'].flatMap(file => ['追加', '変更', '削除'].map(op => [`${file} ${op}`, root => {
+      const target = path.join(root, 'tests/bdd', file);
+      if (op === '削除') fs.unlinkSync(target);
+      else fs.writeFileSync(target, '{}');
+    }, 'new-files-changed', op === '追加' ? file : null])),
+    ...[['500円 |', '501円 |'], ['@id:ORD-001', '@id:ORD-001 @配送'], ['もし 注文確認へ進む', 'もし 注文確認へ戻る']].map(([a, b]) => [b, root => edit(root, a, b), 'old-stale']),
+    ['コメント', root => edit(root, '# language: ja', '# language: ja\n# 移動'), undefined],
+  ];
+  for (const [name, mutate, code, without] of cases) {
+    const root = completedOrder(without);
+    mutate(root);
+    const feature = ord(root);
+    const c = check(root, feature);
+    const canAgree = !code || code === 'new-files-changed';
+    assert.equal(c.canAgree, canAgree, name);
+    assert.equal(c.agreementValid, canAgree, name);
+    assert.equal(c.done, !code, name);
+    assert.equal(newRunProblems(root, feature, testsLock(root)).length === 0, canAgree, name);
+    assert.equal(await main(['status', '--json', '--root', root]), 0);
+    const st = JSON.parse(output.at(-1));
+    assert.equal(st.next.startsWith('finished:'), !code, name);
+    assert.equal(st.nextReason?.code, code, name);
+    const fin = finish(root);
+    assert.equal(fin.code, code ? 1 : 0, name);
+    for (const result of [c, st.rows[0], fin, state(root, { fresh: true }).rows[0]]) assert.equal(result.reasons[0]?.code, code, name);
+    if (code === 'new-files-changed') {
+      assert.equal(c.comparison.incomplete, 6);
+      assert.equal(renderCompare(root, 'ORD').comparison.incomplete, 6);
+    }
+    const result = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), {
+      ...quietly,
+      execute: async (_bin, args, { env }) => {
+        if (args[0] === 'test') writeEvidence(root, env);
+        return { code: 0, signal: null, timedOut: false };
+      },
+    });
+    assert.equal(result.code, canAgree ? 0 : 1, name);
+    if (!canAgree) assert.equal(result.reasons[0].code, code, name);
+    else assert.equal(check(root, feature).done, true);
+    const a = agree(root, 'ORD', quietly);
+    assert.equal(a.code === 0, canAgree, name);
+    if (!canAgree) assert.equal(a.reasons[0].code, code, name);
+  }
+});
+
+test('PR03 指摘の再出力・処置・質問・封印と再合意の履歴', async () => {
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const { importResolutions } = await import('../scripts/bdd.mjs');
+  const root = completedOrder();
+  const first = { ...answers(root, '佐藤', allKeep), missing: '休日の\n  注文' };
+  take(root, first);
+  const row = () => status(root).rows[0];
+  const findingId = row().findings[0].findingId;
+  const file = path.join(root, 'input.json');
+  const resolve = fields => {
+    fs.writeFileSync(file, JSON.stringify({ feature: 'ORD', findingId, reviewer: '田中', at: '2026-12-18T10:00:00Z', ...fields }));
+    return importResolutions(root, file).code;
+  };
+  for (const invalid of [
+    { disposition: 'excluded' }, { disposition: 'excluded', reviewer: '', reason: '終了' },
+    { disposition: 'linked', linkedScenarioIds: ['ORD-99'] }, { disposition: 'question', questionId: 'R1' },
+    { disposition: 'excluded', findingId: 'CON', reason: '終了' }, { disposition: 'other' },
+  ]) assert.equal(resolve(invalid), 1);
+  const question = answer => write(root, 'migration/questions.md', `## 進行中の質問\n### R1 休日\n- **答え**：${answer}\n`);
+  question('');
+  assert.equal(resolve({ disposition: 'question', questionId: 'R1' }), 0);
+  assert.equal(await main(['resolution', 'import', file, '--root', root]), 0);
+  assert.equal(row().canAgree, false);
+  question('受け付ける');
+  assert.equal(row().canAgree, false);
+  assert.equal(resolve({ disposition: 'linked', linkedScenarioIds: ['ORD-001'], at: '2026-12-19T10:00:00Z' }), 0);
+  assert.equal(row().canAgree, true);
+  assert.equal(row().agreementValid, false);
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  assert.equal(readAgreed(root, 'ORD').findings[0].decision.questionId, 'R1');
+  const dir = path.join(root, 'migration/review/ORD');
+  assert.ok(fs.readdirSync(dir).some(n => /^agreed-\d+.json$/.test(n)));
+  take(root, first);
+  take(root, { ...answers(root, '佐藤', { 'ORD-001': 'keep' }), missing: ' 休日の 注文 ' });
+  assert.equal(row().findings.length, 1);
+  assert.equal(row().done, true);
+  question('');
+  assert.equal(row().canAgree, false);
+  question('受け付ける');
+  assert.equal(resolve({ disposition: 'excluded', reason: '対象外', at: '2026-12-20T10:00:00Z' }), 0);
+  assert.equal(row().agreementValid, false);
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  const saved = path.join(dir, 'resolutions.json');
+  const record = JSON.parse(fs.readFileSync(saved, 'utf8'));
+  assert.equal(recordSeal(record), 'sealed');
+  assert.equal(record.decisions.length, 3);
+  const { sealed, ...unsealed } = record;
+  assert.ok(sealed);
+  fs.writeFileSync(saved, JSON.stringify(unsealed));
+  assert.equal(row().reasons[0].code, 'record-invalid');
+  record.decisions[2].reason = '変更';
+  fs.writeFileSync(saved, JSON.stringify(record));
+  assert.equal(row().reasons[0].code, 'record-invalid');
+  assert.equal(agree(root, 'ORD', quietly).code, 1);
+  assert.equal(importResolutions(root, file).code, 1);
+});
+
+test('PR03 同時刻の競合と古い文面を区別し、テスト差の承認は次の版に持ち越さない', () => {
+  const root = completedOrder();
+  const keep = answers(root, '鈴木', allKeep);
+  const other = { ...answers(root, '鈴木', { 'ORD-001': 'change' }), exportedAt: keep.exportedAt };
+  for (const files of [[keep, other], [other, keep]]) assert.equal(answerState(ord(root), files)['ORD-001'].current[0].conflict, true);
+  take(root, other);
+  take(root, keep);
+  assert.equal(check(root, ord(root)).reasons[0].code, 'answer-conflict');
+  assert.match(fs.readFileSync(renderReview(root, 'ORD').file, 'utf8'), /回答が競合しています/);
+  take(root, answers(root, '鈴木', allKeep));
+  assert.equal(check(root, ord(root)).done, true);
+  const steps = path.join(root, 'tests/bdd/steps/order.mjs');
+  fs.writeFileSync(steps, fs.readFileSync(steps, 'utf8').replace(/await expect[^\n]+/, ''));
+  const requests = ['/cart.php', '/confirm.php'].map(path => ({ method: 'GET', path }));
+  for (let n = 0; n < 2; n++) {
+    for (const side of ['old', 'new']) fakeRun(root, side, { run: `${side}-${n}`, pickle: { requests } });
+    assert.equal(check(root, ord(root)).done, false);
+    const blocked = finish(root, { 'accept-differences': true });
+    assert.equal(blocked.code, 1);
+    assert.equal(blocked.reasons[0].code, 'review-tests-changed');
+    assert.equal(agree(root, 'ORD', quietly).reasons[0].code, 'review-tests-changed');
+    assert.equal(agree(root, 'ORD', { ...quietly, testsChangedAfterReview: true }).code, 0);
+    assert.equal(check(root, ord(root)).done, true);
+    assert.equal(finish(root).code, 0);
+    assert.deepEqual(readAgreed(root, 'ORD').approvedChanges, [{ from: keep.lock, to: testsLock(root).hash }]);
+    fs.appendFileSync(steps, '// 次の版');
+  }
+  edit(root, '500円 |', '501円 |');
+  take(root, { ...other, exportedAt: new Date(clock + 10000).toISOString() });
+  assert.equal(status(root).rows[0].answered, '3/4');
+  assert.equal(check(root, ord(root)).reasons.some(r => r.code === 'answer-objection'), false);
+  edit(root, '@id:ORD\n', '@id:nUl.txt\n');
+  assert.match(readFeatures(root).problems.join(), /Windows reserved/);
+});
+
+test('PR03 機能別ステップは所有機能だけ、共通ステップは両機能を差し戻す', () => {
+  const root = repo();
+  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品\n  @id:RET-001\n  シナリオ: 返品\n    もし 返品する\n');
+  const { features, problems } = readFeatures(root);
+  assert.deepEqual(problems, []);
+  for (const f of features) {
+    const lock = testsLock(root, f);
+    fakeRun(root, 'old', { feature: f, lock });
+    take(root, answers(root, '営業', { ...allKeep, 'RET-001': 'keep' }, { feature: f, lock: lock.hash }));
+    assert.equal(agree(root, f.id, quietly).code, 0);
+    fakeRun(root, 'new', { feature: f, lock });
+    assert.equal(check(root, f).done, true);
+  }
+  write(root, 'tests/bdd/steps/RET.mjs', '// 返品');
+  const valid = id => status(root).rows.find(r => r.id === id).agreementValid;
+  assert.equal(valid('ORD'), true);
+  assert.equal(valid('RET'), false);
+  fs.unlinkSync(path.join(root, 'tests/bdd/steps/RET.mjs'));
+  assert.equal(valid('RET'), true);
+  write(root, 'tests/bdd/steps/shared.mjs', '// 共通');
+  for (const f of features) {
+    const c = check(root, f);
+    for (const code of ['old-tests-changed', 'agreement-tests-changed', 'new-tests-changed']) assert.ok(c.reasons.some(r => r.code === code));
+    assert.equal(c.canRunNew, false);
+  }
+});
+
+test('PR03 Canvas の合意保留と封印不一致の表示', async () => {
+  const { pageHtml } = await import('../scripts/canvas.mjs');
+  const root = completedOrder();
+  take(root, answers(root, '物流', { 'ORD-002': 'unsure' }));
+  const html = pageHtml(root, 'progress');
+  assert.match(html, /合意保留/);
+  assert.match(html, /異論を確認/);
+  write(root, 'migration/review/ORD/agreed.json', 'broken');
+  assert.match(pageHtml(root, 'progress'), /封印不一致/);
 });

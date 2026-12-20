@@ -28,6 +28,11 @@
    「このままでよい」 answers on unchanged scenarios still count while the
    feature's tests are unchanged; when its steps or a shared file changed, the
    new page asks those scenarios again too (and says why).
+   追加の異論や同時刻の回答の競合は本人に確認する。「書かれていない動き」は
+   `status --json` の `findings` で確認する。人が決めた処置だけを
+   `node "<kit>/scripts/bdd.mjs" resolution import <file>` で記録する。
+   入力例は docs/BDD.md「書かれていない動きの処置」を参照。質問化したら
+   進行中の質問に回答を記録し、関連付けか対象外の判断を取り込んで再合意する。
 3. If `agree` says the tests changed after the review, the safe path is to run
    old, make a new page and ask again. Only when the person read the change
    and says it checks no less, run `agree <ID> --tests-changed-after-review`.

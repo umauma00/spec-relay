@@ -16,6 +16,8 @@
     "types": ["node"]
   },
   "files": [
+    "scripts/bdd-state.mjs",
+    "scripts/bdd-decisions.mjs",
     "scripts/util.mjs",
     "scripts/command.mjs",
     "scripts/config.mjs"

@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+export const HEADING_ID = /^(R\d+)(?=$|[\s：:])/;
 export const QUESTIONS_JSON = 'migration/questions.json';
 export const QUESTIONS_MD = 'migration/questions.md';
 export const QUESTIONS_VIEW_COMMENT = '<!-- spec-relay: このファイルは migration/questions.json から作った表示です（bdd.mjs questions sync）。質問の追加・推奨・答えは questions.json に書き、ここは直接直しません（直しても次の sync で上書きされます）。questions.json がないリポジトリでは、このファイル自体が正です。 -->';
@@ -232,4 +233,34 @@ export function syncQuestionsMarkdown(root) {
   fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
   fs.writeFileSync(path.join(root, QUESTIONS_MD), renderQuestionsMarkdown(read.data));
   return { code: 0, problems: [], count: read.data.questions.length };
+}
+
+// migration/questions.md 「進行中の質問」: the person's decisions while the features are built.
+export function runningQuestions(text) { return questionsIn(text, '進行中の質問'); }
+// The running questions of a repository, from migration/questions.json when
+// it is there (the structured fields' source of truth), else from
+// questions.md as before: { source, questions, problems } (scripts/questions.mjs).
+export function runningQuestionsFrom(root) { return loadRunningQuestions(root, runningQuestions); }
+export function questionsIn(text, title) {
+  const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
+  // Every such section counts (one appended twice must not hide its questions).
+  const sections = [...plain.matchAll(new RegExp(`^##[ \\t]*${title}[^\\n]*(?:\\n|$)([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'gm'))].map((m) => m[1]);
+  if (!sections.length) return null;
+  const fields = (block) => {
+    const out = Object.create(null);
+    let name = null;
+    for (const line of block.split('\n')) {
+      const m = line.match(/^[-*][ \t]*(?:\*\*)?([^*：:]+?)(?:\*\*)?[ \t]*[：:](.*)$/);
+      // A field written twice: the first wins, unless it was left empty or （未回答）.
+      if (m) { name = m[1].trim(); if (out[name] === undefined || isUnansweredText(out[name])) out[name] = m[2].replace(/\*\*/g, '').trim(); continue; }
+      if (/^\S/.test(line)) { name = null; continue; }
+      // An indented line goes on with the field above it (a nested bullet too).
+      if (name !== null && line.trim() && out[name] !== undefined) out[name] = `${out[name]} ${line.trim().replace(/^[-*][ \t]*/, '')}`.trim();
+    }
+    return out;
+  };
+  return sections.flatMap((text) => [...text.matchAll(/^###[ \t]*(?!#)(.+)\n?([\s\S]*?)(?=^###(?!#)|(?![\s\S]))/gm)]).map(([, heading, block]) => {
+    const f = fields(block);
+    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f.分類 ?? '', question: f.質問 ?? '', evidence: f.根拠 ?? '', recommendation: f.推奨 ?? '', reason: f.理由 ?? '', searched: f.探したこと ?? '', answer: f.答え ?? null };
+  });
 }

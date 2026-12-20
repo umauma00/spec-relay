@@ -33,12 +33,16 @@
 //        writes, or a mail (.txt, .eml) with the block 「回答をコピー」 makes
 //   node bdd.mjs import FOLDER
 //        the same for every .json, .txt and .eml file in the folder
+//   node bdd.mjs resolution import FILE
+//        「書かれていない動き」の関連付け・対象外・質問化を記録する
 //   node bdd.mjs agree ID [--tests-changed-after-review]
 //        records the agreement (migration/review/<ID>/agreed.json) when every
 //        scenario has 「このままでよい」 from a reviewer for its current text,
 //        and no other answer; lists what stands in the way otherwise. Refused
 //        when tests/bdd/ changed after the page the answers came from was made,
 //        unless a person read the change (then the flag records it)
+//        未処理の指摘・回答の競合があれば保留。テスト差の承認は変更前後の版の組だけに適用。
+//        合意後のテスト変更には元での再実行と再合意が必要。新側専用ファイルは新側だけ再実行。
 //   node bdd.mjs run new --base URL [--start "<command>"] [--feature ID] [--reset "<command>"] [--allow-host HOST]
 //        [--wait-seconds N] [--timeout-minutes N]
 //        runs the same scenarios against the new system. Refused unless the
@@ -88,7 +92,7 @@
 //        the survey and the design, every feature of plan.md (and any other
 //        feature file) and how far it is, and what comes next
 //
-// Every record these commands write (approvals, runs, answers, agreements,
+// Every record these commands write (approvals, runs, answers, resolutions, agreements,
 // the page locks, finish) carries a seal (`sealed`): a record changed after
 // the kit wrote it is named by status, check and finish instead of trusted,
 // and the commands that would decide on it refuse. Records from before seals
@@ -96,6 +100,8 @@
 //
 // Exits 0 when the command succeeded, 1 when it ran and the answer is no
 // (a failed scenario, an agreement not reached), 2 on bad usage.
+import { evaluateFeature } from './bdd-state.mjs';
+import { appendDecisions, findingFor } from './bdd-decisions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,10 +110,10 @@ import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
 import { invokedDirectly, posix } from './util.mjs';
-import { QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, loadRunningQuestions, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
+import { HEADING_ID, QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, questionsIn, runningQuestions, runningQuestionsFrom, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
 import {
-  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn, executionProblem,
-  gherkinLib, lockChanges, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
+  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, featureInput, reservedName, resolutionFile, excludedOn, executionProblem,
+  gherkinLib, lockChanges, pageLockFile, readAgreed, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 
 // Running the scenarios lives in bdd-run.mjs; re-exported for the tests and
@@ -195,7 +201,9 @@ export function parseAnswers(text) {
   try { data = JSON.parse(json); } catch { return { problem: 'neither an answer file nor a mail with the copied answers (for a saved mail (.msg, .eml), copy the mail\'s text into a .txt file and import that)' }; }
   if (data?.kind !== ANSWERS_KIND || !Array.isArray(data.answers) || typeof data.feature !== 'string') return { problem: 'not an answer file of a spec-relay review page' };
   if (typeof data.reviewer !== 'string' || !data.reviewer.trim()) return { problem: 'the answers carry no reviewer name' };
-  if (data.exportedAt !== undefined && typeof data.exportedAt !== 'string') return { problem: 'not an answer file of a spec-relay review page' };
+  if (data.missing !== undefined && typeof data.missing !== 'string') return { problem: 'missing must be text' };
+  if (data.lock != null && typeof data.lock !== 'string') return { problem: 'invalid test lock' };
+  if (data.exportedAt !== undefined && (typeof data.exportedAt !== 'string' || !Number.isFinite(Date.parse(data.exportedAt)))) return { problem: 'not an answer file of a spec-relay review page' };
   return { answers: data };
 }
 
@@ -220,16 +228,39 @@ export function importAnswers(root, files, { out = console.log } = {}) {
     const a = parsed.answers;
     const feature = features.find((f) => f.id === a.feature);
     if (!feature) { fails.push(`${file}: the answers are for ${a.feature}, which no feature file has`); continue; }
-    const valid = a.answers.filter((x) => feature.scenarios.some((s) => s.id === x.id) && CHOICES[x.choice]);
+    const valid = a.answers.filter((x) => x && feature.scenarios.some((s) => s.id === x.id) && typeof x.choice === 'string' && Object.hasOwn(CHOICES, x.choice));
     const dir = path.join(reviewDir(root, feature.id), 'answers');
     fs.mkdirSync(dir, { recursive: true });
-    const name = `${String(a.exportedAt ?? now()).replace(/[^0-9]/g, '').slice(0, 14)}-${safeName(a.reviewer.trim())}-${sha(JSON.stringify(a), 6)}.json`;
-    fs.writeFileSync(path.join(dir, name), `${JSON.stringify(sealRecord({ ...a, reviewer: a.reviewer.trim(), answers: valid, importedAt: now() }), null, 2)}\n`);
+    const finding = a.missing?.trim() ? findingFor(feature.id, a.reviewer, a.missing) : null;
+    const name = `${String(a.exportedAt ?? '').replace(/[^0-9]/g, '').slice(0, 14)}-${safeName(a.reviewer.trim())}-${sha(JSON.stringify(a), 32)}.json`;
+    fs.writeFileSync(path.join(dir, name), `${JSON.stringify(sealRecord({ ...a, findingId: finding?.findingId, reviewer: a.reviewer.trim(), answers: valid, importedAt: now() }), null, 2)}\n`);
     const current = valid.filter((x) => feature.scenarios.find((s) => s.id === x.id).hash === x.hash).length;
-    out(`${feature.id}: ${a.reviewer.trim()} — ${valid.length} answer(s)${valid.length - current ? `, ${valid.length - current} to an earlier text of the scenario` : ''}${a.missing ? `; 書かれていない動き: ${a.missing.replace(/\s+/g, ' ').slice(0, 200)}` : ''}`);
+    out(`${feature.id}: ${a.reviewer.trim()} — ${valid.length} answer(s)${valid.length - current ? `, ${valid.length - current} to an earlier text of the scenario` : ''}${finding ? `; 書かれていない動き（${finding?.findingId}）: ${a.missing.replace(/\s+/g, ' ').slice(0, 200)}` : ''}`);
     for (const x of valid.filter((y) => y.choice !== 'keep')) out(`  ${x.id}: ${CHOICES[x.choice]}${x.comment ? ` — ${x.comment}` : ''}`);
   }
   return { code: fails.length ? 1 : 0, problems: fails };
+}
+
+export function importResolutions(root, file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    const { features, problems } = readFeatures(root);
+    if (problems.length) return { code: 2, problems };
+    const feature = features.find(f => f.id === data?.feature);
+    if (!feature) throw new Error('現行の機能 ID を feature に指定してください');
+    const input = featureInput(root, feature);
+    const damaged = input.records.filter(p => p.includes('/answers/') || p.includes('/resolutions.json'));
+    if (damaged.length) return { code: 1, problems: damaged };
+    const { findings } = evaluateFeature(input);
+    const decisions = appendDecisions(data, input.decisions, {
+      findingIds: findings.map(f => f.findingId),
+      ids: feature.scenarios.map(s => s.id),
+      questions: runningQuestionsFrom(root).questions,
+    });
+    const record = sealRecord({ kind: 'spec-relay-decisions', feature: feature.id, decisions });
+    fs.writeFileSync(resolutionFile(root, feature.id), `${JSON.stringify(record, null, 2)}\n`);
+    return { code: 0, problems: [] };
+  } catch (error) { return { code: 1, problems: [`${file}: ${error.message}`] }; }
 }
 
 const pageLock = (root, id, lock) => {
@@ -245,24 +276,22 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
   if (problems.length) return { code: 2, problems };
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
-  const answers = readAnswers(root, id);
-  const lock = testsLock(root, feature);
-  const blocked = agreementProblems(root, feature, { answers, lock, acceptTestChanges: testsChangedAfterReview });
-  // The page records, the answers and the old run (with its screenshots) all
-  // decide the agreement: a changed or unreadable one stops it.
-  for (const p of recordState(root, id).problems) {
-    if ((p.includes('/pages/') || p.includes('/answers/') || p.includes(`${RUNS_DIR}/old/`)) && !blocked.includes(p)) blocked.push(p);
-  }
-  if (blocked.length) return { code: 1, problems: blocked };
-  const state = answerState(feature, answers);
+  const input = featureInput(root, feature, { acceptTestChanges: testsChangedAfterReview });
+  const { lock } = input;
+  const { state, findings, stale, agreementReasons: reasons } = evaluateFeature(input);
+  if (reasons.length) return { code: 1, reasons, problems: reasons.map(r => r.reason) };
   const reviewers = [...new Set(Object.values(state).flatMap((s) => s.current.map((a) => a.reviewer)))].sort();
   const reviewed = reviewedLocks(state);
-  const changed = [...new Set(reviewed.filter((l) => l !== lock.hash).flatMap((l) => { const files = pageLock(root, id, l); return files ? lockChanges(files, lock.files) : ['(unknown: the page record is missing)']; }))].sort();
+  const changed = [...new Set(stale.flatMap(from => {
+    const files = pageLock(root, id, from);
+    return files ? lockChanges(files, lock.files) : ['(unknown: the page record is missing)'];
+  }))].sort();
   const agreed = sealRecord({
     kind: 'spec-relay-agreed', feature: id, at: now(), reviewers, scenarios: Object.fromEntries(feature.scenarios.map((s) => [s.id, s.hash])), lock: lock.hash, lockFiles: lock.files,
-    reviewedLocks: reviewed, ...(changed.length ? { testsChangedAfterReview: changed } : {}),
+    findings, approvedChanges: stale.map(from => ({ from, to: lock.hash })), reviewedLocks: reviewed, ...(changed.length ? { testsChangedAfterReview: changed } : {}),
   });
   fs.mkdirSync(reviewDir(root, id), { recursive: true });
+  if (input.agreed) reopen(root, id, { out: () => {} });
   fs.writeFileSync(agreedFile(root, id), `${JSON.stringify(agreed, null, 2)}\n`);
   out(`${id}: agreed (${feature.scenarios.length} scenario(s); ${reviewers.join(', ')}).${changed.length ? ` Recorded: tests/bdd/ changed after the review (${changed.join(', ')}).` : ''} The new system may now be run against it.`);
   return { code: 0 };
@@ -270,41 +299,22 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
 
 // Whether a feature is done: { done, problems, notices }.
 export function check(root, feature, lock = testsLock(root, feature)) {
-  const problems = newRunProblems(root, feature, lock);
-  // Every record of the feature (the new run and its screenshots, the answers,
-  // the page records): one changed after the kit wrote it is not done.
-  for (const p of recordState(root, feature.id).problems) if (!problems.includes(p)) problems.push(p);
+  const input = featureInput(root, feature, { lock });
+  const { newRun: run, oldRun: old, agreed } = input;
+  const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash, input.open);
+  const { reasons, canAgree, agreementValid, canRunNew, automaticDone, next, findings, changedOpen, passedOld, passedNew, state } = evaluateFeature({ ...input, comparison });
+  const problems = reasons.map(r => r.exampleKey ? issueText(r) : r.reason);
   const notices = [];
-  const run = readRun(root, 'new', feature.id);
-  if (!run) problems.push(`${feature.id}: not run on the new system yet`);
-  else {
-    const issue = executionProblem(run);
-    if (issue) problems.push(issue);
-    if (run.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the run on the new system; run it again`);
-    for (const s of feature.scenarios) {
-      if (excludedOn(s, 'new')) continue;
-      const r = run.scenarios?.[s.id];
-      if (!r || r.hash !== s.hash || r.status !== 'passed') problems.push(`${s.id}: did not pass on the new system as it is now`);
-    }
-  }
-  const agreed = readAgreed(root, feature.id);
-  if (agreed) {
-    if (agreed.testsChangedAfterReview?.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
-    const changed = lockChanges(agreed.lockFiles, lock.files);
-    if (changed.length) notices.push(`tests/bdd/ changed after the agreement: ${changed.join(', ')}. The old system still passes them, but show the person the diff: a weaker check also passes.`);
-  }
+  if (Array.isArray(agreed?.testsChangedAfterReview) && agreed.testsChangedAfterReview.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
   if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
   for (const s of feature.scenarios) if (s.tags.includes('@手動')) notices.push(`${s.id}: checked by a person (@手動), not by a run`);
   // What the steps do not check: other screens, requests or data on the new system.
-  const old = readRun(root, 'old', feature.id);
-  const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash);
-  problems.push(...comparison.issues.map(issueText));
   const lines = differenceLines(scenarios);
   if (lines.length) {
     const SHOWN = 15;
     notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.slice(0, SHOWN).map((l) => `    ${l}`).join('\n')}${lines.length > SHOWN ? `\n    … and ${lines.length - SHOWN} more` : ''}`);
   }
-  return { done: problems.length === 0, problems, notices, comparison, differences: lines };
+  return { done: automaticDone, automaticDone, reasons, canAgree, agreementValid, canRunNew, next, findings, changedOpen, passedOld, passedNew, state, problems, notices, comparison, differences: lines };
 }
 
 // What the scenarios of a feature leave out, from its last run on the old system.
@@ -355,6 +365,7 @@ const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から
 // migration/finish.md, the report for the person: { code, problems, file }.
 export function finish(root, { new: nw = [], 'accept-differences': accept = false } = {}) {
   const problems = [];
+  const reasons = [];
   const st = status(root);
   problems.push(...st.problems);
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
@@ -369,10 +380,11 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const rows = [];
   for (const f of features) {
     const c = check(root, f);
+    reasons.push(...c.reasons);
     for (const p of c.problems) problems.push(p);
     const nwRun = readRun(root, 'new', f.id);
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
-    const passed = onNew.filter((s) => nwRun?.scenarios?.[s.id]?.hash === s.hash && nwRun.scenarios[s.id].status === 'passed').length;
+    const passed = c.passedNew;
     const { differences, comparison } = c;
     if (differences.length && !accept) problems.push(`${f.id}: ${differences.length} difference(s) between the old and the new system that the steps do not check (bdd.mjs compare ${f.id}); decide with the person whether each is meant, fix the rest, then run finish --accept-differences`);
     // What gaps finds blocks the end too; a feature that cannot run on the old
@@ -481,7 +493,7 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   fs.writeFileSync(file, md);
   fs.mkdirSync(path.dirname(path.join(root, FINISH_RECORD)), { recursive: true });
   fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord({ kind: 'spec-relay-finish', at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }), null, 2)}\n`);
-  return { code: ok ? 0 : 1, problems, file };
+  return { code: ok ? 0 : 1, reasons, problems, file };
 }
 
 // --- the plan, the survey and the target design -------------------------------------
@@ -520,35 +532,7 @@ const codes = (cell) => [...String(cell ?? '').matchAll(/`([^`]+)`/g)].map((m) =
 export function hearingQuestions(text) { return questionsIn(text, '調査のあとの質問'); }
 // design.md 「設計の質問」: the choices of the target design the code could not settle, in the same shape.
 export function designQuestions(text) { return questionsIn(text, '設計の質問'); }
-// migration/questions.md 「進行中の質問」: the person's decisions while the features are built.
-export function runningQuestions(text) { return questionsIn(text, '進行中の質問'); }
-// The running questions of a repository, from migration/questions.json when
-// it is there (the structured fields' source of truth), else from
-// questions.md as before: { source, questions, problems } (scripts/questions.mjs).
-export function runningQuestionsFrom(root) { return loadRunningQuestions(root, runningQuestions); }
-function questionsIn(text, title) {
-  const plain = String(text ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
-  // Every such section counts (one appended twice must not hide its questions).
-  const sections = [...plain.matchAll(new RegExp(`^##[ \\t]*${title}[^\\n]*(?:\\n|$)([\\s\\S]*?)(?=^##[ \\t]|(?![\\s\\S]))`, 'gm'))].map((m) => m[1]);
-  if (!sections.length) return null;
-  const fields = (block) => {
-    const out = Object.create(null);
-    let name = null;
-    for (const line of block.split('\n')) {
-      const m = line.match(/^[-*][ \t]*(?:\*\*)?([^*：:]+?)(?:\*\*)?[ \t]*[：:](.*)$/);
-      // A field written twice: the first wins, unless it was left empty or （未回答）.
-      if (m) { name = m[1].trim(); if (out[name] === undefined || unanswered(out[name])) out[name] = m[2].replace(/\*\*/g, '').trim(); continue; }
-      if (/^\S/.test(line)) { name = null; continue; }
-      // An indented line goes on with the field above it (a nested bullet too).
-      if (name !== null && line.trim() && out[name] !== undefined) out[name] = `${out[name]} ${line.trim().replace(/^[-*][ \t]*/, '')}`.trim();
-    }
-    return out;
-  };
-  return sections.flatMap((text) => [...text.matchAll(/^###[ \t]*(?!#)(.+)\n?([\s\S]*?)(?=^###(?!#)|(?![\s\S]))/gm)]).map(([, heading, block]) => {
-    const f = fields(block);
-    return { heading: heading.trim(), example: /[（(]例[)）]/.test(heading), category: f.分類 ?? '', question: f.質問 ?? '', evidence: f.根拠 ?? '', recommendation: f.推奨 ?? '', reason: f.理由 ?? '', searched: f.探したこと ?? '', answer: f.答え ?? null };
-  });
-}
+export { runningQuestions, runningQuestionsFrom };
 export const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
 
 // The features plan.md lists: [{ order, id, name, context, entries }].
@@ -747,7 +731,6 @@ const TEMPLATE_COMMENTS = (() => {
   } catch { /* template unavailable */ }
   return comments;
 })();
-const HEADING_ID = /^(R\d+)(?=$|[\s：:])/;
 const normalizeIdNum = (id) => id.slice(1).replace(/^0+/, '') || '0';
 
 // Elements in the old questions.md that migration to JSON would drop: HTML
@@ -1054,6 +1037,7 @@ export function approvalProblems(root, step) {
     const ids = new Map();
     for (const f of plan) {
       const key = safeName(f.id).toLowerCase();
+      if (reservedName(key)) problems.push(`${PLAN}: Windows reserved name: ${f.id}`);
       if (ids.has(key)) problems.push(`${PLAN}: the id ${f.id} is there twice`);
       ids.set(key, f);
     }
@@ -1133,7 +1117,9 @@ export function approve(root, step, { out = console.log } = {}) {
 export function reopen(root, id, { out = console.log } = {}) {
   const file = agreedFile(root, id);
   if (!fs.existsSync(file)) return { code: 1, problems: [`${id} is not agreed; nothing to reopen`] };
-  const kept = path.join(path.dirname(file), `agreed-${now().replace(/[^0-9]/g, '').slice(0, 14)}.json`);
+  const stamp = now().replace(/[^0-9]/g, '').slice(0, 14);
+  let kept = path.join(path.dirname(file), `agreed-${stamp}.json`);
+  for (let n = 1; fs.existsSync(kept); n++) kept = path.join(path.dirname(file), `agreed-${stamp}${n}.json`);
   fs.renameSync(file, kept);
   out(`${id}: the agreement is set aside (${posix(path.relative(root, kept))}). Change the scenarios, run them on the old system, and ask the reviewers again.`);
   return { code: 0 };
@@ -1158,33 +1144,22 @@ export function status(root) {
     if (!f) return { id: planned.id, name: planned.name, order: planned.order, written: false, next: 'write the scenarios' };
     const old = readRun(root, 'old', f.id);
     const nw = readRun(root, 'new', f.id);
-    const state = answerState(f, readAnswers(root, f.id));
+    const checked = check(root, f, lock);
+    const { state, agreementValid: agreedNow, done, next, reasons, canAgree, canRunNew, findings, changedOpen } = checked;
     const agreed = readAgreed(root, f.id);
     const onOld = f.scenarios.filter((s) => !excludedOn(s, 'old'));
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
-    const passed = (run, list) => list.filter((s) => run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed' && (!lock || run.lock === lock.hash)).length;
     const agreedExists = fs.existsSync(agreedFile(root, f.id));
     const agreedSeal = agreedExists ? recordSeal(agreed) : null;
     const agreedBroken = agreedExists && agreedSeal !== 'sealed' && agreedSeal !== 'legacy';
-    const agreedObj = !agreedBroken && agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
-    const agreedScenarios = agreedObj?.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : null;
-    const agreedNow = Boolean(agreedScenarios) && f.scenarios.every((s) => agreedScenarios[s.id] === s.hash) && Object.keys(agreedScenarios).length === f.scenarios.length;
-    const checked = lock && check(root, f, lock);
-    const done = Boolean(checked?.done);
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
-    const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
     const oldIssue = executionProblem(old);
     const newIssue = executionProblem(nw);
-    const next = done ? 'done'
-      : oldIssue ? 'rerun old'
-      : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes')
-        : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
-          : newIssue ? 'rerun new' : 'implement, run on the new system, then review the new code (reviewer)';
     return {
-      id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length, comparison: checked?.comparison,
-      old: oldIssue ?? `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
+      id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length, comparison: checked.comparison, reasons, canAgree, agreementValid: agreedNow, canRunNew, automaticDone: done, findings,
+      old: oldIssue ?? `${checked.passedOld}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
       agreed: agreedNow ? 'yes' : agreedBroken ? 'seal broken' : agreed ? 'changed since' : 'no',
-      new: newIssue ?? (nw ? `${passed(nw, onNew)}/${onNew.length}` : '-'), done, next,
+      new: newIssue ?? (changedOpen.length ? 'stale' : nw ? `${checked.passedNew}/${onNew.length}` : '-'), done, next,
     };
   };
   const rows = [
@@ -1223,7 +1198,13 @@ export function status(root) {
     if (unsearched.length) problems.push(`${where} without a real ${json ? '"searched"' : '「- **探したこと**：」'}: ${unsearched.map((q) => q.heading).slice(0, 12).join(', ')}; search the code, the survey and the runs before asking`);
   }
   const waiting = { questions: waitingList.map((q) => (typeof q.id === 'string' && q.id ? q.id : null) ?? q.heading.split(/\s/)[0]), withoutRecommendation: waitingList.filter((q) => !hasRecommendation(q)).length };
-  return { oldSystem: oldSystem(root), steps, rows, problems, next, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
+  // 完了報告が残っていても、現在の証拠に対する保留を優先する。
+  const finishedBefore = fs.existsSync(path.join(root, FINISH_RECORD));
+  const pendingRow = finishedBefore ? rows.find(r => r.reasons?.length) : rows.find(r => r.id === next);
+  const pending = pendingRow?.reasons?.[0];
+  if (pending && (finishedBefore || pendingRow.agreed === 'changed since' || pendingRow.agreed === 'seal broken')) next = pending.reason;
+  else if (next?.startsWith('finished:') && (waiting.questions.length || problems.length)) next = waiting.questions.length ? 'answer questions' : 'check records';
+  return { oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
 }
 
 // Re-exported through a dynamic import to avoid a static cycle with bdd-cli.mjs.

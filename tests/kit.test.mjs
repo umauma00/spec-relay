@@ -200,6 +200,12 @@ test('the skill is hidden and the kit files it names exist', () => {
   }
   // Every bdd.mjs command the skill runs exists.
   const usage = read('scripts/bdd.mjs');
+  assert.match(usage, /node bdd\.mjs resolution import FILE/);
+  for (const name of ['bdd-state', 'bdd-decisions']) {
+    assert.ok(read('scripts/doctor.mjs').includes(`'${name}'`));
+    assert.ok(read('tsconfig.json').includes(`scripts/${name}.mjs`));
+    assert.ok(read(`scripts/${name}.mjs`).startsWith('// @ts-check'));
+  }
   for (const [, command] of readSkill().matchAll(/bdd\.mjs" (\w+)/g)) assert.match(usage, new RegExp(`node bdd\\.mjs ${command}\\b`), command);
   // Nothing of the OpenSpec flow is left in what the agents read.
   for (const file of [...skillFiles().map((f) => `${SKILL_DIR}/${f}`), ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {

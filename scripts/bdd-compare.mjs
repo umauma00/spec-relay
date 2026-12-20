@@ -9,7 +9,7 @@
 // Every current example is shown, including exclusions and missing evidence.
 import fs from 'node:fs';
 import path from 'node:path';
-import { RUNS_DIR, readFeatures, readRun, recordState, runImages, safeName, testsLock } from './bdd-model.mjs';
+import { RUNS_DIR, openFiles, readFeatures, readRun, recordState, runImages, safeName, testsLock } from './bdd-model.mjs';
 import { comparisonText, issueText, summarizeComparison } from './bdd-trail.mjs';
 import { esc } from './util.mjs';
 
@@ -94,7 +94,7 @@ export function renderCompare(root, id, { out } = {}) {
   if (recordProblems.length) return { code: 1, problems: recordProblems };
   const lock = testsLock(root, feature);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
-  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash);
+  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash, openFiles(root));
   const images = { old: runImages(root, 'old', id), new: runImages(root, 'new', id) };
   const shotKeys = new Map();
   const img = (side, file) => {
