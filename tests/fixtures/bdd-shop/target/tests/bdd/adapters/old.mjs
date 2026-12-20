@@ -6,7 +6,17 @@ export default {
   async setCart(items) { fs.writeFileSync(path.join(dir(), 'cart.json'), JSON.stringify(items)); },
   async setStock(stock) { fs.writeFileSync(path.join(dir(), 'stock.json'), JSON.stringify(stock)); },
   // The data both systems must keep the same, for comparing their runs.
-  async snapshot() { return { orders: await this.orders() }; },
+  async snapshot() { return { orders: await this.orders(), cart: await this.cart() }; },
+  async cart() {
+    try {
+      const cart = JSON.parse(fs.readFileSync(path.join(dir(), 'cart.json'), 'utf8'));
+      if (!Array.isArray(cart)) throw new Error('cart.json must contain an array');
+      return cart;
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+  },
   async orders() {
     const file = path.join(dir(), 'orders.csv');
     if (!fs.existsSync(file)) return [];

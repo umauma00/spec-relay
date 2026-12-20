@@ -1,6 +1,9 @@
 // The stand-in for the migrated system in the kit's own tests: the same shop,
 // written again with other paths, ids and storage (state.json).
-// node server.cjs <port> <data dir> [broken]  (broken: 5,000 yen still pays shipping)
+// node server.cjs <port> <data dir> [flavor]
+// broken: 5,000 yen still pays shipping. short-holiday: holidays end on January 2.
+// hide-number: no order number on screen. keep-cart: checkout leaves the cart full.
+// warehouse-plus-one: only the shipment total is one yen too high.
 const http = require('http'); const fs = require('fs'); const path = require('path'); const net = require('net');
 const [port, dir, flavor] = process.argv.slice(2);
 const file = path.join(dir, 'state.json');
@@ -13,7 +16,7 @@ const page = (res, title, body) => { res.writeHead(200, { 'content-type': 'text/
 const list = (cart) => `<table class="items"><thead><tr><th>商品名</th><th>単価</th><th>数量</th><th>金額</th></tr></thead><tbody>${cart.map((i) => `<tr><td>${esc(i.name)}</td><td>${yen(i.price)}</td><td>${i.qty}</td><td>${yen(i.price * i.qty)}</td></tr>`).join('')}</tbody></table>`;
 // The date: clock.txt in the data folder when a test set one, else now.
 const now = () => { try { return new Date(fs.readFileSync(path.join(dir, 'clock.txt'), 'utf8').trim()); } catch { return new Date(); } };
-const deliveryNote = (d) => { const md = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit' }).format(d).replace('-', ''); return md >= '1229' || md <= '0103' ? 'お届けは1月4日以降です' : 'お届けは3日後です'; };
+const deliveryNote = (d) => { const md = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit' }).format(d).replace('-', ''); return md >= '1229' || md <= (flavor === 'short-holiday' ? '0102' : '0103') ? 'お届けは1月4日以降です' : 'お届けは3日後です'; };
 // The warehouse, another system, over HTTP.
 const tellWarehouse = (no, total) => new Promise((resolve) => {
   const base = process.env.SHOP_WAREHOUSE_URL;
@@ -48,10 +51,13 @@ http.createServer(async (req, res) => {
   }
   if (u.pathname === '/orders' && req.method === 'POST') {
     const total = sub + shipping(sub); const no = `A-${String(s.orders.length + 1).padStart(6, '0')}`;
-    s.orders.push({ no, total, status: '受付' }); s.cart = []; save(s);
-    await tellWarehouse(no, total);
+    s.orders.push({ no, total, status: '受付' });
+    if (flavor !== 'keep-cart') s.cart = [];
+    save(s);
+    await tellWarehouse(no, flavor === 'warehouse-plus-one' ? total + 1 : total);
     await sendMail({ from: 'shop@example.com', to: 'member@example.com', subject: 'ご注文ありがとうございます', body: `注文番号：${no}\nお支払い金額：${yen(total)}` });
-    return page(res, '注文完了', `<p>ご注文ありがとうございました。</p><p>注文番号：${no}</p><p>お支払い金額：${yen(total)}</p><p>${deliveryNote(now())}</p>`);
+    const number = flavor === 'hide-number' ? '' : `<p>注文番号：${no}</p>`;
+    return page(res, '注文完了', `<p>ご注文ありがとうございました。</p>${number}<p>お支払い金額：${yen(total)}</p><p>${deliveryNote(now())}</p>`);
   }
   res.writeHead(404); res.end('not found');
 }).listen(Number(port), '127.0.0.1');
