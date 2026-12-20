@@ -112,7 +112,7 @@ export function checkKit(ctx) {
     ...['index', 'parse', 'tree', 'effects', 'identity', 'coverage'].map((s) => `scripts/inventory/${s}.mjs`),
     ...['php', 'java', 'csharp', 'javascript', 'typescript', 'python', 'go', 'ruby'].map((s) => `scripts/inventory/languages/${s}.mjs`),
     'templates/analysis/package.json', 'templates/analysis/package-lock.json',
-    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-state', 'bdd-decisions', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'schema-compare', 'outside', 'mail', 'canvas', 'questions', 'util'].map((s) => `scripts/${s}.mjs`),
+    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-state', 'bdd-context', 'bdd-decisions', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'schema-compare', 'outside', 'mail', 'canvas', 'questions', 'util'].map((s) => `scripts/${s}.mjs`),
     'scripts/bdd-review/review.css', 'scripts/bdd-review/review.js',
     'com.github.copilot/hooks/hooks.json', 'com.github.copilot/extensions/spec-relay-canvas/extension.mjs',
     ...['orchestrator', ...ROLES].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),

@@ -15,7 +15,7 @@ import { OLD_SYSTEM, readConfig } from './config.mjs';
 import { posix } from './util.mjs';
 import {
   BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, executionProblem, featureInput, gherkinLib, lockChanges, openFiles,
-  readFeatures, runFile, runImages, sealRecord, sha, shaBytes, tagFilter, testsLock,
+  createProjectContext, runFile, runImages, sealRecord, sha, shaBytes, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,8 +81,8 @@ export const oldSystem = (root) => { const v = String(readConfig(root)?.oldSyste
 export const OLD_SYSTEM_JA = { runs: '動かせる', partly: '一部だけ動かせる', none: '動かせない', unknown: 'まだ分からない' };
 
 // What keeps a feature from running on the new system: [] when it may run.
-export function newRunProblems(root, feature, lock) {
-  return evaluateFeature(featureInput(root, feature, { lock })).runReasons.map(r => r.reason);
+export function newRunProblems(root, feature, lock, context) {
+  return evaluateFeature(featureInput(root, feature, { lock, context })).runReasons.map(r => r.reason);
 }
 
 export async function run(root, side, opts, { out = console.log, execute = runNode } = {}) {
@@ -95,25 +95,26 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   }
   const lib = gherkinLib(root);
   if (lib.problem) return { code: 2, problems: [lib.problem] };
-  const { features, problems: read } = readFeatures(root, lib);
+  const context = createProjectContext(root, { lib });
+  const { features, problems: read } = context.parsed;
   if (read.length) return { code: 2, problems: read };
   const chosen = pick(features, opts.features, problems);
   if (!chosen.length && !problems.length) problems.push(`no feature files under ${FEATURES_DIR}/`);
   const base = opts.base ? baseUrl(opts.base, opts.allow) : {};
   if (base.problem) problems.push(base.problem);
-  const outsideDeps = readOutside(root, path.join(root, BDD_DIR), opts.allow ?? []);
+  const outsideDeps = readOutside(root, path.join(root, BDD_DIR), opts.allow ?? [], context.stubs);
   problems.push(...outsideDeps.problems);
   if (side === 'old' && oldSystem(root) === 'none') problems.push('migration/kit.json says the old system cannot run (oldSystem: none): every scenario is @元で未確認. If a test copy runs now, the person says so and setup.mjs --old-system runs (or partly) --apply records it first');
   if (opts.record && side !== 'old') problems.push('--record is for the old system: the answers of the outside systems are recorded once, on the old run, before the review');
   if (opts.record && !outsideDeps.deps.some((d) => d.level === 2)) problems.push(`--record records the level 2 dependencies of ${BDD_DIR}/stubs.json, and it names none`);
   if (problems.length) return { code: 2, problems };
-  const all = testsLock(root);
+  const all = testsLock(root, null, context);
   if (all.problems.length) return { code: 2, problems: all.problems };
   // Each feature with the shared files and its own steps only.
-  const open = side === 'new' ? openFiles(root) : undefined;
-  const locks = new Map(chosen.map((f) => [f.id, testsLock(root, f)]));
+  const open = side === 'new' ? openFiles(root, context) : undefined;
+  const locks = new Map(chosen.map((f) => [f.id, testsLock(root, f, context)]));
   if (side === 'new') {
-    const reasons = chosen.flatMap(f => evaluateFeature(featureInput(root, f, { lock: locks.get(f.id) })).runReasons);
+    const reasons = chosen.flatMap(f => evaluateFeature(featureInput(root, f, { lock: locks.get(f.id), context })).runReasons);
     if (reasons.length) return { code: 1, reasons, problems: reasons.map(r => r.reason) };
   }
   const bddDir = path.join(root, BDD_DIR);
@@ -188,7 +189,8 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
     } catch { /* 対応する例を証拠不足として扱う */ }
   }
   // 外部応答の記録自体がテスト版を変えるので、その前に全機能の版とシナリオを検査する。
-  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, open, buildId: opts.buildId, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
+  const after = createProjectContext(root);
+  const results = chosen.map((f) => record(root, side, f, records, { context: after, evidenceDir, open, buildId: opts.buildId, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
   const recorded = opts.record && outside?.writeRecordings ? outside.writeRecordings(active.map((f) => f.id)) : [];
   fs.rmSync(work, { recursive: true, force: true });
   const timedOut = results.some((r) => r.execution.timedOut);
@@ -238,7 +240,7 @@ function shortError(pickle) {
 }
 
 // Turns the records of one run into migration/runs/<side>/<feature id>.json.
-export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root) : undefined, base, lock, runId, buildId, outcome }) {
+export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root) : undefined, base, lock, runId, buildId, outcome, context }) {
   const bddDir = path.join(root, BDD_DIR);
   const mine = records.filter((r) => posix(path.relative(root, path.resolve(bddDir, r.uri))) === feature.file);
   const source = fs.existsSync(path.join(root, feature.file)) && fs.readFileSync(path.join(root, feature.file), 'utf8').replace(/^\uFEFF/, '');
@@ -284,13 +286,13 @@ export function record(root, side, feature, records, { evidenceDir, open = side 
   // one is named later (recordState); the record itself is sealed.
   const kept = {};
   try { for (const name of fs.readdirSync(images).sort()) kept[name] = shaBytes(fs.readFileSync(path.join(images, name))); } catch { /* no screenshots */ }
-  const current = testsLock(root, feature);
+  const current = testsLock(root, feature, context);
   const { stage = null, code = null, signal = null, timedOut = false, launchError } = outcome ?? {};
   const failure = outcome && processFailure(outcome);
   let status = 'failed';
   let reason = failure;
   if (!failure) {
-    if (moved || (open && lockChanges(open, openFiles(root)).length) || current.problems.length || current.hash !== lock.hash) reason = 'TESTS_CHANGED';
+    if (moved || (open && lockChanges(open, openFiles(root, context)).length) || current.problems.length || current.hash !== lock.hash) reason = 'TESTS_CHANGED';
     else if (!expectedExamples) { status = 'not-required'; reason = 'ALL_EXCLUDED'; }
     else if (recordedExamples !== expectedExamples) { status = 'missing-evidence'; reason = 'MISSING_EVIDENCE'; }
     else if (!outcome) reason = 'PROCESS_UNCONFIRMED';

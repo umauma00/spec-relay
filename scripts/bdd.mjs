@@ -126,7 +126,7 @@ import { invokedDirectly, posix } from './util.mjs';
 import { HEADING_ID, QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, questionsIn, runningQuestions, runningQuestionsFrom, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
 import {
   ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, evidenceHash, readJson, featureInput, reservedName, resolutionFile, excludedOn, executionProblem,
-  gherkinLib, lockChanges, pageLockFile, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
+  createProjectContext, gherkinLib, lockChanges, pageLockFile, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 
 // Running the scenarios lives in bdd-run.mjs; re-exported for the tests and
@@ -253,13 +253,13 @@ export function importAnswers(root, files, { out = console.log } = {}) {
   return { code: fails.length ? 1 : 0, problems: fails };
 }
 
-function decisionContext(root, input, buildId, compared) {
+function decisionContext(root, input, buildId, compared, project) {
   const { feature, oldRun, newRun, lock, open } = input;
   const invalidRun = input.records.some(p => p.startsWith(`${RUNS_DIR}/`));
   return {
     feature: feature.id, scenarios: feature.scenarios, lock: lock.hash, openFiles: open,
     buildId: buildId ?? (invalidRun ? undefined : newRun?.buildId), runId: newRun?.run,
-    evidenceHash: ref => evidenceHash(root, ref),
+    evidenceHash: ref => evidenceHash(root, ref, project),
     differences: invalidRun ? [] : structuredDifferences(feature.id, compared ?? compareRuns(feature, oldRun, newRun, lock.hash, open)),
   };
 }
@@ -288,27 +288,28 @@ export function importResolutions(root, file, { buildId } = {}) {
   } catch (error) { return { code: 1, problems: [`${file}: ${error.message}`] }; }
 }
 
-const pageLock = (root, id, lock) => {
+const pageLock = (root, id, lock, context) => {
   try {
-    const record = JSON.parse(fs.readFileSync(pageLockFile(root, id, lock), 'utf8'));
-    return recordSeal(record) === 'broken' ? null : record.lockFiles ?? null;
+    const record = readJson(pageLockFile(root, id, lock), context);
+    return recordSeal(record, context) === 'broken' ? null : record?.lockFiles ?? null;
   } catch { return null; }
 };
 
 export function agree(root, id, { out = console.log, testsChangedAfterReview = false } = {}) {
   const lib = gherkinLib(root);
-  const { features, problems } = readFeatures(root, lib);
+  const context = createProjectContext(root, { lib, featureId: id });
+  const { features, problems } = context.parsed;
   if (problems.length) return { code: 2, problems };
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
-  const input = featureInput(root, feature, { acceptTestChanges: testsChangedAfterReview });
+  const input = featureInput(root, feature, { context, acceptTestChanges: testsChangedAfterReview });
   const { lock } = input;
   const { state, findings, stale, agreementReasons: reasons } = evaluateFeature(input);
   if (reasons.length) return { code: 1, reasons, problems: reasons.map(r => r.reason) };
   const reviewers = [...new Set(Object.values(state).flatMap((s) => s.current.map((a) => a.reviewer)))].sort();
   const reviewed = reviewedLocks(state);
   const changed = [...new Set(stale.flatMap(from => {
-    const files = pageLock(root, id, from);
+    const files = pageLock(root, id, from, context);
     return files ? lockChanges(files, lock.files) : ['(unknown: the page record is missing)'];
   }))].sort();
   const agreed = sealRecord({
@@ -323,11 +324,11 @@ export function agree(root, id, { out = console.log, testsChangedAfterReview = f
 }
 
 // Whether a feature is done: { done, problems, notices }.
-export function check(root, feature, lock = testsLock(root, feature), buildId) {
-  return checkInput(root, featureInput(root, feature, { lock }), buildId);
+export function check(root, feature, lock, buildId, context = createProjectContext(root, { featureId: feature.id })) {
+  return checkInput(root, featureInput(root, feature, { lock, context }), buildId, context);
 }
 
-function checkInput(root, input, buildId) {
+function checkInput(root, input, buildId, project) {
   const { feature, lock, newRun: run, oldRun: old, agreed } = input;
   const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash, input.open);
   const outcomes = outcomeChecks(feature, old, { newRun: run, phase: 'new' });
@@ -337,7 +338,7 @@ function checkInput(root, input, buildId) {
   const notices = comparison.notices.map(noticeText);
   if (Array.isArray(agreed?.testsChangedAfterReview) && agreed.testsChangedAfterReview.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
   if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
-  const context = decisionContext(root, input, buildId, scenarios);
+  const context = decisionContext(root, input, buildId, scenarios, project);
   const decisions = decisionState(context, input.decisions);
   const unapproved = decisions.differences.filter(d => !d.approved);
   const noAutomatic = feature.scenarios.every(s => excludedOn(s, 'new'));
@@ -376,8 +377,8 @@ function assignments(root, plan) {
 
 // Only current evidence is passed to coverage. compareRuns also checks the
 // scenario hash, example key, open files and completeness of the comparison.
-function inventoryEvidence(root, f, none) {
-  const { lock, oldRun, newRun, records, open } = featureInput(root, f);
+function inventoryEvidence(root, f, none, project) {
+  const { lock, oldRun, newRun, records, open } = featureInput(root, f, { context: project });
   const valid = (run, side) => run?.side === side && run.feature === f.id && run.run &&
     run.kind === 'spec-relay-bdd-run' && run.lock === lock.hash && !lock.problems.length &&
     !records.some(p => p.startsWith(`${RUNS_DIR}/${side}/`)) ? run : null;
@@ -394,7 +395,7 @@ function inventoryEvidence(root, f, none) {
   }
   // /end emits sparse calls and mails maps. Only receivers included in this
   // run's locked stubs.json can have a known zero when their key is absent.
-  const receivers = new Set(readOutside(root).deps.map(d => `${d.kind}:${d.name}`));
+  const receivers = new Set(project.outside.deps.map(d => `${d.kind}:${d.name}`));
   return { ...f, examples, receivers, runs: { old: old?.run, new: nw?.run } };
 }
 
@@ -404,7 +405,7 @@ function inventoryText(i) {
     ...Object.values(i.inputs ?? {}), sources && `根拠 ${sources}`, i.nextAction && `次の操作 ${i.nextAction}`].filter(Boolean).join(' ');
 }
 
-function inventoryReport(root, features, id) {
+function inventoryReport(root, features, id, project = createProjectContext(root)) {
   const context = {};
   const analysis = analysisSummary(root, context);
   const mode = analysis?.mode ?? 'off';
@@ -437,7 +438,7 @@ function inventoryReport(root, features, id) {
     const mappings = readMappings(root, features);
     report.analysisLock = sha(JSON.stringify([config.configHash, manifest?.sealed, mappings]), 64);
     const none = oldSystem(root) === 'none';
-    const evidence = features.map(f => mappings.some(m => m.feature === f.id) ? inventoryEvidence(root, f, none) : f);
+    const evidence = features.map(f => mappings.some(m => m.feature === f.id) ? inventoryEvidence(root, f, none, project) : f);
     report.runs = Object.fromEntries(evidence.filter(f => f.runs && (!id || id === f.id)).map(f => [f.id, f.runs]));
     const all = evaluateInventory({ mappings, features: evidence, candidates: manifest?.candidates ?? [], highRiskCandidateIds, requiredRuleIds, none });
     findings.push(...all.filter(i => !id || !i.feature || i.feature === id));
@@ -488,19 +489,19 @@ export function gaps(root, feature) {
   return g;
 }
 
-function featureGaps(root, feature, plan, options) {
+function featureGaps(root, feature, plan, options, context) {
   const planned = plan.find(p => safeName(p.id).toLowerCase() === safeName(feature.id).toLowerCase());
   const entries = planned?.entries ?? [];
   const none = oldSystem(root) === 'none';
-  const oldRun = none ? null : readRun(root, 'old', feature.id);
-  const deps = none ? [] : readOutside(root, path.join(root, BDD_DIR)).deps;
+  const oldRun = none ? null : readRun(root, 'old', feature.id, context);
+  const deps = none ? [] : (context?.outside ?? readOutside(root)).deps;
   const g = findGaps(feature, oldRun, none ? [] : entries, deps, { ...options, oldUnavailable: none });
   if (none) {
     g.entries = entries.map(entry => ({ entry, reached: false, manual: true }));
     for (const s of feature.scenarios) if (!excludedOn(s, 'old')) g.problems.push(`${s.id}: the old system cannot run (migration/kit.json oldSystem: none), so it needs ${TAG.unverified} (or ${TAG.change} or ${TAG.manual})`);
     g.notes.push('元のシステムを動かせないため入口は人が確認し、自動例の結果は新側で検査します。');
   } else {
-    const problem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
+    const problem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun, context);
     if (problem) g.problems.push(problem);
   }
   return g;
@@ -587,10 +588,12 @@ const labels = {
 // Status follows the last explicit declaration only for the same run.
 // Both writing commands require fresh DDL paths and build declarations.
 function evaluateProject(root, options) {
-  const previous = readJson(path.join(root, FINISH_RECORD));
-  const saved = recordSeal(previous) === 'sealed' ? previous : null;
+  const context = createProjectContext(root);
+  const records = recordState(root, null, false, context);
+  const previous = readJson(path.join(root, FINISH_RECORD), context);
+  const saved = recordSeal(previous, context) === 'sealed' ? previous : null;
   const nw = options ? options.new ?? [] : saved?.newPaths ?? [];
-  const { st, features, checks, declaration, runVersions, newRuns } = projectStatus(root, options, saved);
+  const { st, features, checks, declaration, runVersions, newRuns } = projectStatus(root, options, saved, context, records);
   const problems = [];
   const reasons = [];
   const plan = readPlan(root);
@@ -621,7 +624,7 @@ function evaluateProject(root, options) {
       problems.push(`${f.id}: ${c.unapproved.length} difference(s) between the old and the new system：bdd.mjs decision list ${f.id} で確認し、意図した差だけを decision import で個別承認してください`);
       problems.push(...c.unapproved.map(differenceText));
     }
-    const g = featureGaps(root, f, plan, { phase: 'new', newRun: nwRun, outcomes: c.outcomes });
+    const g = featureGaps(root, f, plan, { phase: 'new', newRun: nwRun, outcomes: c.outcomes }, context);
     for (const issue of g.issues) if (!reasons.includes(issue)) reasons.push(issue);
     for (const p of g.problems) if (!problems.includes(p)) problems.push(`gaps: ${p}`);
     const reached = g.entries.filter(e => e.reached).length;
@@ -670,8 +673,8 @@ function evaluateProject(root, options) {
   const builds = new Set([...checks.values()].map(c => c.buildId));
   const buildId = declaration ?? (builds.size === 1 ? [...builds][0] : null) ?? null;
   const version = sha(JSON.stringify([buildId, [...checks.values()].map(c => c.version), st.steps, st.inventory.scope, st.inventory.analysisLock, ddlResult?.schemaHash, running.questions]), 64);
-  const prior = readJson(path.join(root, ACCEPTANCE));
-  const validPrior = recordSeal(prior) === 'sealed' && prior.kind === 'spec-relay-acceptance';
+  const prior = readJson(path.join(root, ACCEPTANCE), context);
+  const validPrior = recordSeal(prior, context) === 'sealed' && prior.kind === 'spec-relay-acceptance';
   const accepted = Boolean(ok && !manualPending.length && validPrior && prior.version === version);
   let code = 'ready';
   if (failed.length) code = 'failed';
@@ -686,7 +689,7 @@ function evaluateProject(root, options) {
   const record = { kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope,
     analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems: [...new Set(problems)],
     ...summary, version, declaration, runVersions, newPaths: nw, schemaPaths, acceptedDifferences, legacyAcceptedDifferences: legacy };
-  return { st, features, rows, ddlResult, signIns, reasons, notices, summary, record };
+  return { st, features, rows, ddlResult, signIns, reasons, notices, summary, record, context };
 }
 
 export function status(root) {
@@ -725,9 +728,9 @@ export function finish(root, options = {}) {
   return writeFinish(root, evaluateProject(root, options));
 }
 
-function writeFinish(root, { st, features, rows, ddlResult, signIns, reasons, notices, record }) {
+function writeFinish(root, { st, features, rows, ddlResult, signIns, reasons, notices, record, context }) {
   const { ok, problems, acceptance } = record;
-  const { deps } = readOutside(root, path.join(root, BDD_DIR));
+  const { deps } = context.outside;
   const tagged = (tag) => features.flatMap((f) => f.scenarios.filter((s) => s.tags.includes(tag)).map((s) => `- ${s.id} ${s.name}（${f.name}）`));
   const decided = (() => {
     const text = readFile(root, PLAN) ?? '';
@@ -1395,12 +1398,11 @@ const isKitTemplate = (root, rel) => {
 // Whether an approval still holds: { approved, changed: [files changed since], broken? }.
 // An approvals.json changed after the kit wrote it (its seal does not match,
 // or it is unreadable / not an object) approves nothing; status names the file.
-export function approvalState(root, step) {
+export function approvalState(root, step, context) {
   const file = path.join(root, APPROVALS);
   if (!fs.existsSync(file)) return { approved: false, changed: [] };
-  let all;
-  try { all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { approved: false, changed: [], broken: true }; }
-  const seal = recordSeal(all);
+  const all = readJson(file, context);
+  const seal = recordSeal(all, context);
   if (seal === null || seal === 'broken') return { approved: false, changed: [], broken: true };
   const a = all[step];
   if (!a || typeof a !== 'object' || Array.isArray(a) || !a.files || typeof a.files !== 'object' || Array.isArray(a.files)) return { approved: false, changed: [] };
@@ -1444,39 +1446,38 @@ export function reopen(root, id, { out = console.log } = {}) {
 }
 
 // Where each feature stands and what comes next.
-function projectStatus(root, options, saved) {
-  const lib = gherkinLib(root);
-  const { features, problems } = lib.problem ? { features: [], problems: [] } : readFeatures(root, lib);
+function projectStatus(root, options, saved, context, records) {
+  const { lib } = context;
+  const { features, problems } = lib.problem ? { features: [], problems: [] } : context.parsed;
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
-  const globalLock = lib.problem ? null : testsLock(root);
+  const globalLock = lib.problem ? null : testsLock(root, null, context);
   if (globalLock) problems.push(...globalLock.problems);
   // The records as they are on disk: one changed after the kit wrote it is a
   // problem here and everywhere it would decide; one from before seals is
   // named in `records.legacy` and accepted as it is.
-  const { analysis, report: inventory } = inventoryReport(root, features);
+  const { analysis, report: inventory } = inventoryReport(root, features, undefined, context);
   problems.push(...inventory.problems);
-  const records = recordState(root, null, false);
   problems.push(...records.problems);
   const plan = readPlan(root);
-  const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
+  const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step, context)]));
   const checks = new Map();
-  const newRuns = new Map(features.map(f => [f.id, readRun(root, 'new', f.id)]));
+  const newRuns = new Map(features.map(f => [f.id, readRun(root, 'new', f.id, context)]));
   const runVersions = sha(JSON.stringify([...newRuns].map(([id, r]) => [id, r?.run, r?.buildId])), 64);
   const declaration = options ? options.buildId : saved?.runVersions === runVersions ? saved.declaration : undefined;
   const row = (f, planned) => {
-    const lock = f && globalLock ? testsLock(root, f) : null;
+    const lock = f && globalLock ? testsLock(root, f, context) : null;
     if (!f) return { id: planned.id, name: planned.name, order: planned.order, written: false, next: 'write the scenarios' };
     const nw = newRuns.get(f.id);
-    const input = featureInput(root, f, { lock, newRun: nw });
+    const input = featureInput(root, f, { lock, newRun: nw, context });
     const old = input.oldRun;
-    const checked = checkInput(root, input, declaration);
+    const checked = checkInput(root, input, declaration, context);
     checks.set(f.id, checked);
     const { state, agreementValid: agreedNow, done, next, reasons, canAgree, canRunNew, findings, changedOpen } = checked;
     const agreed = input.agreed;
     const onOld = f.scenarios.filter((s) => !excludedOn(s, 'old'));
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
     const agreedExists = fs.existsSync(agreedFile(root, f.id));
-    const agreedSeal = agreedExists ? recordSeal(agreed) : null;
+    const agreedSeal = agreedExists ? recordSeal(agreed, context) : null;
     const agreedBroken = agreedExists && agreedSeal !== 'sealed' && agreedSeal !== 'legacy';
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const oldIssue = executionProblem(old);
@@ -1489,9 +1490,10 @@ function projectStatus(root, options, saved) {
       new: checked.noAutomatic ? '自動実行対象なし' : newIssue ?? (changedOpen.length ? 'stale' : nw ? `${checked.passedNew}/${onNew.length}` : '-'), done, next,
     };
   };
+  const plannedIds = new Set(plan.map(p => safeName(p.id).toLowerCase()));
   const rows = [
-    ...plan.map((p) => row(features.find((f) => safeName(f.id).toLowerCase() === safeName(p.id).toLowerCase()), p)),
-    ...features.filter((f) => !plan.some((p) => safeName(p.id).toLowerCase() === safeName(f.id).toLowerCase())).map((f) => row(f, null)),
+    ...plan.map((p) => row(context.featuresById.get(safeName(p.id).toLowerCase()), p)),
+    ...features.filter((f) => !plannedIds.has(safeName(f.id).toLowerCase())).map((f) => row(f, null)),
   ];
   const fin = saved;
   if (fin?.inventoryScope?.mode === 'required' && JSON.stringify(fin.inventoryScope) !== JSON.stringify(inventory.scope)) {
