@@ -42,7 +42,7 @@ export const EDIT_TOOLS = ['edit', 'create', 'str_replace_editor', 'apply_patch'
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'new_path', 'newPath', 'old_path', 'oldPath'];
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 // What the kit's scripts write, as a shell command could name it.
-const RECORDS = String.raw`migration[\\/]+(?:kit\.json|analysis[\\/]+(?:config|manifest)\.json|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
+const RECORDS = String.raw`migration[\\/]+(?:kit\.json|analysis(?:[\\/]+(?:config|manifest)\.json|(?![\\/]+features(?:[\\/]|\b))(?:[\\/]|\b))|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
 // Running questions are edited by the orchestrator (never subagents).
 const QUESTIONS_FILES = String.raw`migration[\\/]+questions\.(?:json|md)(?![\w.-])`;
 const WRITE_VERBS = '(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)';
@@ -169,6 +169,11 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
       const root = findRoot(dir);
       if (!root || !enforced(root)) continue;
       if (writesRecord(command)) return 'migration/kit.json, analysis settings and manifest, approvals.json, runs/ and review/ are written only by the kit\'s scripts (setup.mjs and bdd.mjs); run the script instead';
+      // cd migration/analysis; rm config.json names no migration/ path.
+      const relDir = relTo(root, dir);
+      if (fold(relDir) === 'migration/analysis' && writePatternsFor(String.raw`(?:config|manifest)\.json|\.\.?\b`)[0].test(command)) {
+        return 'analysis settings and manifest are written only by the person and bdd.mjs inventory scan; run the script instead';
+      }
       if (subagent && writesQuestions(command)) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
       if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, resolution, agree and reopen: they record the person\'s decisions';
     }

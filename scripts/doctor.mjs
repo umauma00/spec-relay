@@ -171,6 +171,9 @@ export function analysisTools(root, kitRoot, tracked) {
 function checkAnalysis(ctx) {
   if (!ctx.exists(path.join(ctx.target, 'migration/analysis/config.json'))) return null;
   const tracked = ctx.trackedModules ? ctx.trackedModules(ctx.target, 'migration/.local/analysis/node_modules') : [];
+  if (tracked === null) {
+    return { id: 'analysis-tools', level: 'fail', message: 'cannot check whether git tracks migration/.local/analysis/node_modules', fix: 'make git work in this repository, then run doctor again' };
+  }
   return analysisTools(ctx.target, ctx.kitRoot, tracked);
 }
 
@@ -193,6 +196,13 @@ export function checkTools(ctx) {
     return { id: 'bdd-tools', level: 'ok', message: ctx.t(`シナリオの道具は、導入のときにこのリポジトリ（tests/bdd）へ入れます（npm ${(npm.stdout || '').trim()}）。`, `setup installs the scenario tools into this repository (tests/bdd) with npm ${(npm.stdout || '').trim()}.`) };
   }
   const tracked = ctx.trackedModules ? ctx.trackedModules(ctx.target) : [];
+  if (tracked === null) {
+    return {
+      id: 'bdd-tools', level: 'fail',
+      message: ctx.t('git が tests/bdd/node_modules を管理しているか確かめられません。', 'cannot check whether git tracks tests/bdd/node_modules.'),
+      fix: ctx.t('このリポジトリで git が動くようにして、もう一度確かめてください。', 'Make git work in this repository, then check again.'),
+    };
+  }
   if (tracked.length) {
     return {
       id: 'bdd-tools', level: 'fail',
@@ -755,9 +765,12 @@ async function machineContext(opts, overrides = {}) {
       return { found, status: r.error ? null : r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
     },
     // Files under tests/bdd/node_modules that git tracks (a commit that included them).
+    // null when git cannot answer (missing, not a repository, dubious
+    // ownership): that is "unknown", never "nothing tracked".
     trackedModules: (root, folder = 'tests/bdd/node_modules') => {
       const r = launcher.runCommand(launcher.findCommand('git', {}), ['ls-files', '--', folder], { cwd: root, timeout: 20000 });
-      return r.status === 0 ? String(r.stdout || '').split(/\r?\n/).filter(Boolean) : [];
+      if (r.notFound || /not a git repository/i.test(r.stderr ?? '')) return fs.existsSync(path.join(root, '.git')) ? null : [];
+      return r.status === 0 ? String(r.stdout || '').split(/\r?\n/).filter(Boolean) : null;
     },
   };
   Object.assign(ctx, overrides);

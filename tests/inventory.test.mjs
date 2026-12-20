@@ -3,18 +3,23 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { init, finish, status } from '../scripts/bdd.mjs';
-import { recordState, recordSeal, testsLock } from '../scripts/bdd-model.mjs';
+import { init, finish, status, approvalState } from '../scripts/bdd.mjs';
+import { recordState, recordSeal, sealRecord, sha, testsLock } from '../scripts/bdd-model.mjs';
 import { KIT_ROOT } from '../scripts/config.mjs';
-import { initInventory, scan, analysisSummary } from '../scripts/inventory/index.mjs';
+import { initInventory, scan, analysisSummary, analysisConfigDigest } from '../scripts/inventory/index.mjs';
 import { tempDir, write } from './helpers.mjs';
 
 const local = 'migration/.local/analysis';
 const config = 'migration/analysis/config.json';
 const manifest = 'migration/analysis/manifest.json';
 const wasm = 'node_modules/@vscode/tree-sitter-wasm';
-const installed = path.join(KIT_ROOT, wasm);
-const needsGrammar = { skip: fs.existsSync(installed) ? false : 'Missing root devDependency @vscode/tree-sitter-wasm 0.3.1' };
+// Root devDependency locally; the CI inventory job installs templates/analysis.
+const installed = [path.join(KIT_ROOT, wasm), path.join(KIT_ROOT, 'templates/analysis', wasm)]
+  .find((dir) => fs.existsSync(dir)) ?? path.join(KIT_ROOT, wasm);
+if (process.env.SPEC_RELAY_REQUIRE_INVENTORY === '1' && !fs.existsSync(installed)) {
+  throw new Error('SPEC_RELAY_REQUIRE_INVENTORY=1 but @vscode/tree-sitter-wasm is not installed');
+}
+const needsGrammar = { skip: fs.existsSync(installed) ? false : 'Missing @vscode/tree-sitter-wasm 0.3.1' };
 const json = (root, file) => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const change = (root, values) => write(root, config, JSON.stringify({ ...json(root, config), ...values }));
 const cli = (root, ...args) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'scripts/bdd.mjs'), '--root', root, ...args], { encoding: 'utf8' });
@@ -101,7 +106,7 @@ test('PHP shop baseline, project rules and testsLock isolation', needsGrammar, a
   init(root);
   const before = testsLock(root);
   const result = await scan(root);
-  assert.deepEqual(result.counts, { targets: 4, analyzed: 4, errors: 0, conditions: 9, effects: 4, unsupported: 0 });
+  assert.deepEqual(result.counts, { targets: 4, analyzed: 4, errors: 0, conditions: 9, effects: 4, unsupported: 0, unsupportedFiles: 0 });
   assert.deepEqual(result.candidates.filter((c) => c.callee).map((c) => c.callee), ['file_put_contents', 'file_put_contents', 'mb_send_mail', 'file_get_contents']);
   assert.equal(result.candidates.at(-1).basis, 'http-context');
   assert.deepEqual(testsLock(root), before);
@@ -162,12 +167,14 @@ test('coverage failures, decoding, exclusions, unsupported syntax and partial fi
   const result = run(root);
   assert.equal(result.status, 1);
   const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.counts.analyzed, 2);
+  assert.equal(parsed.counts.analyzed, 1); // the match-only Python file is not fully analyzed
+  assert.equal(parsed.counts.unsupportedFiles, 1);
   for (const code of ['empty-file', 'too-large', 'excluded', 'unsupported-extension', 'unsupported-syntax', 'partial', 'syntax-error']) {
     assert.ok(parsed.diagnostics.some((d) => d.code === code), code);
   }
-  change(root, { exclude: ['broken.php', 'vendor'] });
+  change(root, { exclude: ['broken.php', 'vendor', 'large.js', 'test.py'] });
   assert.equal((await scan(root)).code, 0);
+  write(root, 'bad.js', 'if (');
   change(root, { mode: 'required' });
   assert.equal((await scan(root)).code, 1);
 });
@@ -203,6 +210,10 @@ test('finish rechecks content, additions, removals, seals, stale and failed scan
   assert.ok(recordState(root).problems.some((p) => p.includes('no seal')));
   change(root, { mode: 'off' });
   assert.ok(!held());
+  assert.ok(!finish(root).problems.some((p) => p.includes('manifest.json')));
+  change(root, { mode: 'warn' });
+  assert.ok(!finish(root).problems.some((p) => p.includes('manifest.json')));
+  assert.ok(finish(root).notices.some((p) => /inventory: broken/.test(p)));
 });
 
 test('changed lock blocks loading and invalidates a previous success', needsGrammar, async () => {
@@ -213,7 +224,7 @@ test('changed lock blocks loading and invalidates a previous success', needsGram
   const result = run(root);
   assert.equal(result.status, 2);
   assert.match(result.stdout, /inventory init.*npm.cmd ci/);
-  assert.equal(analysisSummary(root).state, 'stale');
+  assert.equal(analysisSummary(root).state, 'failed'); // recorded, not just stale
 });
 
 test('tracked modules block scan before dependency loading', { skip: spawnSync('git', ['--version']).status === 0 ? false : 'git unavailable' }, () => {
@@ -225,4 +236,137 @@ test('tracked modules block scan before dependency loading', { skip: spawnSync('
   const result = run(root);
   assert.equal(result.status, 2);
   assert.match(result.stdout, /git rm -r --cached/);
+});
+
+test('unsupported syntax alone never reads as analyzed, current or finished', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'only.py', 'match x:\n    case 1: pass\n');
+  change(root, { mode: 'required', requiredExtensions: ['.py'] });
+  const result = await scan(root);
+  assert.equal(result.code, 1);
+  assert.equal(result.counts.analyzed, 0);
+  assert.equal(result.counts.unsupported, 1);
+  assert.equal(analysisSummary(root).state, 'incomplete');
+  assert.ok(finish(root).problems.some((p) => /inventory: incomplete/.test(p)));
+  change(root, { mode: 'warn' });
+  await scan(root);
+  assert.ok(finish(root).notices.some((p) => /inventory: incomplete/.test(p)));
+});
+
+test('a syntax error fails the scan itself, whatever the mode', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'ok.js', 'if (x) {}');
+  write(root, 'bad.js', 'if (');
+  const result = await scan(root); // default mode warn, no required extensions
+  assert.equal(result.code, 1);
+  assert.equal(result.counts.errors, 1);
+  assert.equal(analysisSummary(root).state, 'failed');
+});
+
+test('raw arguments never leak through a Python line continuation', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'a.py', 'if x == \\\n   check("db://secret") < 1:\n    print(1)\n');
+  const result = await scan(root);
+  assert.doesNotMatch(JSON.stringify(result), /secret/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'migration/.work/analysis/scan.json'), 'utf8'), /secret/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, manifest), 'utf8'), /secret/);
+  const ops = result.candidates.flatMap((c) => c.comparisons.map((x) => x.operator));
+  assert.deepEqual(ops, ['==', '<']);
+});
+
+test('case values, switch selector and Python ternary comments keep their identity', needsGrammar, async () => {
+  const root = repo();
+  const ids = async (file, source) => {
+    write(root, file, source);
+    return (await scan(root)).candidates.filter((c) => c.kind === 'condition').map((c) => c.id);
+  };
+  const java = await ids('A.java', 'class A { void m(int s) { switch (s) { case 1, 2: break; } } }');
+  assert.notDeepEqual(java, await ids('A.java', 'class A { void m(int s) { switch (s) { case 1, 3: break; } } }'));
+  fs.unlinkSync(path.join(root, 'A.java'));
+  const js = await ids('a.js', 'switch (status) { case 1: break; }');
+  assert.notDeepEqual(js, await ids('a.js', 'switch (payment) { case 1: break; }'));
+  fs.unlinkSync(path.join(root, 'a.js'));
+  const commented = await ids('a.py', 'x = (1  # note\n     if y > 5 else 2)\n');
+  assert.notDeepEqual(commented, await ids('a.py', 'x = (1  # note\n     if y < 5 else 2)\n'));
+});
+
+test('callee names: awaitfetch is not fetch, PHP notation and case', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'a.js', 'awaitfetch("u"); fetch("u");');
+  write(root, 'a.php', '<?php $x->notify(); $x?->send(); MAIL("a"); file_get_contents($u, false, $ctx);');
+  change(root, { rules: [{ id: 'r.notify', language: 'php', callee: '$x->notify', category: 'notify' }] });
+  const result = await scan(root);
+  const callees = result.candidates.filter((c) => c.kind === 'effect').map((c) => c.callee);
+  assert.deepEqual(callees.filter((c) => c.includes('fetch')), ['fetch']);
+  assert.ok(callees.includes('$x->notify'));
+  assert.ok(callees.includes('$x?->send'));
+  assert.ok(callees.includes('MAIL'));
+  assert.equal(result.candidates.find((c) => c.callee === '$x->notify').basis, 'project-rule');
+  assert.ok(result.diagnostics.some((d) => d.code === 'http-context-unresolved'));
+});
+
+test('a deeply nested expression does not take the whole scan down', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'deep.js', `if (${Array.from({ length: 3000 }, () => '1').join('+')} > 0) {}`);
+  write(root, 'ok.js', 'if (x) {}');
+  const result = await scan(root);
+  assert.equal(result.counts.targets, 2);
+  assert.ok(result.candidates.some((c) => c.path.endsWith('ok.js')));
+});
+
+test('output links are refused and the link target is untouched', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'victim.txt', 'keep me');
+  fs.mkdirSync(path.join(root, 'migration/.work/analysis'), { recursive: true });
+  try { fs.symlinkSync(path.join(root, 'victim.txt'), path.join(root, 'migration/.work/analysis/incomplete')); }
+  catch { return; } // no link permission on this machine
+  write(root, 'a.js', 'if (x) {}');
+  await assert.rejects(() => scan(root), /link/);
+  assert.equal(fs.readFileSync(path.join(root, 'victim.txt'), 'utf8'), 'keep me');
+});
+
+test('tracked work output blocks the scan with a recovery step', { skip: spawnSync('git', ['--version']).status === 0 ? false : 'git unavailable' }, () => {
+  const root = tempDir();
+  initInventory(root);
+  const file = 'migration/.work/analysis/scan.json';
+  write(root, file, '{}');
+  for (const args of [['init'], ['add', '-f', file]]) assert.equal(spawnSync('git', args, { cwd: root }).status, 0);
+  const result = run(root);
+  assert.equal(result.status, 2);
+  assert.match(result.stdout, /git rm -r --cached migration\/\.work\/analysis/);
+});
+
+test('a failed scan is recorded in the shared manifest, not only a local marker', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'a.js', 'if (x) {}');
+  await scan(root);
+  assert.equal(analysisSummary(root).state, 'current');
+  write(root, `${local}/package-lock.json`, '{}');
+  assert.equal(run(root).status, 2);
+  fs.rmSync(path.join(root, 'migration/.work'), { recursive: true, force: true });
+  assert.equal(analysisSummary(root).state, 'failed');
+});
+
+test('the survey approval covers the analysis mode and scope, not the rules', () => {
+  const root = tempDir();
+  initInventory(root);
+  change(root, { mode: 'required', requiredExtensions: ['.php'] });
+  write(root, 'migration/plan.md', '# plan\n');
+  const approve = () => write(root, 'migration/approvals.json', JSON.stringify(sealRecord({
+    survey: { at: 'now', files: { 'migration/plan.md': sha(JSON.stringify([])), [config]: analysisConfigDigest(root) } },
+  })));
+  approve();
+  assert.deepEqual(approvalState(root, 'survey').changed, []);
+  // A project rule may grow without unsettling the approval.
+  change(root, { rules: [{ id: 'r', language: 'php', callee: 'tell', category: 'x' }] });
+  assert.deepEqual(approvalState(root, 'survey').changed, []);
+  // Relaxing required, narrowing the scope and deleting the file all show.
+  change(root, { mode: 'off' });
+  assert.deepEqual(approvalState(root, 'survey').changed, [config]);
+  change(root, { mode: 'required', include: ['shop'] });
+  assert.deepEqual(approvalState(root, 'survey').changed, [config]);
+  change(root, { include: ['.'] });
+  assert.deepEqual(approvalState(root, 'survey').changed, []);
+  fs.unlinkSync(path.join(root, config));
+  assert.deepEqual(approvalState(root, 'survey').changed, [config]);
 });

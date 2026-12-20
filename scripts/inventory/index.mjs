@@ -27,7 +27,22 @@ const defaults = {
 const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 const digest = (value) => sha(JSON.stringify(value), 64);
 
+// Writing must not follow a link or junction: a planted link at an output
+// path would otherwise truncate or overwrite whatever it points at, the old
+// source included. Every ancestor below the root and the file itself are
+// checked before anything is written.
+export function rejectWriteLinks(root, rel) {
+  let current = root;
+  for (const part of rel.split('/')) {
+    current = path.join(current, part);
+    if (fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Refusing to write through a link: ${rel}`);
+    }
+  }
+}
+
 export function ensureIgnore(root) {
+  rejectWriteLinks(root, 'migration/.gitignore');
   const file = path.join(root, 'migration/.gitignore');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const exists = fs.existsSync(file);
@@ -35,17 +50,43 @@ export function ensureIgnore(root) {
   const lines = text.split(/\r?\n/);
   const missing = ['runs/.work/', '.local/', '.work/'].filter((line) => !lines.includes(line));
   if (missing.length) fs.appendFileSync(file, `${(text && !text.endsWith('\n') ? '\n' : '') + missing.join('\n')}\n`);
-  return !exists;
+  return !exists || missing.length > 0;
+}
+
+// Extensions of the source language that actually occur under the source
+// root, so a TSX-only or .mjs-only project is not failed for lacking .ts/.js,
+// and a .ts-only project is not failed for lacking .tsx either.
+function presentExtensions(root, language) {
+  const kit = readConfig(root) ?? DEFAULTS;
+  const wanted = new Set(languages[language].extensions);
+  const found = new Set();
+  const skip = new Set(['migration', 'tests', '.git', 'node_modules', 'vendor', 'dist']);
+  const visit = (dir, depth) => {
+    if (depth > 12 || found.size === wanted.size) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) { if (!skip.has(entry.name)) visit(path.join(dir, entry.name), depth + 1); }
+      else if (wanted.has(path.extname(entry.name).toLowerCase())) found.add(path.extname(entry.name).toLowerCase());
+    }
+  };
+  visit(path.join(root, kit.sourceRoot || '.'), 0);
+  return [...found].sort();
 }
 
 export function initInventory(root) {
   ensureIgnore(root);
+  rejectWriteLinks(root, configFile);
+  rejectWriteLinks(root, local);
   const config = path.join(root, configFile);
   fs.mkdirSync(path.dirname(config), { recursive: true });
   if (!fs.existsSync(config)) {
     const name = String(readConfig(root)?.sourceLanguage ?? '').toLowerCase().replace('c#', 'csharp');
     const language = Object.keys(languages).find((key) => new RegExp(`^${key}(?:\\b|\\d)`).test(name));
-    const requiredExtensions = language ? [languages[language].extensions[0]] : [];
+    const requiredExtensions = !language ? []
+      : languages[language].extensions.length === 1 ? languages[language].extensions
+      : presentExtensions(root, language);
     fs.writeFileSync(config, `${JSON.stringify({ ...defaults, requiredExtensions }, null, 2)}\n`, { flag: 'wx' });
   }
   fs.mkdirSync(path.join(root, local), { recursive: true });
@@ -110,7 +151,10 @@ function hashFile(file) {
   } finally { fs.closeSync(fd); }
 }
 
-const within = (rel, base) => base === '.' || rel === base || rel.startsWith(`${base}/`);
+// Windows and macOS file systems fold case: excluding "app" must also
+// exclude the folder spelled "App", or the new code is scanned as old code.
+const foldPath = ['win32', 'darwin'].includes(process.platform) ? (s) => s.toLowerCase() : (s) => s;
+const within = (rel, base) => base === '.' || foldPath(rel) === foldPath(base) || foldPath(rel).startsWith(`${foldPath(base)}/`);
 function snapshot(root, config) {
   const files = [];
   const diagnostics = [];
@@ -166,7 +210,9 @@ function fingerprint(config, snapshot) {
   };
 }
 
-function replaceJson(file, data) {
+function replaceJson(root, rel, data) {
+  rejectWriteLinks(root, rel);
+  const file = path.join(root, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
@@ -184,13 +230,37 @@ function replaceJson(file, data) {
 }
 
 export function checkInstallation(root, diagnostics = []) {
-  const result = runCommand(findCommand('git'), ['ls-files', '--', `${local}/node_modules`], {
-    cwd: root, timeout: 20000, env: { ...process.env, LC_ALL: 'C' },
-  });
-  if (result.notFound || /not a git repository/i.test(result.stderr)) diagnostics.push({ code: result.notFound ? 'git-unavailable' : 'not-git-repository' });
-  else if (result.error || result.status !== 0) throw new Error('Cannot verify git ls-files for analysis/node_modules');
-  const issue = analysisTools(root, KIT_ROOT, result.stdout || '');
-  return issue ? `${issue.message}. ${issue.fix}` : null;
+  const git = findCommand('git');
+  const run = (args) => runCommand(git, args, { cwd: root, timeout: 20000, env: { ...process.env, LC_ALL: 'C' } });
+  const tracked = run(['ls-files', '--', local, 'migration/.work/analysis']);
+  const inRepo = !/not a git repository/i.test(tracked.stderr ?? '');
+  if (tracked.notFound) {
+    // Without git the tracked-code check cannot run. In a repository that is
+    // a hard stop; a plain folder with no .git has nothing tracked to fear.
+    if (fs.existsSync(path.join(root, '.git'))) throw new Error('Cannot verify git ls-files for analysis tools: git is unavailable');
+    diagnostics.push({ code: 'git-unavailable' });
+  } else if (!inRepo) diagnostics.push({ code: 'not-git-repository' });
+  else if (tracked.error || tracked.status !== 0) throw new Error('Cannot verify git ls-files for analysis tools');
+  const files = inRepo && !tracked.notFound ? String(tracked.stdout || '').split(/\r?\n/).filter(Boolean) : [];
+  const modules = files.filter((f) => f.startsWith(`${local}/node_modules/`));
+  const workFiles = files.filter((f) => f.startsWith('migration/.work/analysis/'));
+  const localFiles = files.filter((f) => f.startsWith(`${local}/`) && !modules.includes(f));
+  const issues = [];
+  const tools = analysisTools(root, KIT_ROOT, modules);
+  if (tools) issues.push(`${tools.message}. ${tools.fix}`);
+  if (workFiles.length) issues.push(`git tracks migration/.work/analysis (${workFiles.length} file(s)); scan results are work files, not records. Remove them with git rm -r --cached migration/.work/analysis`);
+  if (localFiles.length) issues.push(`git tracks ${local} (${localFiles.length} file(s) besides node_modules); the installed analysis tools stay local. Remove them with git rm -r --cached ${local}`);
+  if (inRepo && !tracked.notFound && !files.length) {
+    // Tracked files ignore .gitignore; untracked ones must really be ignored,
+    // negation patterns included, or scan output lands in the next commit.
+    const probes = ['migration/.work/analysis/scan.json', `${local}/node_modules/probe.js`];
+    const ignored = run(['check-ignore', '--no-index', '--', ...probes]);
+    if (ignored.error || ![0, 1].includes(ignored.status)) throw new Error('Cannot verify git check-ignore for analysis output');
+    const covered = new Set(String(ignored.stdout || '').split(/\r?\n/).filter(Boolean));
+    const uncovered = probes.filter((probe) => !covered.has(probe));
+    if (uncovered.length) issues.push(`git does not ignore ${uncovered.join(', ')}; keep .local/ and .work/ in migration/.gitignore with no negation after them`);
+  }
+  return issues.length ? issues.join('; ') : null;
 }
 
 async function analyze(root, config, input, parse) {
@@ -198,6 +268,7 @@ async function analyze(root, config, input, parse) {
   const candidates = [];
   const complete = new Set();
   let analyzed = 0;
+  let unsupportedFiles = 0;
   for (const file of files) {
     const { path: name, ext, language, size, hash } = file;
     const fail = (code) => {
@@ -213,12 +284,25 @@ async function analyze(root, config, input, parse) {
     let text;
     try { text = new TextDecoder(config.encoding, { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''); }
     catch { fail('invalid-encoding'); continue; }
-    if (!text.trim()) { fail('empty-file'); continue; }
+    // An empty file (a package marker such as __init__.py) holds no branch
+    // to miss; it is named in diagnostics but is not a failure and does not
+    // satisfy a required extension either.
+    if (!text.trim()) { file.state = 'empty-file'; diagnostics.push({ path: name, code: 'empty-file' }); continue; }
     const spec = languages[language];
-    const result = await parse(spec.grammar?.(ext) ?? language, text, { ...file, spec, rules: config.rules });
+    let result;
+    try { result = await parse(spec.grammar?.(ext) ?? language, text, { ...file, spec, rules: config.rules }); }
+    catch { fail('parse-error'); continue; }
     for (const item of result.candidates) candidates.push({ path: name, language, ...item });
     for (const item of result.diagnostics) diagnostics.push({ path: name, ...item });
     if (result.partial) { fail('partial'); continue; }
+    // Parsed, but part of the file is syntax the extractor does not cover:
+    // what was found is kept, yet the file is not fully analyzed and must
+    // not count toward a required extension or a clean result.
+    if (result.diagnostics.some((d) => d.code === 'unsupported-syntax')) {
+      file.state = 'unsupported-syntax';
+      unsupportedFiles++;
+      continue;
+    }
     file.state = 'complete';
     complete.add(ext);
     analyzed++;
@@ -226,40 +310,94 @@ async function analyze(root, config, input, parse) {
   if (!files.length) diagnostics.push({ code: 'no-targets' });
   const missing = config.requiredExtensions.filter((ext) => !complete.has(ext));
   for (const extension of missing) diagnostics.push({ code: 'missing-required-extension', extension });
-  const failed = !analyzed || missing.length || failures.some((name) => config.mode === 'required' || config.requiredExtensions.includes(path.extname(name).toLowerCase()));
   const counts = {
     targets: files.length, analyzed, errors: failures.length,
     conditions: candidates.filter((item) => item.kind === 'condition').length,
     effects: candidates.filter((item) => item.kind === 'effect').length,
     unsupported: diagnostics.filter((d) => d.code === 'unsupported-syntax').length,
+    unsupportedFiles,
   };
+  // The scan's own verdict: anything not fully analyzed is unmet (1),
+  // whatever the mode. The mode only decides what finish does with it.
+  const failed = !analyzed || missing.length || failures.length || unsupportedFiles;
   return { code: failed ? 1 : 0, counts, files, candidates, diagnostics };
 }
 
+const zeroCounts = { targets: 0, analyzed: 0, errors: 0, conditions: 0, effects: 0, unsupported: 0, unsupportedFiles: 0 };
+
 export async function scan(root) {
+  const config = settings(root);
+  rejectWriteLinks(root, `${work}/incomplete`);
+  rejectWriteLinks(root, `${work}/scan.json`);
+  rejectWriteLinks(root, manifestFile);
   const marker = path.join(root, work, 'incomplete');
   fs.mkdirSync(path.dirname(marker), { recursive: true });
-  fs.writeFileSync(marker, '');
-  const config = settings(root);
-  const diagnostics = [];
-  const issue = checkInstallation(root, diagnostics);
-  if (issue) throw new Error(issue);
-  const input = snapshot(root, config);
-  const fingerprintBefore = fingerprint(config, input);
-  input.diagnostics.unshift(...diagnostics);
-  const { withParsers } = await import('./parse.mjs');
-  const result = await withParsers(path.join(root, local), (parse) => analyze(root, config, input, parse));
-  const checkedAt = new Date().toISOString();
-  const candidates = result.candidates.map(({ path, id, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }) =>
-    ({ path, id, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }));
-  const manifest = sealRecord({ ...fingerprintBefore, checkedAt, code: result.code, counts: result.counts, candidates });
-  replaceJson(path.join(root, work, 'scan.json'), { checkedAt, ...result });
-  replaceJson(path.join(root, manifestFile), manifest);
-  fs.unlinkSync(marker);
-  return result;
+  fs.rmSync(marker, { force: true });
+  fs.writeFileSync(marker, '', { flag: 'wx' });
+  let print = null;
+  try {
+    const diagnostics = [];
+    const issue = checkInstallation(root, diagnostics);
+    if (issue) throw new Error(issue);
+    const input = snapshot(root, config);
+    print = fingerprint(config, input);
+    input.diagnostics.unshift(...diagnostics);
+    const { withParsers } = await import('./parse.mjs');
+    const result = await withParsers(path.join(root, local), (parse) => analyze(root, config, input, parse));
+    // A file added or changed while scanning is not in the result; say so
+    // instead of sealing a success the next status immediately calls stale.
+    if (digest(fingerprint(config, snapshot(root, config))) !== digest(print)) {
+      result.diagnostics.push({ code: 'source-changed' });
+      result.code = 1;
+    }
+    const checkedAt = new Date().toISOString();
+    const candidates = result.candidates.map(({ path, id, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }) =>
+      ({ path, id, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }));
+    const manifest = sealRecord({ ...print, checkedAt, code: result.code, counts: result.counts, candidates });
+    replaceJson(root, `${work}/scan.json`, { checkedAt, ...result });
+    replaceJson(root, manifestFile, manifest);
+    fs.unlinkSync(marker);
+    return result;
+  } catch (error) {
+    // The shared manifest records the failure, so a previous success does
+    // not come back as current on another machine or after .work is cleaned.
+    try {
+      const base = print ?? { version: 1, analyzer: 1, grammar: '0.3.1', configHash: config.configHash, lockHash: fingerprint(config, { files: [], failures: [] }).lockHash, files: {}, unreadable: digest([]) };
+      replaceJson(root, manifestFile, sealRecord({
+        ...base, checkedAt: new Date().toISOString(), code: 2, counts: zeroCounts, candidates: [],
+      }));
+    } catch { /* the marker still says incomplete */ }
+    throw error;
+  }
 }
 
-export function analysisSummary(root) {
+// What the survey approval covers of the analysis settings: the mode and the
+// scope, normalized. Project rules are left out (they grow while scenarios
+// are written) and so are the raw results. Deleting the file, relaxing
+// required to warn/off, or narrowing the scope changes this digest and asks
+// for a fresh approval, exactly like a changed survey file.
+export function analysisConfigDigest(root) {
+  const file = path.join(root, configFile);
+  if (!fs.existsSync(file)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  let raw;
+  try { raw = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return sha(text); }
+  const kit = readConfig(root) ?? DEFAULTS;
+  const sorted = (value) => Array.isArray(value) ? [...new Set(value.map(String))].sort() : value;
+  return digest({
+    version: raw?.version, mode: raw?.mode ?? defaults.mode, encoding: raw?.encoding ?? defaults.encoding,
+    include: sorted(raw?.include ?? defaults.include), exclude: sorted(raw?.exclude ?? defaults.exclude),
+    requiredExtensions: sorted((raw?.requiredExtensions ?? []).map((e) => String(e).toLowerCase())),
+    maxFileBytes: raw?.maxFileBytes ?? defaults.maxFileBytes,
+    sourceRoot: kit.sourceRoot, targetRoot: kit.targetRoot,
+  });
+}
+
+// The saved state, without rereading the source tree: status and the canvas
+// poll this, and hashing every source file each time is the plan's opposite.
+// finish (and inventory check later) passes recheck to verify the actual
+// files before trusting the result.
+export function analysisSummary(root, { recheck = false } = {}) {
   if (!fs.existsSync(path.join(root, configFile))) return null;
   let mode = 'required';
   try {
@@ -269,11 +407,26 @@ export function analysisSummary(root) {
     if (!fs.existsSync(file)) return { mode, state: 'missing' };
     const manifest = read(file);
     if (recordSeal(manifest) !== 'sealed') return { mode, state: 'broken' };
-    const current = fingerprint(config, snapshot(root, config));
-    const stale = fs.existsSync(path.join(root, work, 'incomplete')) ||
-      Object.entries(current).some(([key, value]) => digest(manifest[key]) !== digest(value));
+    let stale = fs.existsSync(path.join(root, work, 'incomplete'));
+    if (recheck && mode !== 'off') {
+      const current = fingerprint(config, snapshot(root, config));
+      stale = stale || Object.entries(current).some(([key, value]) => digest(manifest[key]) !== digest(value));
+    } else {
+      const meta = { version: 1, analyzer: 1, grammar: '0.3.1', configHash: config.configHash };
+      stale = stale || Object.entries(meta).some(([key, value]) => manifest[key] !== value);
+      // A changed local lockfile, when one is installed here, also stales the
+      // result; a machine without the tools installed is not penalized.
+      const lock = path.join(root, local, 'package-lock.json');
+      if (fs.existsSync(lock)) {
+        stale = stale || shaBytes(fs.readFileSync(lock)) !== manifest.lockHash;
+      }
+    }
     const { checkedAt, counts } = manifest;
-    const state = stale ? 'stale' : manifest.code || counts.errors ? 'failed' : 'current';
+    const state = manifest.code === 2 ? 'failed'
+      : stale ? 'stale'
+      : counts?.errors ? 'failed'
+      : counts?.unsupported ? 'incomplete'
+      : manifest.code ? 'failed' : 'current';
     return { mode, state, checkedAt, counts };
   } catch (error) { return { mode, state: 'invalid', problem: error.message }; }
 }

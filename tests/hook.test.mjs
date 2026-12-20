@@ -200,4 +200,9 @@ test('agents cannot edit the inventory settings or sealed manifest', () => {
     assert.ok(edit(dir, file));
     assert.ok(shell(dir, `Set-Content ${file} x`));
   }
+  // Deleting the whole folder, or cd-ing into it first, is the same write.
+  assert.ok(shell(dir, 'Remove-Item -Recurse migration/analysis'));
+  assert.ok(shell(dir, 'rm -rf migration/analysis'));
+  assert.ok(shell(dir, 'cd migration/analysis; rm config.json'));
+  assert.ok(shell(dir, 'Set-Location migration/analysis; Set-Content manifest.json x'));
 });
