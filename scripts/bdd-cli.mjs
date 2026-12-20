@@ -21,6 +21,27 @@ export async function main(argv) {
   if (opts.problem) { say([opts.problem]); return 2; }
   const root = path.resolve(opts.root ?? process.cwd());
   const [command, ...rest] = opts.positional;
+  if (command === 'inventory') {
+    if (rest.length !== 1 || !['init', 'scan'].includes(rest[0])) {
+      say(['usage: bdd.mjs inventory init | inventory scan [--json]']);
+      return 2;
+    }
+    try {
+      const { initInventory, scan } = await import('./inventory/index.mjs');
+      const result = rest[0] === 'init' ? initInventory(root) : await scan(root);
+      if (opts.json) console.log(JSON.stringify(result, null, 2));
+      else if (result.messages) console.log(result.messages.join('\n'));
+      else {
+        console.log(`inventory: ${JSON.stringify(result.counts)}`);
+        for (const d of result.diagnostics) console.log([d.path, d.line, d.code, d.extension].filter(Boolean).join(' '));
+      }
+      return result.code;
+    } catch (error) {
+      if (opts.json) console.log(JSON.stringify({ code: 2, problems: [error.message] }));
+      else say([error.message]);
+      return 2;
+    }
+  }
   if (command === 'init') {
     const { made } = init(root);
     console.log(made.length ? `Made:\n${made.map((m) => `  ${m}`).join('\n')}` : 'tests/bdd/ is already there; nothing was changed.');
@@ -130,6 +151,10 @@ export async function main(argv) {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
+    if (r.analysis) {
+      const { mode, state, counts, checkedAt, problem } = r.analysis;
+      console.log(`inventory (${mode}): ${state} ${checkedAt ?? ''} ${counts ? JSON.stringify(counts) : problem ?? ''}`);
+    }
     console.log(`old system: ${r.oldSystem}${r.oldSystem === 'unknown' ? ' (ask the person whether a test copy can run; setup.mjs --old-system)' : r.oldSystem === 'none' ? ' (every scenario is @元で未確認; agreed on reading only)' : ''}`);
     for (const [step, a] of Object.entries(r.steps)) console.log(`${step}: ${a.approved ? `approved${a.changed.length ? `, changed since: ${a.changed.join(', ')}` : ''}` : a.broken ? 'seal broken (not trusted)' : 'not approved'}`);
     if (!r.rows.length) console.log(`No feature in ${'migration/plan.md'} or under ${FEATURES_DIR}/ yet.`);
@@ -166,6 +191,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

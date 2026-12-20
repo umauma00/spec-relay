@@ -87,6 +87,7 @@ Windows での注意点は [WINDOWS.md](docs/WINDOWS.md) にあります。
 |---|---|
 | [WORKFLOW.md](docs/WORKFLOW.md) | 流れと設計、置き場所、今後の課題 |
 | [BDD.md](docs/BDD.md) | シナリオの書き方、コマンド、レビューの HTML、合意の決まり |
+| [INVENTORY.md](docs/INVENTORY.md) | 旧コードの条件式と副作用候補の抽出（任意） |
 | [CANVAS.md](docs/CANVAS.md) | 質問と進み具合を canvas で見る（任意） |
 | [SETUP.md](docs/SETUP.md) | 導入の詳しい手順 |
 | [WINDOWS.md](docs/WINDOWS.md) | Windows での準備と注意点 |
@@ -102,4 +103,5 @@ Windows での注意点は [WINDOWS.md](docs/WINDOWS.md) にあります。
 
 - キットのスクリプトは、ほかのプロジェクトのコードを同梱していません。
 - playwright-bdd（MIT）と Playwright（`@playwright/test`・`playwright`・`playwright-core`、Apache-2.0）は同梱していません。導入スクリプトが npm から移行するリポジトリの `tests/bdd/` に入れます。固定している版と、それが使うパッケージを合わせた 39 個のライセンスは、MIT 33、Apache-2.0 5、BSD-3-Clause 1 です（`templates/bdd/package-lock.json` で 2026-12-18 に確認）。版を上げるときは、この内訳も確かめ直します。
+- 解析器（`@vscode/tree-sitter-wasm` 0.3.1、MIT）も同梱していません。使う場合だけ、導入先の `migration/.local/analysis/` に `npm ci` で入れます（[INVENTORY.md](docs/INVENTORY.md)）。
 - 構成と考え方は [code-migration-kit-with-github-copilot](https://github.com/umauma00/code-migration-kit-with-github-copilot)（Apache-2.0）を参考にしました。ファイルは写していません。

@@ -193,3 +193,11 @@ test('main prints an ASCII deny, nothing otherwise, and survives bad input', () 
   const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'scripts/hook.mjs')], { input: 'garbage', encoding: 'utf8' });
   assert.equal(r.status, 0);
 });
+
+test('agents cannot edit the inventory settings or sealed manifest', () => {
+  const dir = on();
+  for (const file of ['migration/analysis/config.json', 'migration/analysis/manifest.json']) {
+    assert.ok(edit(dir, file));
+    assert.ok(shell(dir, `Set-Content ${file} x`));
+  }
+});

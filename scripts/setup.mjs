@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG, DEFAULTS, EFFORTS, KIT_ROOT, KIT_VERSION, OLD_SYSTEM, ROLES, folder, readConfig, withRoles } from './config.mjs';
 import { findNpm, runCommand } from './command.mjs';
+import { checkInstallation } from './inventory/index.mjs';
 import { init as initBdd } from './bdd.mjs';
 import { invokedDirectly } from './util.mjs';
 
@@ -151,11 +152,17 @@ export function plan(opts) {
   const keep = [];
   const add = (rel) => (fs.existsSync(path.join(opts.target, rel)) ? keep : create).push(rel);
   add(CONFIG);
-  // init (bdd.mjs) makes it and apply appends the machine-local lines.
+  // init (bdd.mjs) also appends missing machine-local lines.
   add('migration/.gitignore');
   for (const rel of listFiles(path.join(KIT_ROOT, 'templates', 'migration'))) add(`migration/${rel}`);
   for (const rel of listFiles(path.join(KIT_ROOT, 'templates', 'bdd')).filter((r) => !r.startsWith('node_modules/'))) add(`tests/bdd/${rel}`);
   const notes = [];
+  if (fs.existsSync(path.join(opts.target, 'migration/analysis/config.json'))) {
+    try {
+      const issue = checkInstallation(opts.target);
+      if (issue) notes.push(issue);
+    } catch (error) { notes.push(error.message); }
+  }
   const ignore = path.join(opts.target, 'migration', '.gitignore');
   if (fs.existsSync(ignore)) {
     try {
@@ -206,10 +213,6 @@ export function apply(opts, p = plan(opts)) {
   };
   copyTree(path.join(KIT_ROOT, 'templates', 'migration'), path.join(opts.target, 'migration'));
   initBdd(opts.target);
-  const ignore = path.join(opts.target, 'migration', '.gitignore');
-  const text = fs.readFileSync(ignore, 'utf8');
-  // Files of one machine: the subagent trial and its record.
-  if (!text.includes('.local/')) fs.appendFileSync(ignore, '.local/\n.work/\n');
   if (opts.skipInstall || installed(opts.target)) return null;
   return install(opts.target);
 }

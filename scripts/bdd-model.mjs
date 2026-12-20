@@ -462,7 +462,7 @@ const folders = (dir) => {
 // page locks, and the screenshots its runs kept); without one, also
 // approvals.json and runs/finish.json. A record file that is not JSON any more
 // is a problem too: it was changed after the kit wrote it, or never was one.
-export function recordState(root, featureId = null) {
+export function recordState(root, featureId = null, includeManifest = true) {
   const problems = [];
   const legacy = [];
   let sealed = 0;
@@ -475,10 +475,12 @@ export function recordState(root, featureId = null) {
     }
     const state = recordSeal(record);
     if (state === 'sealed') sealed += 1;
+    else if (state === 'legacy' && rel === 'migration/analysis/manifest.json') problems.push(`${rel} has no seal: rerun bdd.mjs inventory scan`);
     else if (state === 'legacy') legacy.push(rel);
     else problems.push(recordProblem(rel, record) ?? `${rel} is not a record the kit wrote: put it back as it was (git) or make it again with the command that wrote it`);
     return record;
   };
+  if (includeManifest && featureId === null && fs.existsSync(path.join(root, 'migration/analysis/manifest.json'))) checkFile('migration/analysis/manifest.json');
   const mine = (name) => featureId === null || name.toLowerCase() === safeName(featureId).toLowerCase();
   if (featureId === null && fs.existsSync(path.join(root, 'migration', 'approvals.json'))) checkFile('migration/approvals.json');
   for (const side of ['old', 'new']) {

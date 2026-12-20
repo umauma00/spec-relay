@@ -109,6 +109,9 @@ export function checkNode(ctx) {
 
 export function checkKit(ctx) {
   const needed = [
+    ...['index', 'parse', 'tree', 'effects', 'identity'].map((s) => `scripts/inventory/${s}.mjs`),
+    ...['php', 'java', 'csharp', 'javascript', 'typescript', 'python', 'go', 'ruby'].map((s) => `scripts/inventory/languages/${s}.mjs`),
+    'templates/analysis/package.json', 'templates/analysis/package-lock.json',
     ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-state', 'bdd-decisions', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail', 'canvas', 'questions', 'util'].map((s) => `scripts/${s}.mjs`),
     'scripts/bdd-review/review.css', 'scripts/bdd-review/review.js',
     'com.github.copilot/hooks/hooks.json', 'com.github.copilot/extensions/spec-relay-canvas/extension.mjs',
@@ -133,6 +136,42 @@ export function checkKit(ctx) {
     fix: ctx.t('キットを入れ直してください（Copilot CLI: `copilot plugin uninstall spec-relay` のあと `copilot plugin install spec-relay@spec-relay-marketplace`。VS Code・Copilot app: プラグインを削除して入れ直す）。',
       'Reinstall the kit (Copilot CLI: `copilot plugin uninstall spec-relay`, then `copilot plugin install spec-relay@spec-relay-marketplace`; VS Code and the Copilot app: remove and add the plugin again).'),
   };
+}
+
+// Stay self-contained so doctor can still report an incomplete kit.
+export const analysisInstall = 'npm.cmd ci --prefix migration/.local/analysis --ignore-scripts --no-audit --no-fund';
+export function analysisTools(root, kitRoot, tracked) {
+  const local = 'migration/.local/analysis';
+  const problems = [];
+  const fixes = [];
+  if (tracked.length) {
+    problems.push(`git tracks ${local}/node_modules`);
+    fixes.push(`git rm -r --cached ${local}/node_modules`);
+  }
+  const digest = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  for (const name of ['package.json', 'package-lock.json']) {
+    const file = path.join(root, local, name);
+    try {
+      if (digest(file) === digest(path.join(kitRoot, 'templates/analysis', name))) continue;
+    } catch { /* missing or unreadable */ }
+    problems.push(`missing or different ${local}/${name}`);
+    if (fs.existsSync(file)) fixes.push(`move aside ${local}/${name}`);
+  }
+  if (problems.length) fixes.push('bdd.mjs inventory init');
+  const pkg = `${local}/node_modules/@vscode/tree-sitter-wasm`;
+  let version;
+  try { version = JSON.parse(fs.readFileSync(path.join(root, pkg, 'package.json'), 'utf8')).version; } catch { /* not installed */ }
+  if (version !== '0.3.1' || !['tree-sitter.js', 'tree-sitter.wasm'].every((name) => fs.existsSync(path.join(root, pkg, 'wasm', name)))) {
+    problems.push(`missing ${pkg} 0.3.1`);
+  }
+  if (!problems.length) return null;
+  return { id: 'analysis-tools', level: 'fail', message: problems.join(', '), fix: fixes.concat(analysisInstall).join(' then ') };
+}
+
+function checkAnalysis(ctx) {
+  if (!ctx.exists(path.join(ctx.target, 'migration/analysis/config.json'))) return null;
+  const tracked = ctx.trackedModules ? ctx.trackedModules(ctx.target, 'migration/.local/analysis/node_modules') : [];
+  return analysisTools(ctx.target, ctx.kitRoot, tracked);
 }
 
 // The scenario tools (playwright-bdd and @playwright/test) are pinned per
@@ -487,7 +526,7 @@ export function runChecks(ctx) {
   const target = checkTarget(ctx);
   // Without the folder, the checks that run commands in it would only add confusing errors.
   if (!ctx.isDir(ctx.target)) return [checkNode(ctx), checkKit(ctx), ...target];
-  return [checkNode(ctx), checkKit(ctx), checkTools(ctx), checkPowershell(ctx), checkClient(ctx)]
+  return [checkNode(ctx), checkKit(ctx), checkTools(ctx), checkAnalysis(ctx), checkPowershell(ctx), checkClient(ctx)]
     .concat(checkGit(ctx), target, checkSetup(ctx))
     .filter(Boolean);
 }
@@ -716,8 +755,8 @@ async function machineContext(opts, overrides = {}) {
       return { found, status: r.error ? null : r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
     },
     // Files under tests/bdd/node_modules that git tracks (a commit that included them).
-    trackedModules: (root) => {
-      const r = launcher.runCommand(launcher.findCommand('git', {}), ['ls-files', '--', 'tests/bdd/node_modules'], { cwd: root, timeout: 20000 });
+    trackedModules: (root, folder = 'tests/bdd/node_modules') => {
+      const r = launcher.runCommand(launcher.findCommand('git', {}), ['ls-files', '--', folder], { cwd: root, timeout: 20000 });
       return r.status === 0 ? String(r.stdout || '').split(/\r?\n/).filter(Boolean) : [];
     },
   };

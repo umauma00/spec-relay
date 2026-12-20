@@ -1,0 +1,7 @@
+{
+  "name": "spec-relay-analysis",
+  "private": true,
+  "dependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1"
+  }
+}
