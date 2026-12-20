@@ -106,7 +106,7 @@ import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
 import { invokedDirectly, posix } from './util.mjs';
 import { QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, loadRunningQuestions, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
 import {
-  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn,
+  ANSWERS_KIND, BDD_DIR, CHOICES, FEATURES_DIR, RUNS_DIR, TAG, agreedFile, agreementProblems, answerState, excludedOn, executionProblem,
   gherkinLib, lockChanges, pageLockFile, readAgreed, readAnswers, readFeatures, readRun, recordProblem, recordSeal, recordState, reviewDir, reviewedLocks, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 
@@ -278,6 +278,8 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   const run = readRun(root, 'new', feature.id);
   if (!run) problems.push(`${feature.id}: not run on the new system yet`);
   else {
+    const issue = executionProblem(run);
+    if (issue) problems.push(issue);
     if (run.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the run on the new system; run it again`);
     for (const s of feature.scenarios) {
       if (excludedOn(s, 'new')) continue;
@@ -1171,15 +1173,18 @@ export function status(root) {
     const done = Boolean(checked?.done);
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
+    const oldIssue = executionProblem(old);
+    const newIssue = executionProblem(nw);
     const next = done ? 'done'
+      : oldIssue ? 'rerun old'
       : passed(old, onOld) < onOld.length ? (old ? 'run on the old system until every scenario passes' : 'check the scenarios against the code (checker) and as a reader (reviewer), then run on the old system until every scenario passes')
         : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
-          : 'implement, run on the new system, then review the new code (reviewer)';
+          : newIssue ? 'rerun new' : 'implement, run on the new system, then review the new code (reviewer)';
     return {
       id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length, comparison: checked?.comparison,
-      old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
+      old: oldIssue ?? `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
       agreed: agreedNow ? 'yes' : agreedBroken ? 'seal broken' : agreed ? 'changed since' : 'no',
-      new: nw ? `${passed(nw, onNew)}/${onNew.length}` : '-', done, next,
+      new: newIssue ?? (nw ? `${passed(nw, onNew)}/${onNew.length}` : '-'), done, next,
     };
   };
   const rows = [

@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -12,7 +13,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
 import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
-import { record as recordRun } from '../scripts/bdd-run.mjs';
+import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { summarizeComparison, compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
@@ -57,7 +58,7 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
     pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
-  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, scenarios }));
+  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, scenarios }));
 }
 
 let clock = Date.parse('2026-12-17T00:00:00Z');
@@ -1748,4 +1749,216 @@ test('finish must not lose an order difference after comments move the examples'
   const lang = '# language: ja';
   edit(root, lang, lang + '\n# 受注\n# 配送\n# 金額\n# 注文');
   assert.equal(finish(root).code, 1, '差分あり、または未比較のため停止する');
+});
+
+async function responseServer(t) {
+  const server = http.createServer((_req, res) => res.end('注文済み'));
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('HTTP の検査が通っても globalTeardown が失敗したら CLI・正式レビュー・完了を止める', async (t) => {
+  const root = repo();
+  const base = await responseServer(t);
+  write(root, FEATURE, `# language: ja
+@id:ORD
+機能: 受注
+  @id:ORD-001
+  シナリオ: 注文を確認する
+    ならば 注文済みと返る
+`);
+  const config = path.join(root, 'tests/bdd/playwright.config.mjs');
+  fs.writeFileSync(config, fs.readFileSync(config, 'utf8').replace('  testDir,', "  testDir, globalTeardown: './teardown.mjs',"));
+  write(root, 'tests/bdd/teardown.mjs', "export default async () => { throw new Error('後処理の失敗'); };");
+  write(root, 'tests/bdd/support.mjs', "export { test } from 'playwright-bdd';");
+  write(root, 'tests/bdd/steps/order.mjs', `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { createBdd } from 'playwright-bdd';
+    import { expect } from '@playwright/test';
+    const { Then } = createBdd();
+    Then('注文済みと返る', async ({ request }) => {
+      expect(await (await request.get('/')).text()).toBe('注文済み');
+      const uri = JSON.parse(process.env.SPEC_RELAY_BDD_FEATURES)[0];
+      fs.writeFileSync(path.join(process.env.SPEC_RELAY_BDD_OUT, 'result.json'), JSON.stringify({ uri, line: 5, status: 'passed', evidence: [] }));
+    });
+  `);
+  const cli = spawn(process.execPath, [path.join(KIT, 'scripts/bdd.mjs'), 'run', 'old', '--root', root, '--base', base]);
+  let log = '';
+  for (const stream of [cli.stdout, cli.stderr]) stream.on('data', (chunk) => { log += chunk; });
+  const code = await new Promise((resolve, reject) => cli.once('error', reject).once('close', resolve));
+  assert.equal(code, 1, log);
+  assert.match(log, /後処理の失敗/);
+  const r = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD')));
+  assert.equal(r.scenarios['ORD-001'].pickles[0].status, 'passed');
+  assert.deepEqual(r.execution, { status: 'failed', stage: 'playwright', code: 1, signal: null, timedOut: false, reason: 'PROCESS_EXIT_NONZERO', expectedExamples: 1, recordedExamples: 1 });
+  assert.match(renderReview(root, 'ORD').problems.join(), /PROCESS_EXIT_NONZERO/);
+  assert.match(finish(root).problems.join(), /PROCESS_EXIT_NONZERO/);
+});
+
+test('runNode は起動失敗とタイムアウトを区別する', async () => {
+  const cwd = tempDir();
+  const launch = await runNode('-v', [], { cwd: path.join(cwd, 'missing'), timeoutMs: 10000 });
+  assert.ok(launch.launchError);
+  assert.equal(launch.code, null);
+  const timeout = await runNode('-e', ['setInterval(() => {}, 1000)'], { cwd, timeoutMs: 100 });
+  assert.equal(timeout.timedOut, true);
+  assert.equal(timeout.launchError, null);
+});
+
+function writeEvidence(root, env) {
+  const [uri] = JSON.parse(env.SPEC_RELAY_BDD_FEATURES);
+  for (const s of ord(root).scenarios) for (const p of s.pickles) {
+    write(env.SPEC_RELAY_BDD_OUT, `${p.line}.json`, JSON.stringify({ uri, line: p.line, status: 'passed', evidence: [] }));
+  }
+}
+
+test('起動失敗・生成失敗・時間切れ・証拠不足・実行中の版変更を記録し、再実行で解除する', async (t) => {
+  const root = repo();
+  t.mock.method(globalThis, 'fetch', async () => new Response('注文済み'));
+  const base = 'http://127.0.0.1:1';
+  const opts = parseArgs(['--base', base]);
+  const file = runFile(root, 'old', 'ORD');
+  const read = () => JSON.parse(fs.readFileSync(file));
+  const ok = { code: 0, signal: null, timedOut: false, launchError: null };
+  const play = (action) => {
+    return run(root, 'old', opts, { ...quietly, execute: async (_bin, args, options) => {
+      const running = read();
+      assert.equal(recordSeal(running), 'sealed');
+      assert.deepEqual(running.execution, { status: 'running', run: running.run });
+      if (args[0] !== 'test') return ok;
+      const { env } = options;
+      writeEvidence(root, env);
+      return action ? action(options) : ok;
+    } });
+  };
+  assert.equal((await play()).code, 0);
+  const failed = await play(() => ({ ...ok, code: 1 }));
+  assert.equal(failed.code, 1);
+  assert.equal(read().scenarios['ORD-001'].status, 'passed');
+  assert.equal(read().execution.reason, 'PROCESS_EXIT_NONZERO');
+  assert.match(renderReview(root, 'ORD').problems.join(), /PROCESS_EXIT_NONZERO/);
+  assert.equal((await play()).code, 0);
+  const first = read().run;
+  const launch = await play(() => ({ ...ok, code: null, launchError: '起動失敗' }));
+  assert.equal(launch.code, 1);
+  assert.notEqual(read().run, first);
+  assert.equal(read().execution.reason, 'PROCESS_LAUNCH_ERROR');
+  assert.equal(renderReview(root, 'ORD').code, 1);
+  assert.equal((await run(root, 'old', opts, { ...quietly, execute: async () => ({ ...ok, code: 2 }) })).code, 1);
+  assert.equal(read().execution.stage, 'bddgen');
+  assert.equal(read().execution.code, 2);
+  const timeout = await play(() => ({ ...ok, code: null, signal: 'SIGKILL', timedOut: true }));
+  assert.equal(timeout.code, 1);
+  assert.equal(timeout.timedOut, true);
+  assert.equal(read().execution.reason, 'PROCESS_TIMEOUT');
+  assert.equal((await run(root, 'old', opts, { ...quietly, execute: async () => ok })).code, 1);
+  assert.equal(read().execution.status, 'missing-evidence');
+  assert.equal(read().execution.recordedExamples, 0);
+  for (const change of [() => edit(root, '# language: ja', '# language: ja\n# 変更'), () => write(root, 'tests/bdd/extra.mjs', '// 変更')]) {
+    assert.equal((await play(() => { change(); return ok; })).code, 1);
+    assert.equal(read().execution.reason, 'TESTS_CHANGED');
+  }
+  assert.equal((await play()).code, 0);
+  assert.equal(renderReview(root, 'ORD').code, 0);
+});
+
+test('中断時の running と旧記録は全体終了未確認。旧側も新側も再実行が必要', async () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  fakeRun(root, 'new');
+  for (const side of ['new', 'old']) {
+    const file = runFile(root, side, 'ORD');
+    const original = JSON.parse(fs.readFileSync(file));
+    for (const execution of [undefined, { status: 'running', run: 'interrupted' }]) {
+      const record = { ...original, run: 'interrupted', execution };
+      if (execution) record.scenarios = {};
+      fs.writeFileSync(file, JSON.stringify(sealRecord(record)));
+      assert.match(status(root).rows[0][side], /全体終了未確認/);
+      assert.match(check(root, ord(root)).problems.join(), /全体終了未確認/);
+      assert.match(finish(root).problems.join(), /全体終了未確認/);
+      if (side === 'old') {
+        assert.match(renderReview(root, 'ORD').problems.join(), /全体終了未確認/);
+        assert.equal(renderReview(root, 'ORD', { draft: true }).code, 0);
+        assert.match(agree(root, 'ORD', quietly).problems.join(), /全体終了未確認/);
+        assert.match((await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), quietly)).problems.join(), /全体終了未確認/);
+      }
+    }
+    fakeRun(root, side);
+    assert.equal(check(root, ord(root)).done, true);
+  }
+});
+
+test('全例が手動ならサーバーを起動せず実行 ID と除外理由を残す', async () => {
+  const root = repo();
+  edit(root, '@id:ORD\n', '@id:ORD @手動\n');
+  const opts = parseArgs(['--base', 'http://127.0.0.1:1']);
+  for (const side of ['old', 'new']) {
+    if (side === 'new') {
+      take(root, answers(root, '佐藤', allKeep));
+      assert.equal(agree(root, 'ORD', quietly).code, 0);
+    }
+    const result = await run(root, side, opts, quietly);
+    assert.equal(result.code, 0);
+    const [r] = result.results;
+    assert.ok(r.run);
+    assert.equal(r.execution.status, 'not-required');
+    assert.equal(r.scenarios['ORD-001'].tag, '@手動');
+    assert.match(check(root, ord(root)).notices.join(), /@手動/);
+  }
+});
+
+test('--record 自身によるロック変更は実行失敗にしない', async (t) => {
+  const root = repo();
+  const base = await responseServer(t);
+  const port = await freePort();
+  write(root, 'tests/bdd/stubs.json', JSON.stringify({ zip: { kind: 'http', port, level: 2, target: base } }));
+  const opts = parseArgs(['--base', base, '--record']);
+  const result = await run(root, 'old', opts, { ...quietly, execute: async (_bin, args, { env }) => {
+    if (args[0] === 'test') {
+      const post = (url) => fetch(env.SPEC_RELAY_OUTSIDE + url, { method: 'POST', body: JSON.stringify({ feature: 'ORD', scenario: 'ORD-001' }) });
+      await post('/begin');
+      await fetch(`http://127.0.0.1:${port}/zip`);
+      await post('/end');
+      writeEvidence(root, env);
+    }
+    return { code: 0 };
+  } });
+  assert.equal(result.code, 0, result.problems.join());
+  assert.notEqual(result.results[0].lock, testsLock(root).hash);
+  assert.ok(fs.existsSync(path.join(root, 'tests/bdd/stubs/zip/ORD.recorded.json')));
+  assert.equal(renderReview(root, 'ORD').code, 1);
+});
+
+test('同じ実行で生成が中断した機能、成功した機能、手動の機能を別々に記録する', async (t) => {
+  const root = repo();
+  t.mock.method(globalThis, 'fetch', async () => new Response('応答'));
+  for (const id of ['EXP', 'MAN']) {
+    write(root, `${FEATURES_DIR}/受注/${id}/${id}.feature`, `# language: ja
+@id:${id}${id === 'MAN' ? ' @手動' : ''}
+機能: ${id}
+  @id:${id}-001
+  シナリオ: 出力
+    ならば 注文が出力される
+`);
+  }
+  const opts = parseArgs(['--base', 'http://127.0.0.1:1']);
+  const result = await run(root, 'old', opts, { ...quietly, execute: async (_bin, args, { env }) => {
+    if (env.SPEC_RELAY_BDD_FEATURES.includes('EXP.feature')) return { code: null, signal: 'SIGTERM' };
+    if (args[0] === 'test') writeEvidence(root, env);
+    return { code: 0 };
+  } });
+  assert.equal(result.code, 1);
+  const runs = Object.fromEntries(result.results.map((r) => [r.feature, r]));
+  assert.match(result.problems.join('\n'), /bddgen.*EXP.*未定義.*二重定義.*steps\/EXP\.mjs.*steps\/EXP\//);
+  assert.equal(runs.EXP.execution.stage, 'bddgen');
+  assert.equal(runs.EXP.execution.reason, 'PROCESS_SIGNAL');
+  assert.equal(runs.ORD.execution.status, 'passed');
+  assert.equal(runs.MAN.execution.status, 'not-required');
+  assert.equal(runs.MAN.run, runs.ORD.run);
+  assert.equal(runs.EXP.run, runs.ORD.run);
+  assert.equal(renderReview(root, 'ORD').code, 0);
 });

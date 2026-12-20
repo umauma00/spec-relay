@@ -257,6 +257,16 @@ export function scenarioText(s) {
   return lines;
 }
 
+// 例が通っていても、後処理を含む実行全体の終了を別に確認する。
+export function executionProblem(run) {
+  if (!run) return null;
+  const e = run.execution;
+  if (e?.status === 'passed' || e?.status === 'not-required') return null;
+  const why = !e || e.status === 'running' ? '全体終了未確認'
+    : `実行失敗（${e.stage ?? '検査'}、${e.reason}${e.launchError ? `、${e.launchError}` : ''}）`;
+  return `${run.feature} (${run.side})：${why}。bdd.mjs run ${run.side} で再実行してください`;
+}
+
 // Whether a scenario runs on a side, or the tag that keeps it off.
 export function excludedOn(scenario, side) {
   if (scenario.tags.includes(TAG.manual)) return TAG.manual;
@@ -557,6 +567,8 @@ export function agreementProblems(root, feature, { answers = readAnswers(root, f
   }
   const runProblem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
   if (runProblem) problems.push(runProblem);
+  const issue = executionProblem(oldRun);
+  if (issue) problems.push(issue);
   const state = answerState(feature, answers);
   // The reviewers judged what the old system showed with the tests of their
   // page. Tests changed since then (a step that checks less passes the old
