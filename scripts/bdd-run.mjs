@@ -14,7 +14,7 @@ import { OLD_SYSTEM, readConfig } from './config.mjs';
 import { posix } from './util.mjs';
 import {
   BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, gherkinLib, lockChanges, openFiles,
-  readAgreed, readFeatures, readRun, recordState, runFile, runImages, safeName, sealRecord, shaBytes, tagFilter, testsLock,
+  readAgreed, readFeatures, readRun, recordState, runFile, runImages, safeName, sealRecord, sha, shaBytes, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -221,9 +221,11 @@ function shortError(pickle) {
 }
 
 // Turns the records of one run into migration/runs/<side>/<feature id>.json.
-function record(root, side, feature, records, { evidenceDir, base, lock, runId }) {
+export function record(root, side, feature, records, { evidenceDir, base, lock, runId }) {
   const bddDir = path.join(root, BDD_DIR);
   const mine = records.filter((r) => posix(path.relative(root, path.resolve(bddDir, r.uri))) === feature.file);
+  const source = fs.existsSync(path.join(root, feature.file)) && fs.readFileSync(path.join(root, feature.file), 'utf8').replace(/^\uFEFF/, '');
+  const moved = !source || sha(source, 64) !== feature.sourceHash;
   const images = runImages(root, side, feature.id);
   fs.rmSync(images, { recursive: true, force: true });
   const scenarios = {};
@@ -231,8 +233,13 @@ function record(root, side, feature, records, { evidenceDir, base, lock, runId }
     const tag = excludedOn(s, side);
     if (tag) { scenarios[s.id] = { name: s.name, hash: s.hash, status: 'excluded', tag, pickles: [] }; continue; }
     const pickles = s.pickles.map((p) => {
-      const rec = mine.find((r) => r.line === p.line);
-      if (!rec) return { line: p.line, values: p.values, status: 'not-run', error: '', evidence: [] };
+      const identity = { exampleKey: p.exampleKey, line: p.line, values: p.values };
+      const matches = mine.filter((r) => r.line === p.line);
+      if (moved || matches.length !== 1) {
+        const reason = moved ? '実行中にシナリオファイルが変わりました' : `対応する実行記録が${matches.length}件あります（1件必要です）`;
+        return { ...identity, status: 'failed', error: `${feature.file}:${p.line}：${reason}。再実行してください`, evidence: [] };
+      }
+      const [rec] = matches;
       const keepImage = (file) => {
         if (!file) return;
         fs.mkdirSync(images, { recursive: true });
@@ -241,7 +248,7 @@ function record(root, side, feature, records, { evidenceDir, base, lock, runId }
       for (const e of rec.evidence) if (e.kind === 'shot') keepImage(e.file);
       keepImage(rec.last);
       return {
-        line: p.line, values: p.values, status: rec.status, error: rec.error, failedStep: rec.failedStep, evidence: rec.evidence,
+        ...identity, status: rec.status, error: rec.error, failedStep: rec.failedStep, evidence: rec.evidence,
         // Recorded by the kit for every scenario: what the scenario went through.
         visits: rec.visits ?? [], requests: rec.requests ?? [], last: rec.last ?? null, checks: rec.checks ?? [], ...(rec.data ? { data: rec.data } : {}),
         ...(rec.outside ? { outside: rec.outside } : {}),

@@ -51,6 +51,7 @@
 //        screens, the requests the browser sent, the data changes (adapters
 //        with snapshot()) and the last screens, pixel by pixel in the page:
 //        migration/runs/compare/<ID>.html. check lists the same differences
+//        未比較の例があれば check と finish は停止。差の承認でも省略できない。
 //   node bdd.mjs finish [--new FILE|FOLDER] [--accept-differences]
 //        the end: every feature agreed and passed on the new system in one
 //        run, nothing left out (gaps), no difference beyond what the steps
@@ -98,7 +99,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareRuns, differenceLines, findGaps } from './bdd-trail.mjs';
+import { comparisonText, differenceLines, findGaps, issueText, summarizeComparison } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
@@ -294,12 +295,14 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   for (const s of feature.scenarios) if (s.tags.includes('@手動')) notices.push(`${s.id}: checked by a person (@手動), not by a run`);
   // What the steps do not check: other screens, requests or data on the new system.
   const old = readRun(root, 'old', feature.id);
-  if (old && run) {
-    const lines = differenceLines(compareRuns(feature, old, run));
+  const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash);
+  problems.push(...comparison.issues.map(issueText));
+  const lines = differenceLines(scenarios);
+  if (lines.length) {
     const SHOWN = 15;
-    if (lines.length) notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.slice(0, SHOWN).map((l) => `    ${l}`).join('\n')}${lines.length > SHOWN ? `\n    … and ${lines.length - SHOWN} more` : ''}`);
+    notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.slice(0, SHOWN).map((l) => `    ${l}`).join('\n')}${lines.length > SHOWN ? `\n    … and ${lines.length - SHOWN} more` : ''}`);
   }
-  return { done: problems.length === 0, problems, notices };
+  return { done: problems.length === 0, problems, notices, comparison, differences: lines };
 }
 
 // What the scenarios of a feature leave out, from its last run on the old system.
@@ -366,17 +369,16 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     const c = check(root, f);
     for (const p of c.problems) problems.push(p);
     const nwRun = readRun(root, 'new', f.id);
-    const oldRun = readRun(root, 'old', f.id);
     const onNew = f.scenarios.filter((s) => !excludedOn(s, 'new'));
     const passed = onNew.filter((s) => nwRun?.scenarios?.[s.id]?.hash === s.hash && nwRun.scenarios[s.id].status === 'passed').length;
-    const differences = oldRun && nwRun ? differenceLines(compareRuns(f, oldRun, nwRun)) : [];
+    const { differences, comparison } = c;
     if (differences.length && !accept) problems.push(`${f.id}: ${differences.length} difference(s) between the old and the new system that the steps do not check (bdd.mjs compare ${f.id}); decide with the person whether each is meant, fix the rest, then run finish --accept-differences`);
     // What gaps finds blocks the end too; a feature that cannot run on the old
     // system at all has no old run to look in.
     // A feature with nothing to run on the old system has no old run to look in.
     const nothingOld = f.scenarios.every((s) => excludedOn(s, 'old'));
     for (const p of gaps(root, f).problems) if (!(nothingOld && p.startsWith(`${f.id}: no run on the old system`)) && !problems.includes(p)) problems.push(`gaps: ${p}`);
-    rows.push({ f, run: nwRun?.run ?? null, passed, onNew: onNew.length, differences, open: Object.keys(nwRun?.open ?? {}) });
+    rows.push({ f, run: nwRun?.run ?? null, passed, onNew: onNew.length, comparison, differences, open: Object.keys(nwRun?.open ?? {}) });
   }
   // One run for all: a feature built later must not have broken an earlier one.
   const runs = new Set(rows.map((r) => r.run));
@@ -427,11 +429,11 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     '',
     '新しいシステムで、合意したシナリオを動かした結果です。「違い」は、手順が確かめていない所（画面の流れ・書き込み・データ・外部への送信）で元と違った数です。',
     '',
-    '| 機能 | 名前 | 新で通過 | 違い | 変更 | 手動 | 元で未確認 | 推定 |',
-    '|---|---|---|---|---|---|---|---|',
+    '| 機能 | 名前 | 新で通過（シナリオ） | 新旧比較（展開例） | 違い | 変更 | 手動 | 元で未確認 | 推定 |',
+    '|---|---|---|---|---|---|---|---|---|',
     ...rows.map((r) => {
       const n = (tag) => r.f.scenarios.filter((s) => s.tags.includes(tag)).length;
-      return `| ${r.f.id} | ${r.f.name} | ${r.passed}/${r.onNew} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} |`;
+      return `| ${r.f.id} | ${r.f.name} | ${r.passed}/${r.onNew} | ${comparisonText(r.comparison)} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} |`;
     }),
     '',
     '## 人が確かめるもの（@手動）',
@@ -1165,7 +1167,8 @@ export function status(root) {
     const agreedObj = !agreedBroken && agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
     const agreedScenarios = agreedObj?.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : null;
     const agreedNow = Boolean(agreedScenarios) && f.scenarios.every((s) => agreedScenarios[s.id] === s.hash) && Object.keys(agreedScenarios).length === f.scenarios.length;
-    const done = Boolean(lock && check(root, f, lock).done);
+    const checked = lock && check(root, f, lock);
+    const done = Boolean(checked?.done);
     const answered = f.scenarios.filter((s) => state[s.id].current.length).length;
     const blocked = agreementProblems(root, f, { lock: lock ?? { hash: null, problems: [] } });
     const next = done ? 'done'
@@ -1173,7 +1176,7 @@ export function status(root) {
         : !agreedNow ? (blocked.length === 0 ? 'agree' : answered ? 'answer the review (change scenarios, or ask again)' : 'review: make the page and send it')
           : 'implement, run on the new system, then review the new code (reviewer)';
     return {
-      id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length,
+      id: f.id, name: f.name, order: planned?.order ?? null, written: true, planned: Boolean(planned), scenarios: f.scenarios.length, comparison: checked?.comparison,
       old: `${passed(old, onOld)}/${onOld.length}`, answered: `${answered}/${f.scenarios.length}`,
       agreed: agreedNow ? 'yes' : agreedBroken ? 'seal broken' : agreed ? 'changed since' : 'no',
       new: nw ? `${passed(nw, onNew)}/${onNew.length}` : '-', done, next,

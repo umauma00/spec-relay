@@ -123,7 +123,7 @@ export function readFeatures(root, lib = gherkinLib(root)) {
     if (folders.has(folder)) problems.push(`${rel}: ${FEATURES_DIR}/${folder}/ already holds ${folders.get(folder)}; keep one feature file per folder`);
     folders.set(folder, rel);
     const comments = doc.comments.map((c) => ({ line: c.location.line, text: c.text.trim().replace(/^#\s?/, '') })).filter((c) => !/^language\s*:/.test(c.text));
-    const nodeLine = new Map();
+    const exampleRows = new Map();
     const featureBackground = f.children.find((c) => c.background)?.background ?? null;
     const scenarios = [];
     const rules = [];
@@ -138,10 +138,15 @@ export function readFeatures(root, lib = gherkinLib(root)) {
       if (!id) { problems.push(`${at}: the scenario 「${sc.name}」 has no @id: tag`); return null; }
       claim(id, at);
       if (!sc.steps.length) problems.push(`${at}: the scenario 「${sc.name}」 has no steps`);
-      nodeLine.set(sc.id, sc.location.line);
-      const examples = sc.examples.map((ex) => {
-        const rows = ex.tableBody.map((r) => { nodeLine.set(r.id, r.location.line); return { line: r.location.line, values: r.cells.map((c) => c.value) }; });
-        return { name: ex.name, header: ex.tableHeader ? ex.tableHeader.cells.map((c) => c.value) : [], rows };
+      const examples = sc.examples.map((ex, index) => {
+        const header = ex.tableHeader?.cells.map((c) => c.value) ?? [];
+        if (new Set(header).size !== header.length) problems.push(`${rel}:${ex.tableHeader.location.line}: 例の列名が重複しています`);
+        const rows = ex.tableBody.map((r) => {
+          const row = { line: r.location.line, values: r.cells.map((c) => c.value) };
+          exampleRows.set(r.id, { index, row });
+          return row;
+        });
+        return { name: ex.name, header, rows };
       });
       if (sc.examples.length && !examples.some((ex) => ex.rows.length)) problems.push(`${at}: the scenario outline 「${sc.name}」 has no example rows`);
       for (const ex of sc.examples) for (const t of ex.tags) if (MEANING.has(t.name)) problems.push(`${rel}:${t.location.line}: ${t.name} on 例 (Examples) is not supported: write it on the scenario, or make the rows that differ a scenario of their own`);
@@ -179,23 +184,31 @@ export function readFeatures(root, lib = gherkinLib(root)) {
       }
     }
     const byAst = new Map(scenarios.map((s) => [s.astId, s]));
+    const occurrences = new Map();
     for (const p of pickles) {
       const s = byAst.get(p.astNodeIds[0]);
       if (!s) continue;
-      const rowId = p.astNodeIds[1];
-      const line = rowId ? nodeLine.get(rowId) : s.line;
-      let values = null;
-      if (rowId) for (const ex of s.examples) { const row = ex.rows.find((r) => r.line === line); if (row) values = Object.fromEntries(ex.header.map((h, i) => [h, row.values[i]])); }
-      s.pickles.push({
-        line,
-        values,
+      const example = exampleRows.get(p.astNodeIds[1]);
+      const table = example && s.examples[example.index];
+      const columns = table ? table.header.map((h, i) => [h, example.row.values[i]]) : null;
+      const pickle = {
+        line: example?.row.line ?? s.line,
+        values: columns ? Object.fromEntries(columns) : null,
+        exampleTableIndex: example?.index ?? null,
+        exampleTableName: table?.name ?? null,
         steps: p.steps.map((st) => ({
           type: st.type ?? null,
           text: st.text,
           table: st.argument?.dataTable ? st.argument.dataTable.rows.map((r) => r.cells.map((c) => c.value)) : null,
           docString: st.argument?.docString ? st.argument.docString.content : null,
         })),
-      });
+      };
+      const content = JSON.stringify([featureId, s.id, pickle.exampleTableIndex, pickle.exampleTableName, columns, pickle.steps]);
+      const occurrence = (occurrences.get(content) ?? 0) + 1;
+      occurrences.set(content, occurrence);
+      pickle.exampleKey = sha(JSON.stringify([content, occurrence]), 64);
+      if (example) example.row.exampleKey = pickle.exampleKey;
+      s.pickles.push(pickle);
     }
     for (const s of scenarios) {
       // Everything the reviewers read about the scenario: its name, text, rule,
@@ -212,6 +225,7 @@ export function readFeatures(root, lib = gherkinLib(root)) {
       name: f.name,
       description: (f.description || '').trim(),
       file: rel,
+      sourceHash: sha(source, 64),
       folder: `${FEATURES_DIR}/${folder}`,
       context,
       tags: f.tags.map((t) => t.name).filter((t) => !ID.test(t)),

@@ -3,7 +3,7 @@
 // the scenarios); bdd.mjs loads this file only when it is run directly.
 import path from 'node:path';
 import { stopAllOnSignal } from './run.mjs';
-import { differenceLines } from './bdd-trail.mjs';
+import { comparisonText, differenceLines, issueText } from './bdd-trail.mjs';
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
@@ -67,6 +67,7 @@ export async function main(argv) {
     const f = features.find((x) => x.id === rest[0]);
     if (!f) { say([`no feature has the id ${rest[0]}`]); return 2; }
     const r = check(root, f);
+    console.log(`${f.scenarios.length}シナリオ・${comparisonText(r.comparison)}`);
     for (const n of r.notices) console.log(`Note: ${n}`);
     if (r.done) { console.log(`${f.id}: done. Every scenario that runs passed on the new system with the tests that passed on the old one${f.scenarios.some((s) => s.tags.includes('@手動')) ? '; the @手動 ones above are for a person to check' : ''}.`); return 0; }
     say([`${f.id} is not done:`, ...r.problems.map((p) => `  ${p}`)]);
@@ -90,6 +91,8 @@ export async function main(argv) {
     const { renderCompare } = await import('./bdd-compare.mjs');
     const r = renderCompare(root, f.id, opts);
     if (r.problems?.length) { say(r.problems); return r.code; }
+    console.log(comparisonText(r.comparison));
+    for (const i of r.comparison.issues) console.log(issueText(i));
     const lines = differenceLines(r.compared);
     for (const l of lines) console.log(`  ${l}`);
     console.log(`Wrote ${posix(path.relative(root, r.file))}: ${r.differing} of ${r.compared.length} scenario(s) differ beyond what the steps check${r.differing ? '; open it and decide, with the person, whether each difference is meant' : ''}. Screens are compared pixel by pixel in the page itself.`);
