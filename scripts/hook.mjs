@@ -10,8 +10,8 @@
 //   - any agent edit of what the kit's scripts write: migration/kit.json,
 //     migration/approvals.json, migration/runs/ and migration/review/
 //     (the answers, the agreements, the review pages);
-//   - a subagent's edit or shell write of migration/questions.json or
-//     migration/questions.md (only the orchestrator writes them; the
+//   - a subagent's edit or shell write of migration/questions.json,
+//     migration/questions.md or migration/schema-exceptions.json (only the
 //     orchestrator edits questions.json and runs `bdd.mjs questions sync`);
 //   - edits of an agreed feature's folder under migration/features/ (bdd.mjs
 //     reopen sets the agreement aside first, and the reviewers are asked again);
@@ -43,8 +43,9 @@ const PATH_KEYS = ['path', 'file_path', 'filePath', 'new_path', 'newPath', 'old_
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 // What the kit's scripts write, as a shell command could name it.
 const RECORDS = String.raw`migration[\\/]+(?:kit\.json|analysis[\\/]+(?:(?:config|manifest)\.json|features(?:[\\/]|\b))|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
-// Running questions are edited by the orchestrator (never subagents).
-const QUESTIONS_FILES = String.raw`migration[\\/]+questions\.(?:json|md)(?![\w.-])`;
+// Only the orchestrator records questions and schema exceptions.
+const ORCHESTRATOR_ONLY = 'only the orchestrator writes migration/questions.json, migration/questions.md and migration/schema-exceptions.json';
+const QUESTIONS_FILES = String.raw`migration[\\/]+(?:questions\.(?:json|md)|schema-exceptions\.json)(?![\w.-])`;
 const WRITE_VERBS = '(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)';
 const writePatternsFor = (target) => [
   new RegExp(String.raw`(?:^|[\s;&|(])${WRITE_VERBS}\b[^;|&]*${target}`, 'i'),
@@ -125,7 +126,7 @@ export function protectedPath(root, file, { pluginRoot = KIT_ROOT, subagent = fa
   if (fold(rel) === 'migration/analysis/manifest.json') return 'only bdd.mjs inventory scan writes the analysis manifest';
   if (fold(rel) === 'migration/kit.json') return 'migration/kit.json holds the person\'s settings; ask the person to change it themselves';
   if (fold(rel) === 'migration/approvals.json') return 'only bdd.mjs approve writes approvals.json, after the person approved in the chat';
-  if (subagent && (fold(rel) === 'migration/questions.json' || fold(rel) === 'migration/questions.md')) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
+  if (subagent && ['migration/questions.json', 'migration/questions.md', 'migration/schema-exceptions.json'].includes(fold(rel))) return ORCHESTRATOR_ONLY;
   if (under(rel, 'migration/runs')) return 'only bdd.mjs run writes the run records; run the scenarios again instead';
   if (under(rel, 'migration/review')) return 'only bdd.mjs writes the review pages, answers, agreements and resolutions (review, import, agree, resolution)';
   for (const dir of agreedFolders(root)) {
@@ -170,7 +171,7 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
       const root = findRoot(dir);
       if (!root || !enforced(root)) continue;
       if (writesRecord(command)) return 'only the person changes analysis settings and decisions. migration/kit.json, the analysis manifest, approvals.json, runs/ and review/ are written only by the kit\'s scripts (setup.mjs and bdd.mjs); run the script instead';
-      if (subagent && writesQuestions(command)) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
+      if (subagent && writesQuestions(command)) return ORCHESTRATOR_ONLY;
       if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, resolution, decision, accept, agree and reopen: they record the person\'s decisions';
     }
     return null;

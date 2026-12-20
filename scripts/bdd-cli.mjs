@@ -144,15 +144,19 @@ export async function main(argv) {
   }
   if (command === 'ddl') {
     const r = ddl(root, opts);
+    const names = r.detail ? r.names : r;
     for (const w of r.code === 2 ? [] : r.warnings ?? []) console.log(`Note: ${w}`);
-    if (r.counts) console.log(`Read ${r.counts.old} table(s) of the old DDL and ${r.counts.new} of the new schema.`);
-    for (const a of r.allowed ?? []) console.log(`  allowed by design.md: ${a}`);
-    if (r.problems?.length) { say([r.code === 1 ? 'The new schema differs from the old DDL (design.md keeps the old names and column counts; an exception goes in its table under 「データベース」):' : '', ...r.problems.map((p) => `  ${p}`)].filter(Boolean)); return r.code; }
-    console.log('The new schema keeps every old table and column by name, and the column counts.');
+    if (names?.counts) console.log(`Read ${r.counts.old} table(s) of the old DDL and ${r.counts.new} of the new schema.`);
+    if (r.detail?.counts) console.log(`SQL Server詳細比較 旧 ${r.detail.counts.old} 表、新 ${r.detail.counts.new} 表`);
+    for (const a of r.detail?.allowed ?? []) console.log(`  allowed by schema-exceptions.json: ${a}`);
+    for (const a of names?.allowed ?? []) console.log(`  allowed by design.md: ${a}`);
+    if (r.problems?.length) { say([names?.code === 1 ? 'The new schema differs from the old DDL (design.md keeps the old names and column counts; an exception goes in its table under 「データベース」):' : '', ...r.problems.map((p) => `  ${p}`)].filter(Boolean)); return r.code; }
+    if (r.detail) console.log('SQL Server詳細比較で未承認の差はありません。');
+    if (names?.counts) console.log('The new schema keeps every old table and column by name, and the column counts.');
     return 0;
   }
   if (command === 'accept') {
-    if (rest.length) { say(['accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...]']); return 2; }
+    if (rest.length) { say(['accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] [--schema-old FILE --schema-new FILE]']); return 2; }
     const r = accept(root, opts);
     if (r.problems.length) say(r.problems);
     else console.log(r.acceptance.label);
@@ -218,6 +222,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL [--build-id ID] | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | decision import FILE [--build-id ID] | decision list ID [--json] | finish [--new PATH] [--build-id ID] [--accept-differences] | accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL [--build-id ID] | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl [--old PATH] [--new PATH] [--schema-old FILE --schema-new FILE] | decision import FILE [--build-id ID] | decision list ID [--json] | finish [--new PATH] [--schema-old FILE --schema-new FILE] [--build-id ID] [--accept-differences] | accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] [--schema-old FILE --schema-new FILE] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

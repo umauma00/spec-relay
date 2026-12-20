@@ -112,7 +112,7 @@ export function checkKit(ctx) {
     ...['index', 'parse', 'tree', 'effects', 'identity', 'coverage'].map((s) => `scripts/inventory/${s}.mjs`),
     ...['php', 'java', 'csharp', 'javascript', 'typescript', 'python', 'go', 'ruby'].map((s) => `scripts/inventory/languages/${s}.mjs`),
     'templates/analysis/package.json', 'templates/analysis/package-lock.json',
-    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-state', 'bdd-decisions', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'outside', 'mail', 'canvas', 'questions', 'util'].map((s) => `scripts/${s}.mjs`),
+    ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-state', 'bdd-decisions', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'schema-compare', 'outside', 'mail', 'canvas', 'questions', 'util'].map((s) => `scripts/${s}.mjs`),
     'scripts/bdd-review/review.css', 'scripts/bdd-review/review.js',
     'com.github.copilot/hooks/hooks.json', 'com.github.copilot/extensions/spec-relay-canvas/extension.mjs',
     ...['orchestrator', ...ROLES].map((a) => `com.github.copilot/agents/spec-relay-${a}.agent.md`),
@@ -124,7 +124,7 @@ export function checkKit(ctx) {
     ...['plan.md', 'design.md', 'questions.md', 'survey/context-map.md', 'survey/database.md', 'survey/dependencies.md', 'survey/glossary.md', 'survey/hearing.md', 'survey/inventory.md', 'survey/runtime.md'].map((f) => `templates/migration/${f}`),
     ...['package.json', 'package-lock.json', 'playwright.config.mjs', 'support.mjs', 'sendmail.cjs', 'adapters/old.mjs', 'adapters/new.mjs', 'steps/README.md'].map((f) => `templates/bdd/${f}`),
     ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/postgresql/${f}`),
-    ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/sqlserver/${f}`),
+    ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1', 'export-schema.ps1'].map((f) => `templates/test-db/sqlserver/${f}`),
     ...['db-common.ps1', 'create-old-db.ps1', 'reset-old.ps1'].map((f) => `templates/test-db/mysql/${f}`),
   ];
   const missing = needed.filter((rel) => !ctx.exists(path.join(ctx.kitRoot, rel)));

@@ -10,6 +10,10 @@
 未記載の例と結果ステップの不足を先に直し、旧側と新側の実行後にも照合する。質問はコードや実行から
 決められない業務判断に絞り、現行動作・推奨・影響・該当例を添える。
 
+更新の例では、同じ注文を 2 回送る、保存途中で失敗する、締切直前・直後、別ユーザーが先に承認する場合を検討する。
+ストアド・トリガーの影響も含めて処理前後の注文・在庫・監査履歴・外部送信の件数と業務キーを観測し、
+「必ず 1 件」などと決めつけず旧側の期待値と照合する。詳しくは docs/DATABASE.md を参照する。
+
 For the next feature `bdd.mjs status` shows with "write the scenarios":
 
 1. **Analyst task.** Give it the plan.md row (ID, name, context, entry

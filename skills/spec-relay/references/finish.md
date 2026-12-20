@@ -17,6 +17,8 @@ the differences beyond what the steps check (`compare`) and the database
 names, and writes `migration/finish.md`. Give a failure to the task that
 holds it and run again.
 
+SQL Server 詳細比較を行うときは `finish` と `accept` の両方に `--schema-old FILE --schema-new FILE` を渡す（調査に「SQL Server詳細比較：必要」とあれば必須）。手順は docs/DATABASE.md を参照する。
+
 差は人と `bdd.mjs compare <ID>` で確認し、意図しないものは直す。
 `bdd.mjs decision list <ID> --json` の differenceId を使い、人が認めた差だけを1件ずつ
 `bdd.mjs decision import <file>` で記録する。一括承認はできない。
