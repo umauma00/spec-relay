@@ -21,7 +21,7 @@ export function identities(language, path) {
   // node may be one node or an array of nodes (case values plus the switch
   // selector), so changing any of them changes the id.
   return (scope, syntax, node, parent) => {
-    const parts = Array.isArray(node) ? node.filter(Boolean).map((n) => tokens(n)) : tokens(node);
+    const parts = Array.isArray(node) ? node.filter((n) => n !== null && n !== undefined).map((n) => typeof n === 'string' ? n : tokens(n)) : tokens(node);
     const id = sha(JSON.stringify([language, path, scope, syntax, parts]), 64);
     const matches = seen.get(id) ?? [];
     const identity = { id, scope: scope.map(name => /^[\p{L}\p{N}_$]+$/u.test(name) ? name : '?').join('.'), occurrence: matches.length + 1, parent, ambiguous: false };

@@ -62,7 +62,10 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci --prefix templates/analysis --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix templates/bdd --ignore-scripts --no-audit --no-fund
       - run: node --test tests/inventory.test.mjs
+      # The coverage matching (PR08) needs both the WASM and the BDD parser.
+      - run: node --test --test-name-pattern "^PR08 " tests/bdd.test.mjs
   old-node:
     # doctor.mjs must explain an old Node.js instead of stopping on a SyntaxError.
     strategy:

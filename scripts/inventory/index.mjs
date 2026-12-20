@@ -24,7 +24,10 @@ const defaults = {
   version: 1, mode: 'warn', encoding: 'utf-8', include: ['.'], exclude: ['vendor', 'node_modules', 'dist'],
   requiredExtensions: [], highRiskCandidateIds: [], requiredRuleIds: [], maxFileBytes: 2097152, rules: [],
 };
-const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+const read = (file) => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
+  catch { throw new Error(`Invalid JSON: ${path.basename(file)}`); }
+};
 const digest = (value) => sha(JSON.stringify(value), 64);
 
 // Writing must not follow a link or junction: a planted link at an output
@@ -358,7 +361,8 @@ export async function scan(root) {
     const checkedAt = new Date().toISOString();
     const candidates = result.candidates.map(({ path, id, scope, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }) =>
       ({ path, id, scope, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }));
-    const manifest = sealRecord({ ...print, checkedAt, code: result.code, counts: result.counts, candidates });
+    const unsupportedExtensions = result.diagnostics.filter((d) => d.code === 'unsupported-extension').length;
+    const manifest = sealRecord({ ...print, checkedAt, code: result.code, counts: result.counts, unsupportedExtensions, candidates });
     replaceJson(root, `${work}/scan.json`, { checkedAt, ...result });
     replaceJson(root, manifestFile, manifest);
     fs.unlinkSync(marker);
@@ -393,7 +397,10 @@ export function analysisConfigDigest(root) {
     version: raw?.version, mode: raw?.mode ?? defaults.mode, encoding: raw?.encoding ?? defaults.encoding,
     include: sorted(raw?.include ?? defaults.include), exclude: sorted(raw?.exclude ?? defaults.exclude),
     requiredExtensions: sorted((raw?.requiredExtensions ?? []).map((e) => String(e).toLowerCase())),
-    highRiskCandidateIds: sorted(raw?.highRiskCandidateIds ?? []), requiredRuleIds: sorted(raw?.requiredRuleIds ?? []),
+    // Empty lists stay out of the digest: a survey approved before these
+    // fields existed keeps its approval until a required scope is added.
+    ...(sorted(raw?.highRiskCandidateIds ?? []).length ? { highRiskCandidateIds: sorted(raw.highRiskCandidateIds) } : {}),
+    ...(sorted(raw?.requiredRuleIds ?? []).length ? { requiredRuleIds: sorted(raw.requiredRuleIds) } : {}),
     maxFileBytes: raw?.maxFileBytes ?? defaults.maxFileBytes,
     sourceRoot: kit.sourceRoot, targetRoot: kit.targetRoot,
   });
@@ -405,7 +412,14 @@ export function analysisConfigDigest(root) {
 // files before trusting the result.
 export function analysisSummary(root, { recheck = false, context = null } = {}) {
   if (!fs.existsSync(path.join(root, configFile))) return null;
+  // The declared mode decides even when another setting is broken: an
+  // explicit off/warn must not turn into required over a typo elsewhere.
   let mode = 'required';
+  try {
+    const raw = read(path.join(root, configFile));
+    if (['off', 'warn', 'required'].includes(raw?.mode)) mode = raw.mode;
+  } catch { /* unreadable config: stay on the safe side */ }
+  if (mode === 'off') return { mode, state: 'off' };
   try {
     const config = settings(root);
     mode = config.mode;
@@ -415,7 +429,10 @@ export function analysisSummary(root, { recheck = false, context = null } = {}) 
     if (!fs.existsSync(file)) return { mode, state: 'missing' };
     const manifest = read(file);
     if (recordSeal(manifest) !== 'sealed') return { mode, state: 'broken' };
-    if (context) context.manifest = manifest;
+    if (context) {
+      context.manifest = manifest;
+      context.unsupportedFiles = manifest.unsupportedExtensions ?? 0;
+    }
     let stale = fs.existsSync(path.join(root, work, 'incomplete'));
     if (recheck && mode !== 'off') {
       const input = snapshot(root, config);
@@ -447,9 +464,13 @@ export function analysisSummary(root, { recheck = false, context = null } = {}) 
 export function readMappings(root, features) {
   const dir = path.join(root, 'migration/analysis/features');
   if (!fs.existsSync(dir)) return [];
+  rejectWriteLinks(root, 'migration/analysis/features');
   const names = new Set();
   return fs.readdirSync(dir).filter(name => /\.json$/i.test(name)).sort().map(name => {
-    const mapping = read(path.join(dir, name));
+    const file = path.join(dir, name);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Invalid inventory mapping file: ${name}`);
+    const mapping = read(file);
     const id = mapping?.feature;
     const key = safeName(id).toLowerCase();
     if (!features.some(f => f.id === id) || reservedName(id) || name !== `${safeName(id)}.json` || names.has(key)) {

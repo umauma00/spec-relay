@@ -335,8 +335,12 @@ function assignments(root, plan) {
 // scenario hash, example key, open files and completeness of the comparison.
 function inventoryEvidence(root, f, none) {
   const { lock, oldRun, newRun, records, open } = featureInput(root, f);
+  // Coverage evidence must be a sealed record: the fields it relies on
+  // (execution, exampleKey) only exist in records written after seals, so a
+  // seal-less record here was edited, not inherited.
   const valid = (run, side) => run?.side === side && run.feature === f.id && run.run &&
     run.kind === 'spec-relay-bdd-run' && run.lock === lock.hash && !lock.problems.length &&
+    recordSeal(run) === 'sealed' &&
     !records.some(p => p.startsWith(`${RUNS_DIR}/${side}/`)) ? run : null;
   const old = none ? null : valid(oldRun, 'old');
   const nw = newRun?.execution?.status === 'passed' ? valid(newRun, 'new') : null;
@@ -352,7 +356,7 @@ function inventoryEvidence(root, f, none) {
   // /end emits sparse calls and mails maps. Only receivers included in this
   // run's locked stubs.json can have a known zero when their key is absent.
   const receivers = new Set(readOutside(root).deps.map(d => `${d.kind}:${d.name}`));
-  return { ...f, examples, receivers, runs: { old: old?.run, new: nw?.run } };
+  return { ...f, examples, receivers, oldAnalysis: old?.analysis ?? null, runs: { old: old?.run, new: nw?.run } };
 }
 
 function inventoryText(i) {
@@ -361,7 +365,7 @@ function inventoryText(i) {
     ...Object.values(i.inputs ?? {}), sources && `根拠 ${sources}`, i.nextAction && `次の操作 ${i.nextAction}`].filter(Boolean).join(' ');
 }
 
-function inventoryReport(root, features, id, { recheck = true } = {}) {
+function inventoryReport(root, features, id, { recheck = true, phase = 'new' } = {}) {
   const context = {};
   const analysis = analysisSummary(root, { recheck, context });
   const mode = analysis?.mode ?? 'off';
@@ -385,7 +389,8 @@ function inventoryReport(root, features, id, { recheck = true } = {}) {
     code: 'unsupported-syntax', blocking: false, reason: `未対応の構文 ${analysis.counts.unsupported}件`, nextAction: 'scan.json の位置を確認',
   });
   if (!config) {
-    problems.push(inventoryText(findings[0]));
+    (mode === 'required' ? problems : notices).push(inventoryText(findings[0]));
+    report.counts = { required: 0, written: 0, missing: 0, unclassified: null, highRisk: null, unevaluated: null, compared: 0 };
     return { analysis, report };
   }
   try {
@@ -396,21 +401,29 @@ function inventoryReport(root, features, id, { recheck = true } = {}) {
     const none = oldSystem(root) === 'none';
     const evidence = features.map(f => mappings.some(m => m.feature === f.id) ? inventoryEvidence(root, f, none) : f);
     report.runs = Object.fromEntries(evidence.filter(f => f.runs && (!id || id === f.id)).map(f => [f.id, f.runs]));
-    const all = evaluateInventory({ mappings, features: evidence, candidates: manifest?.candidates ?? [], highRiskCandidateIds, requiredRuleIds, none });
+    const all = evaluateInventory({ mappings, features: evidence, candidates: manifest?.candidates ?? [], highRiskCandidateIds, requiredRuleIds, none, phase, mode, manifestFiles: manifest?.files ?? {} });
     findings.push(...all.filter(i => !id || !i.feature || i.feature === id));
   } catch (error) {
     findings.push({ code: 'invalid-mapping', reason: error.message, nextAction: '設定と対応表を確認' });
     report.code = 2;
+    // The candidate pool does not vanish because the mapping is broken:
+    // count it as unclassified instead of reporting a clean zero.
+    const pool = manifest?.candidates ?? null;
+    report.unclassifiedPool = pool && {
+      unclassified: pool.length,
+      highRisk: pool.filter(c => (config.highRiskCandidateIds ?? []).includes(c.id)).length,
+    };
   }
   const cases = findings.filter(i => i.caseId);
   const written = cases.filter(i => i.exampleKey).length;
   report.counts = {
     required: cases.length, written, missing: cases.length - written,
-    unclassified: findings.filter(i => i.code === 'unclassified').length,
-    highRisk: findings.filter(i => i.code === 'unclassified' && i.blocking).length,
-    unevaluated: findings.filter(i => i.code === 'unclassified' && !i.blocking).length,
+    unclassified: report.unclassifiedPool?.unclassified ?? findings.filter(i => i.code === 'unclassified').length,
+    highRisk: report.unclassifiedPool?.highRisk ?? findings.filter(i => i.code === 'unclassified' && i.blocking).length,
     compared: cases.filter(i => i.code === 'compared').length,
   };
+  report.counts.unevaluated = report.counts.unclassified - report.counts.highRisk;
+  delete report.unclassifiedPool;
   notices.push(`inventory: 必要な例 ${cases.length}件 記載済み ${written}件 不足 ${cases.length - written}件 未分類 ${report.counts.unclassified}件（高リスク ${report.counts.highRisk}件、リスク未評価 ${report.counts.unevaluated}件）`);
   for (const i of findings) {
     if (i.blocking === false && !i.nextAction) continue;
@@ -431,7 +444,7 @@ export function inventoryCheck(root, id) {
 
 export function gaps(root, feature) {
   const configured = fs.existsSync(path.join(root, 'migration/analysis/config.json'));
-  const { report } = inventoryReport(root, configured ? readFeatures(root).features : [], feature.id);
+  const { report } = inventoryReport(root, configured ? readFeatures(root).features : [], feature.id, { phase: 'old' });
   const plan = readPlan(root);
   const ownership = assignments(root, plan);
   const g = featureGaps(root, feature, plan, { phase: 'old' });
@@ -632,7 +645,13 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const file = path.join(root, FINISH_REPORT);
   fs.writeFileSync(file, md);
   fs.mkdirSync(path.dirname(path.join(root, FINISH_RECORD)), { recursive: true });
-  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord({ kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope, analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }), null, 2)}\n`);
+  // A failed finish must not erase the last successful required scope:
+  // the scope-change notice compares against it next time.
+  let priorFinish = null;
+  try { priorFinish = JSON.parse(fs.readFileSync(path.join(root, FINISH_RECORD), 'utf8')); } catch { /* first finish */ }
+  const lastRequiredScope = st.inventory.scope?.mode === 'required' && ok ? st.inventory.scope
+    : priorFinish?.lastRequiredScope ?? (priorFinish?.ok && priorFinish?.inventoryScope?.mode === 'required' ? priorFinish.inventoryScope : undefined);
+  fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord({ kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope, ...(lastRequiredScope ? { lastRequiredScope } : {}), analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }), null, 2)}\n`);
   return { code: ok ? 0 : 1, reasons, problems, notices, file };
 }
 
@@ -1322,9 +1341,10 @@ export function status(root, { recheckAnalysis = false } = {}) {
   ];
   let fin = null;
   try { fin = JSON.parse(fs.readFileSync(path.join(root, FINISH_RECORD), 'utf8')); } catch { /* not finished */ }
-  if (recordSeal(fin) === 'sealed' && fin?.inventoryScope?.mode === 'required' && JSON.stringify(fin.inventoryScope) !== JSON.stringify(inventory.scope)) {
+  const lastRequired = fin?.lastRequiredScope ?? (fin?.ok ? fin?.inventoryScope : null);
+  if (recordSeal(fin) === 'sealed' && lastRequired?.mode === 'required' && JSON.stringify(lastRequired) !== JSON.stringify(inventory.scope)) {
     inventory.notices.push('inventory: 前回の required の範囲が変更されました。変更理由を人が記録してください');
-    inventory.previousScope = fin.inventoryScope;
+    inventory.previousScope = lastRequired;
   }
   let next = null;
   if (!steps.survey.approved) next = 'survey: fill in migration/survey/ and migration/plan.md, ask the person the questions of survey/hearing.md 「調査のあとの質問」 at once, then the person reviews them (bdd.mjs approve survey)';
@@ -1363,7 +1383,7 @@ export function status(root, { recheckAnalysis = false } = {}) {
   if (pending && (finishedBefore || pendingRow.agreed === 'changed since' || pendingRow.agreed === 'seal broken')) next = pending.reason;
   else if (next?.startsWith('finished:') && analysis?.mode === 'required' && analysis.state !== 'current') next = 'inventory scan';
   else if (inventory.problems.length && /^finish(ed)?:/.test(next)) next = inventory.findings.find(i => i.blocking !== false)?.nextAction;
-  else if (next?.startsWith('finished:') && inventory.mode === 'required' && fin.analysisLock !== inventory.analysisLock) next = 'bdd.mjs finish';
+  else if (next?.startsWith('finished:') && inventory.mode !== 'off' && fin.analysisLock && fin.analysisLock !== inventory.analysisLock) next = 'bdd.mjs finish';
   else if (next?.startsWith('finished:') && (waiting.questions.length || problems.length)) next = waiting.questions.length ? 'answer questions' : 'check records';
   return { inventory, ...(analysis ? { analysis } : {}), oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
 }

@@ -13,7 +13,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
-import { initInventory, scan } from '../scripts/inventory/index.mjs';
+import { initInventory, scan, readMappings, analysisConfigDigest } from '../scripts/inventory/index.mjs';
 import { inventoryCheck, init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
@@ -62,7 +62,17 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
     pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, checks: passingChecks(s), status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
-  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios }));
+  const record = { kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios };
+  const manifestFile = path.join(root, 'migration/analysis/manifest.json');
+  if (fs.existsSync(manifestFile)) {
+    if (side === 'old') {
+      const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+      record.analysis = { files: manifest.files, candidateIds: manifest.candidates.map(c => c.id).sort() };
+    }
+    fs.writeFileSync(runFile(root, side, f.id), JSON.stringify(sealRecord(record)));
+  } else {
+    fs.writeFileSync(runFile(root, side, f.id), JSON.stringify(record));
+  }
 }
 
 let clock = Date.parse('2026-12-17T00:00:00Z');
@@ -2584,19 +2594,33 @@ test('PR03 Canvas の合意保留と封印不一致の表示', async () => {
 });
 
 const grammar = 'node_modules/@vscode/tree-sitter-wasm';
-const withInventory = { skip: !fs.existsSync(path.join(KIT, grammar)) && 'install the kit devDependency @vscode/tree-sitter-wasm' };
+// Root devDependency locally; the CI inventory job installs templates/analysis.
+const grammarDir = [path.join(KIT, grammar), path.join(KIT, 'templates/analysis', grammar)]
+  .find(dir => fs.existsSync(dir));
+if (process.env.SPEC_RELAY_REQUIRE_INVENTORY === '1' && !grammarDir) {
+  throw new Error('SPEC_RELAY_REQUIRE_INVENTORY=1 but @vscode/tree-sitter-wasm is not installed');
+}
+const withInventory = { skip: !grammarDir && 'install the kit devDependency @vscode/tree-sitter-wasm' };
 const mappingFile = 'migration/analysis/features/ORD.json';
 const inventoryConfig = 'migration/analysis/config.json';
 async function mappedOrder(root = repo()) {
   fs.cpSync(path.join(SHOP, 'old'), path.join(root, 'old'), { recursive: true });
   initInventory(root);
-  fs.cpSync(path.join(KIT, grammar), path.join(root, 'migration/.local/analysis', grammar), { recursive: true });
+  fs.cpSync(grammarDir, path.join(root, 'migration/.local/analysis', grammar), { recursive: true });
   const configure = (mode, options = {}) => write(root, inventoryConfig, JSON.stringify({
     version: 1, mode, include: ['old'], requiredExtensions: ['.php'], ...options,
     rules: [{ id: 'warehouse', language: 'php', callee: 'tell_warehouse', category: 'warehouse.request' }],
   }));
   configure('required');
   const { candidates } = await scan(root);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'migration/analysis/manifest.json'), 'utf8'));
+  for (const side of ['old', 'new']) {
+    const file = runFile(root, side, 'ORD');
+    if (!fs.existsSync(file)) continue;
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (side === 'old') record.analysis = { files: manifest.files, candidateIds: manifest.candidates.map(c => c.id).sort() };
+    fs.writeFileSync(file, JSON.stringify(sealRecord(record)));
+  }
   const holiday = candidates.find(c => c.scope === 'delivery_note');
   const rule = {
     ruleId: 'ORD.HOLIDAY', decision: 'test', reason: '年始の配送案内', candidateIds: [holiday.id],
@@ -2829,4 +2853,70 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   assert.equal(finish(root).code, 1);
   assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(finish(root).code, 0);
+});
+
+test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {
+  const { root, report, rule, save, codes } = await mappedOrder();
+  fakeRun(root, 'old', { run: 'old' });
+  fakeRun(root, 'new', { run: 'new' });
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // Selecting examples by the outcome column is rejected outright.
+  save([{ ...rule, cases: rule.cases.map(c => ({ ...c, inputs: { 案内: 'お届けは3日後です' } })) }]);
+  assert.equal(report().code, 2);
+  // The same example twice in one rule counts once, not twice.
+  save([{ ...rule, cases: [rule.cases[0], { ...rule.cases[0], caseId: 'dup' }] }]);
+  assert.equal(codes()[1], 'duplicate-example');
+  assert.equal(report().counts.compared, 1);
+  save();
+  // Replacing the outcome step so the column is unused is missing-outcome.
+  edit(root, 'ならば 「<案内>」と表示される', 'ならば 案内が表示される');
+  assert.equal(codes()[0], 'missing-outcome');
+  edit(root, 'ならば 案内が表示される', 'ならば 「<案内>」と表示される');
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // A seal-less run record is not coverage evidence.
+  const file = runFile(root, 'old', 'ORD');
+  const sealed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { sealed: _drop, ...unsealed } = sealed;
+  fs.writeFileSync(file, JSON.stringify(unsealed));
+  assert.deepEqual(codes(), Array(4).fill('not-run'));
+  fs.writeFileSync(file, JSON.stringify(sealed));
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // Changing the operator and re-mapping to the new candidate id does not
+  // revive the old run: the source it saw is gone.
+  const lib = path.join(root, 'old/lib.php');
+  const original = fs.readFileSync(lib, 'utf8');
+  fs.writeFileSync(lib, original.replace("$md <= '0103'", "$md < '0103'"));
+  const { candidates } = await scan(root);
+  const moved = candidates.find(c => c.scope === 'delivery_note');
+  save([{ ...rule, candidateIds: [moved.id] }]);
+  assert.deepEqual(codes(), Array(4).fill('old-source-changed'));
+  // A comment-only change keeps the candidate, and the evidence with it.
+  fs.writeFileSync(lib, original.replace("$md <= '0103'", "$md /* end */<='0103'"));
+  await scan(root);
+  save();
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // write:GET is a configuration error, not a silent zero.
+  save([{ ...rule, cases: [{ ...rule.cases[0], observations: ['write:GET /complete.php'] }] }]);
+  assert.equal(report().code, 2);
+  save();
+});
+
+test('PR08 承認ダイジェスト互換と壊れた設定のモード', withInventory, async () => {
+  const { root, configure } = await mappedOrder();
+  configure('required');
+  const plain = analysisConfigDigest(root);
+  configure('required', { highRiskCandidateIds: [], requiredRuleIds: [] });
+  assert.equal(analysisConfigDigest(root), plain);
+  configure('required', { requiredRuleIds: ['ORD.HOLIDAY'] });
+  assert.notEqual(analysisConfigDigest(root), plain);
+  configure('warn', { requiredExtensions: 'broken' });
+  assert.equal(status(root).inventory.mode, 'warn');
+  configure('off', { requiredExtensions: 'broken' });
+  assert.equal(status(root).inventory.mode, 'off');
+});
+
+test('PR08 対応表の予約名と衝突', withInventory, async () => {
+  const { root } = await mappedOrder();
+  write(root, 'migration/analysis/features/NUL.json', JSON.stringify({ version: 1, feature: 'NUL', rules: [] }));
+  assert.throws(() => readMappings(root, [{ id: 'NUL' }, { id: 'ORD' }]), /Invalid or duplicate/);
 });

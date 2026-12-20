@@ -82,6 +82,8 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 別名解決は初版の限界です。`const ship = fetch; ship("/orders")` や `import` の別名は、候補として数えず `alias-not-resolved` の診断で限界を表示します。
 
+静的解析で原理的に見えない副作用もあります。ORM のダーティチェック（JPA・Entity Framework などが変更を検知して自動で保存する仕組み）、リフレクションや DI 経由の動的呼び出し、トリガー・ストアドプロシージャ側の書き込み、フレームワークのコールバックは候補に出ません。候補が0件でも「副作用がない」ことにはなりません。DB の状態は `state:` の観測とシナリオの「ならば」で確かめてください。
+
 ## 副作用候補の分類
 
 候補には分類の根拠と確度が付きます。
@@ -195,21 +197,22 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 - 版は `1`。規則 ID と候補 ID は全機能で、例の ID は機能内で重複させません。同じシナリオの同じ例を複数の規則で参照できます。候補の消滅・変更・重複や未知の候補 ID は `stale` です。再解析後に人が根拠を読み直します。
 - どの判断にも空でない `reason` と1件以上の候補が必要です。`test` のみ `cases` が必要で、1例以上を指定します。`exclude` は判断者 `decidedBy` も必須で、判断の対象版は候補 ID に結び付きます。`manual`・`change`・`investigate` は未解決として残ります。未知の判断・シナリオ・項目（`verified` など）は設定エラーです。
-- テンプレートでは `inputs` に入力列と値を文字列で指定します。通常シナリオでは省略します。期待文言・金額・回数は Gherkin の「ならば」と「例」だけに書きます。
-- 任意の `observations` には観測先を指定します。`state:cart` は実行後の `stateAfter.tables.cart`、`http:warehouse` と `mail:mail` は受け口別の `outside.calls` と `outside.mails`、`write:POST /complete.php` はブラウザーの `writeCounts` から数えます。HTTP は受け口全体の件数です。送信先パス・本文・金額はステップで検査します。同じテスト版の `stubs.json` に受け口があり、取得に成功した場合だけ空配列や取得済み一覧内のキー省略を0件と数えます。未取得は `not-observed`、取得失敗・不正な JSON 本文・全件集計のない記録打ち切りなどは `incomplete` です。
+- テンプレートでは `inputs` に入力列と値を文字列で指定します。通常シナリオでは省略します。期待文言・金額・回数は Gherkin の「ならば」と「例」だけに書きます。「ならば」だけで参照する結果列は `inputs` に指定できません（期待値で例を選ぶことになるため、設定エラーです）。同じ規則の中で同じ具体例を複数の必須例に数えることもできません（`duplicate-example`）。例の列をどのステップも参照していない場合は、結果ステップが置き換わったものとして `missing-outcome` になります。結果列を明示したい場合は任意の `outcomeColumns`（列名のみ。「ならば」での参照と非空を検証します）が使えます。
+- 任意の `observations` には観測先を指定します。`write:` は書き込みメソッド（`POST`・`PUT` など）だけが対象で、`GET`・`HEAD`・`OPTIONS` は設定エラーです。パスは記録側と同じくパーセントエンコードとクエリの並びを正規化して照合するので、日本語パスもそのまま書けます。`state:cart` は実行後の `stateAfter.tables.cart`、`http:warehouse` と `mail:mail` は受け口別の `outside.calls` と `outside.mails`、`write:POST /complete.php` はブラウザーの `writeCounts` から数えます。HTTP は受け口全体の件数です。送信先パス・本文・金額はステップで検査します。同じテスト版の `stubs.json` に受け口があり、取得に成功した場合だけ空配列や取得済み一覧内のキー省略を0件と数えます。未取得は `not-observed`、取得失敗・不正な JSON 本文・全件集計のない記録打ち切りなどは `incomplete` です。
 
 ```powershell
 node "$kit/scripts/bdd.mjs" inventory check ORD
 node "$kit/scripts/bdd.mjs" inventory check ORD --json
 ```
 
-結果は `migration/.work/analysis/coverage/ORD.json` に再生成します。手で編集しません。設定・封印済み解析結果・全対応表から作る `analysisLock` は `testsLock` と独立しています。解析や対応表だけを変更しても実行記録と業務合意は引き続き使えます。
+結果は `migration/.work/analysis/coverage/ORD.json` に再生成します。手で編集しません。設定・封印済み解析結果・全対応表から作る `analysisLock` は `testsLock` と独立しています。解析や対応表だけを変更しても実行記録と業務合意は引き続き使えます。照合の証拠に使う実行記録は封印付きのものだけです（封印のない記録は、照合が使う項目が封印導入後のものなので、編集された記録として扱います）。旧側の実行記録には、その時点で見ていた解析の版（対象ファイルのダイジェストと候補 ID）が残ります。
 
 | 判定 | 照合担当の次の作業 |
 |---|---|
 | `missing-example` / `ambiguous-example` | 入力に一致する行が0件なら例を追加し、複数なら入力列を追加する |
 | `missing-outcome` | 展開した例の結果ステップがない。検査する結果を書く |
 | `wrong-expectation` | 結果ステップが参照する列の欠落・空欄、または現行版の旧側で検査を実行した結果ステップの失敗。例・実際の表示・ステップ実装を確認する |
+| `old-source-changed` | 旧側の実行後に、その規則の根拠ファイルが変わり、候補も変わった。候補 ID を付け替えても古い旧側の証拠は復活しないので、旧側を再実行する。コメントだけの変更や、候補が変わらない変更では証拠は保たれる |
 | `not-run` → `old-confirmed` → `compared` | 現行版の同じ例で、各結果ステップの検査回数、実行全体の成功、指定した観測を確認する。旧側の次に新側を実行し、比較完了後も `differs` が真なら差の判断が必要 |
 | `code-only` / `new-confirmed` | 旧側なし、`@変更`、`@元で未確認` では例と結果の記載を確認し、新側を実行する。新旧一致には数えない |
 | `manual` | `@手動` でも例と結果の記載を確認する。自動実行・比較の対象外で、必須の自動検証は満たさない |
