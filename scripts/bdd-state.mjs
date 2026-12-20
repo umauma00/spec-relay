@@ -95,7 +95,7 @@ export const reviewedLocks = (state) => [...new Set(Object.values(state).flatMap
 /** @typedef {{hash:string, files:Files, problems:string[]}} Lock */
 /** @typedef {{feature:Feature, lock:Lock, answers:Submission[], agreed?:Agreement|null, oldRun?:Run|null, newRun?:Run|null, open?:Files,
  * records?:string[], decisions?:import('./bdd-decisions.mjs').Decision[], questions?:import('./bdd-decisions.mjs').Question[],
- * comparison?:{issues:Reason[]}, acceptTestChanges?:boolean}} Input */
+ * comparison?:{issues:Reason[]}, outcomeIssues?:Reason[], acceptTestChanges?:boolean}} Input */
 
 /** @param {Input} input */
 export function evaluateFeature(input) {
@@ -173,7 +173,7 @@ export function evaluateFeature(input) {
       if (r?.hash !== s.hash || r.status !== 'passed') add('new-stale', `${s.id}: did not pass on the new system as it is now`, newAction, s.id);
     }
   }
-  reasons.push(...(comparison?.issues ?? []));
+  reasons.push(...(comparison?.issues ?? []), ...(input.outcomeIssues ?? []));
   const agreementValid = !runReasons.length;
   const passed = (/** @type {Run|null|undefined} */ run, /** @type {string} */ side) => {
     if (!run || run.lock !== lock.hash || executionProblem(run) || (side === 'new' && changedOpen.length)) return 0;

@@ -4,7 +4,7 @@
 
 ## 1. Survey: map the old system
 
-Goal: every entry point of the old system is known and belongs to one feature,
+Goal: every entry point of the old system is known and has one owner,
 and the person agrees with the map.
 
 Every survey task names `migration/survey/hearing.md` and kit.json's
@@ -52,7 +52,9 @@ come at once with the code's evidence.
    what it finds goes to a new analyst task that corrects runtime.md.
 4. **Draft the plan.** One analyst writes the 機能 table of `migration/plan.md`:
    one row per feature (`順番`, `ID`, `機能`, `コンテキスト`, `入口`), shared
-   parts first, every inventory entry in exactly one 入口 cell. Delete the
+   parts first. Write each inventory entry in backticks in `入口` for the
+   one feature responsible for it. For each other feature that shares it,
+   write it the same way in the optional last column, `参照入口`. Delete the
    （例） rows.
 5. **Ask what only the person knows, at once.** One analyst writes the
    「調査のあとの質問」 of `migration/survey/hearing.md` from the part files

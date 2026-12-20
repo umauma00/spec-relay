@@ -254,7 +254,7 @@ test('the plan and inventory templates have the columns bdd.mjs reads', async ()
   const { tableRows } = await import('../scripts/bdd.mjs');
   // The example rows are skipped, so a fresh template lists no feature.
   assert.deepEqual(tableRows(read('templates/migration/plan.md'), /機能/), []);
-  assert.match(read('templates/migration/plan.md'), /^\| 順番 \| ID \| 機能 \| コンテキスト \| 入口 \|$/m);
+  assert.match(read('templates/migration/plan.md'), /^\| 順番 \| ID \| 機能 \| コンテキスト \| 入口 \|(?: 参照入口 \|)?$/m);
   assert.match(read('templates/migration/survey/inventory.md'), /^\| 入口 \| 種類 \| コンテキスト \| 何をするか \| 元のファイル \|$/m);
 });
 

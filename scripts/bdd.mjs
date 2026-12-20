@@ -21,7 +21,7 @@
 //        what the scenarios leave out, from the last run on the old system:
 //        entry points of the feature in plan.md that no scenario reached (by
 //        address and method; an entry that is not an address is listed for a
-//        person), and 結果 steps whose definition made no check (expect)
+//        person), missing 結果 steps, and missing or zero check counts (expect)
 //   node bdd.mjs review ID [--out FILE] [--dev] [--draft]
 //        writes the review page of a feature: one HTML file for the business
 //        side, with every scenario as it ran on the old system. Refused while
@@ -77,7 +77,7 @@
 //        records that the person approved the survey (migration/survey/*.md
 //        and migration/plan.md) or the target design (migration/design.md):
 //        migration/approvals.json with each file's hash. The survey needs every
-//        entry point of survey/inventory.md in a feature of plan.md
+//        entry point of survey/inventory.md owned by one feature of plan.md
 //   (every command takes --root DIR, the repository; default: the current folder)
 //   node bdd.mjs check ID
 //        whether the feature is done: agreed, and every scenario passed on the
@@ -105,7 +105,7 @@ import { appendDecisions, findingFor } from './bdd-decisions.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { comparisonText, differenceLines, findGaps, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
+import { comparisonText, differenceLines, entryAssignments, entryKey, findGaps, gapText, outcomeChecks, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
@@ -302,8 +302,10 @@ export function check(root, feature, lock = testsLock(root, feature)) {
   const input = featureInput(root, feature, { lock });
   const { newRun: run, oldRun: old, agreed } = input;
   const { scenarios, ...comparison } = summarizeComparison(feature, old, run, lock.hash, input.open);
-  const { reasons, canAgree, agreementValid, canRunNew, automaticDone, next, findings, changedOpen, passedOld, passedNew, state } = evaluateFeature({ ...input, comparison });
-  const problems = reasons.map(r => r.exampleKey ? issueText(r) : r.reason);
+  const outcomes = outcomeChecks(feature, old, { newRun: run, phase: 'new' });
+  const { reasons, canAgree, agreementValid, canRunNew, automaticDone, next, findings, changedOpen, passedOld, passedNew, state } = evaluateFeature({ ...input, comparison, outcomeIssues: outcomes.issues });
+  const outcomeIssues = new Set(outcomes.issues);
+  const problems = reasons.map(r => outcomeIssues.has(r) ? gapText(r) : r.exampleKey ? issueText(r) : r.reason);
   const notices = comparison.notices.map(noticeText);
   if (Array.isArray(agreed?.testsChangedAfterReview) && agreed.testsChangedAfterReview.length) notices.push(`tests/bdd/ changed after the review and was agreed with --tests-changed-after-review: ${agreed.testsChangedAfterReview.join(', ')}`);
   if (run?.open && Object.keys(run.open).length) notices.push(`${Object.keys(run.open).map((f) => `${BDD_DIR}/${f}`).join(' and ')}: written for the new system and not locked; a person reads them before calling the feature done (a translation there can make a step pass, too)`);
@@ -314,24 +316,39 @@ export function check(root, feature, lock = testsLock(root, feature)) {
     const SHOWN = 15;
     notices.push(`the new system went other ways than the old one where the steps do not look (bdd.mjs compare ${feature.id} shows them side by side; a person decides whether each is meant):\n${lines.slice(0, SHOWN).map((l) => `    ${l}`).join('\n')}${lines.length > SHOWN ? `\n    … and ${lines.length - SHOWN} more` : ''}`);
   }
-  return { done: automaticDone, automaticDone, reasons, canAgree, agreementValid, canRunNew, next, findings, changedOpen, passedOld, passedNew, state, problems, notices, comparison, differences: lines };
+  return { outcomes, done: automaticDone, automaticDone, reasons, canAgree, agreementValid, canRunNew, next, findings, changedOpen, passedOld, passedNew, state, problems, notices, comparison, differences: lines };
 }
 
-// What the scenarios of a feature leave out, from its last run on the old system.
+function assignments(root, plan) {
+  const inventory = tableRows(readFile(root, 'migration/survey/inventory.md'), null, { all: true }).map(r => codes(r[0])[0] ?? r[0]).filter(Boolean);
+  return { inventory, ...entryAssignments(plan, inventory) };
+}
+
 export function gaps(root, feature) {
-  const planned = readPlan(root).find((p) => safeName(p.id).toLowerCase() === safeName(feature.id).toLowerCase());
-  if (oldSystem(root) === 'none') {
-    // Nothing ran on the old system: what a run measures cannot be measured,
-    // and every scenario says it was written from the code only.
-    const g = findGaps(feature, null, [], []);
-    const problems = g.problems.filter((p) => !p.startsWith(`${feature.id}: no run on the old system`));
-    for (const s of feature.scenarios) if (!excludedOn(s, 'old')) problems.push(`${s.id}: the old system cannot run (migration/kit.json oldSystem: none), so it needs ${TAG.unverified} (or ${TAG.change} or ${TAG.manual})`);
-    return { entries: (planned?.entries ?? []).map((entry) => ({ entry, reached: false, manual: true })), unchecked: [], problems, notes: ['the old system cannot run: entry points and empty 結果 steps cannot be measured; the checker and the business review are all there is'] };
+  const plan = readPlan(root);
+  const ownership = assignments(root, plan);
+  const g = featureGaps(root, feature, plan, { phase: 'old' });
+  g.issues.push(...ownership.issues);
+  g.problems.push(...ownership.issues.map(gapText));
+  g.notes.push(...ownership.notices.map(gapText));
+  return g;
+}
+
+function featureGaps(root, feature, plan, options) {
+  const planned = plan.find(p => safeName(p.id).toLowerCase() === safeName(feature.id).toLowerCase());
+  const entries = planned?.entries ?? [];
+  const none = oldSystem(root) === 'none';
+  const oldRun = none ? null : readRun(root, 'old', feature.id);
+  const deps = none ? [] : readOutside(root, path.join(root, BDD_DIR)).deps;
+  const g = findGaps(feature, oldRun, none ? [] : entries, deps, { ...options, oldUnavailable: none });
+  if (none) {
+    g.entries = entries.map(entry => ({ entry, reached: false, manual: true }));
+    for (const s of feature.scenarios) if (!excludedOn(s, 'old')) g.problems.push(`${s.id}: the old system cannot run (migration/kit.json oldSystem: none), so it needs ${TAG.unverified} (or ${TAG.change} or ${TAG.manual})`);
+    g.notes.push('元のシステムを動かせないため入口は人が確認し、自動例の結果は新側で検査します。');
+  } else {
+    const problem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
+    if (problem) g.problems.push(problem);
   }
-  const oldRun = readRun(root, 'old', feature.id);
-  const g = findGaps(feature, oldRun, planned?.entries ?? [], readOutside(root, path.join(root, BDD_DIR)).deps);
-  const problem = recordProblem(`${RUNS_DIR}/old/${safeName(feature.id)}.json`, oldRun);
-  if (problem) g.problems.push(problem);
   return g;
 }
 
@@ -366,6 +383,11 @@ const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から
 export function finish(root, { new: nw = [], 'accept-differences': accept = false } = {}) {
   const problems = [];
   const reasons = [];
+  const plan = readPlan(root);
+  const ownership = assignments(root, plan);
+  const notices = ownership.notices.map(gapText);
+  reasons.push(...ownership.issues);
+  problems.push(...ownership.issues.map(gapText));
   const st = status(root);
   problems.push(...st.problems);
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
@@ -387,12 +409,14 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     const passed = c.passedNew;
     const { differences, comparison } = c;
     if (differences.length && !accept) problems.push(`${f.id}: ${differences.length} difference(s) between the old and the new system that the steps do not check (bdd.mjs compare ${f.id}); decide with the person whether each is meant, fix the rest, then run finish --accept-differences`);
-    // What gaps finds blocks the end too; a feature that cannot run on the old
-    // system at all has no old run to look in.
-    // A feature with nothing to run on the old system has no old run to look in.
-    const nothingOld = f.scenarios.every((s) => excludedOn(s, 'old'));
-    for (const p of gaps(root, f).problems) if (!(nothingOld && p.startsWith(`${f.id}: no run on the old system`)) && !problems.includes(p)) problems.push(`gaps: ${p}`);
-    rows.push({ f, run: nwRun?.run ?? null, passed, onNew: onNew.length, comparison, differences, open: Object.keys(nwRun?.open ?? {}) });
+    const g = featureGaps(root, f, plan, { phase: 'new', newRun: nwRun, outcomes: c.outcomes });
+    for (const issue of g.issues) if (!reasons.includes(issue)) reasons.push(issue);
+    for (const p of g.problems) if (!problems.includes(p)) problems.push(`gaps: ${p}`);
+    const reached = g.entries.filter(e => e.reached).length;
+    const manual = g.entries.filter(e => e.manual).length;
+    const reach = g.entries.length ? `${reached}/${g.entries.length}${manual ? `（人が確認 ${manual}）` : ''}` : '対象なし';
+    const verified = c.outcomes.total ? `${c.outcomes.verified}/${c.outcomes.total}` : '対象なし';
+    rows.push({ f, reach, verified, run: nwRun?.run ?? null, passed, onNew: onNew.length, comparison, differences, open: Object.keys(nwRun?.open ?? {}) });
   }
   // One run for all: a feature built later must not have broken an earlier one.
   const runs = new Set(rows.map((r) => r.run));
@@ -439,15 +463,18 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
     `元のシステム：${OLD_SYSTEM_JA[oldSystem(root)] ?? oldSystem(root)}${oldSystem(root) === 'none' ? '。**すべてのシナリオは、元のプログラムを読んで書き、業務の方のレビューだけで合意したものです。** 元のシステムで同じ動きをすることは確かめていません。' : ''}`,
     '',
     ...(ok ? [] : ['## 残っていること', '', ...problems.map((x) => `- ${x}`), '']),
+    ...(notices.length ? ['## 要確認', '', ...notices.map(n => `- ${n}`), ''] : []),
     '## 機能ごとの結果',
     '',
     '新しいシステムで、合意したシナリオを動かした結果です。「違い」は、手順が確かめていない所（画面の流れ・書き込み・データ・外部への送信）で元と違った数です。',
     '',
-    '| 機能 | 名前 | 新で通過（シナリオ） | 新旧比較（展開例） | 違い | 変更 | 手動 | 元で未確認 | 推定 |',
-    '|---|---|---|---|---|---|---|---|---|',
+    '「入口到達」は主担当の入口のうち元で到達した数です。「期待値の検証」は全結果ステップで確認した自動例の数です。元で実行しない自動例は新で数えます。',
+    '',
+    '| 機能 | 名前 | 新で通過（シナリオ） | 新旧比較（展開例） | 違い | 変更 | 手動 | 元で未確認 | 推定 | 入口到達（元） | 期待値の検証（自動例） |',
+    '|---|---|---|---|---|---|---|---|---|---|---|',
     ...rows.map((r) => {
       const n = (tag) => r.f.scenarios.filter((s) => s.tags.includes(tag)).length;
-      return `| ${r.f.id} | ${r.f.name} | ${r.passed}/${r.onNew} | ${comparisonText(r.comparison)} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} |`;
+      return `| ${r.f.id} | ${r.f.name} | ${r.passed}/${r.onNew} | ${comparisonText(r.comparison)} | ${r.differences.length} | ${n(TAG.change)} | ${n(TAG.manual)} | ${n(TAG.unverified)} | ${n(TAG.estimated)} | ${r.reach} | ${r.verified} |`;
     }),
     '',
     '## 人が確かめるもの（@手動）',
@@ -493,7 +520,7 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   fs.writeFileSync(file, md);
   fs.mkdirSync(path.dirname(path.join(root, FINISH_RECORD)), { recursive: true });
   fs.writeFileSync(path.join(root, FINISH_RECORD), `${JSON.stringify(sealRecord({ kind: 'spec-relay-finish', at: now(), ok, run: [...runs][0] ?? null, problems, acceptedDifferences: accept ? Object.fromEntries(rows.filter((r) => r.differences.length).map((r) => [r.f.id, r.differences])) : {} }), null, 2)}\n`);
-  return { code: ok ? 0 : 1, reasons, problems, file };
+  return { code: ok ? 0 : 1, reasons, problems, notices, file };
 }
 
 // --- the plan, the survey and the target design -------------------------------------
@@ -535,11 +562,15 @@ export function designQuestions(text) { return questionsIn(text, '設計の質�
 export { runningQuestions, runningQuestionsFrom };
 export const unanswered = (answer) => answer === null || /^(?:[（(]未回答[)）])?$/.test(answer.trim());
 
-// The features plan.md lists: [{ order, id, name, context, entries }].
+// The features plan.md lists: [{ order, id, name, context, entries, references }].
 export function readPlan(root) {
   let text;
   try { text = fs.readFileSync(path.join(root, PLAN), 'utf8'); } catch { return []; }
-  return tableRows(text, /機能|features/i).map(([order, id, name, context, entries]) => ({ order: Number(order) || null, id: String(id ?? '').replace(/`/g, '').trim().replace(/^@id:/, ''), name: name ?? '', context: context ?? '', entries: codes(entries) })).filter((f) => f.id);
+  return tableRows(text, /機能|features/i).map(([order, id, name, context, entries, references]) => ({
+    order: Number(order) || null, id: String(id ?? '').replace(/`/g, '').trim().replace(/^@id:/, ''),
+    name: name ?? '', context: context ?? '',
+    entries: codes(entries).map(entryKey), references: codes(references).map(entryKey),
+  })).filter(f => f.id);
 }
 
 const readFile = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n'); } catch { return null; } };
@@ -1001,7 +1032,7 @@ export function testDatabaseProblems(design) {
 }
 
 // What keeps the survey or the target design from being approved: [] when it may be.
-export function approvalProblems(root, step) {
+export function approvalProblems(root, step, notices = []) {
   const problems = [];
   const files = STEP_FILES[step](root);
   for (const rel of files) {
@@ -1041,12 +1072,10 @@ export function approvalProblems(root, step) {
       if (ids.has(key)) problems.push(`${PLAN}: the id ${f.id} is there twice`);
       ids.set(key, f);
     }
-    // Every entry point of the inventory belongs to a feature, so none is forgotten.
-    const inventory = tableRows(readFile(root, 'migration/survey/inventory.md'), null, { all: true }).map((r) => codes(r[0])[0] ?? r[0]).filter(Boolean);
-    if (!inventory.length) problems.push('migration/survey/inventory.md lists no entry point');
-    const planned = new Set(plan.flatMap((f) => f.entries));
-    const missing = inventory.filter((e) => !planned.has(e));
-    if (missing.length) problems.push(`entry points of migration/survey/inventory.md that no feature of ${PLAN} takes (its 入口 column, in backticks): ${missing.slice(0, 12).join(', ')}${missing.length > 12 ? ` and ${missing.length - 12} more` : ''}`);
+    const ownership = assignments(root, plan);
+    if (!ownership.inventory.length) problems.push('migration/survey/inventory.md lists no entry point');
+    problems.push(...ownership.issues.map(gapText));
+    notices.push(...ownership.notices.map(gapText));
   }
   if (step === 'design') {
     const a = readApprovals(root).survey;
@@ -1096,12 +1125,14 @@ export function approvalState(root, step) {
 
 export function approve(root, step, { out = console.log } = {}) {
   if (!Object.hasOwn(STEP_FILES, String(step))) return { code: 2, problems: ['approve survey or approve design'] };
-  const problems = approvalProblems(root, step);
+  const notices = [];
+  const problems = approvalProblems(root, step, notices);
+  for (const n of notices) out(`Note: ${n}`);
   // Approving keeps the other step's approval from the same file, so a file
   // changed after the kit wrote it is put back first, never sealed as it is.
   const broken = recordState(root).problems.find((p) => p.startsWith(`${APPROVALS} `));
   if (broken) problems.push(broken);
-  if (problems.length) return { code: 1, problems };
+  if (problems.length) return { code: 1, problems, notices };
   const all = readApprovals(root);
   // first: the kit that approved it first (an approval from before 0.99.0 recorded no kit), kept on every approval after.
   const prior = all[step];
@@ -1109,7 +1140,7 @@ export function approve(root, step, { out = console.log } = {}) {
   fs.mkdirSync(path.join(root, 'migration'), { recursive: true });
   fs.writeFileSync(path.join(root, APPROVALS), `${JSON.stringify(sealRecord(all), null, 2)}\n`);
   out(`${step}: approved (${Object.keys(all[step].files).length} file(s)). A later change to them shows in bdd.mjs status; approve again after the person has read it.`);
-  return { code: 0 };
+  return { code: 0, notices };
 }
 
 // Takes an agreement back so that agreed scenarios can change: agreed.json is

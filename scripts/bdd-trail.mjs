@@ -146,7 +146,70 @@ export function scenarioFlows(r) {
 
 // --- gaps -----------------------------------------------------------------------------
 
-const METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i;
+const METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)\s+/i;
+export const entryKey = entry => entry.trim().replace(METHOD, (_, method) => `${method.toUpperCase()} `);
+
+export function entryAssignments(plan, inventory) {
+  const owners = new Map();
+  const issues = [];
+  const notices = [];
+  for (const f of plan) for (const entry of f.entries) {
+    const key = entryKey(entry);
+    if (!owners.has(key)) owners.set(key, new Set());
+    owners.get(key).add(f.id);
+  }
+  const keys = new Set([...owners.keys(), ...inventory.map(entryKey)]);
+  for (const key of keys) {
+    const ids = [...(owners.get(key) ?? [])];
+    if (!ids.length) issues.push({ code: 'ENTRY_UNASSIGNED', entry: key, reason: `entry points of migration/survey/inventory.md that no feature of migration/plan.md takes (its 入口 column, in backticks): ${key}` });
+    if (ids.length > 1) issues.push({ code: 'ENTRY_MULTIPLE_OWNERS', entry: key, reason: `${key} の主担当が重複しています（${ids.join('、')}）。共用する機能は「参照入口」に移してください` });
+    const bare = key.replace(METHOD, '');
+    if (bare !== key && keys.has(bare)) notices.push({ code: 'ENTRY_METHOD_OVERLAP', entry: key, reason: `要確認：${bare} と ${key} はメソッドの指定が重なります` });
+  }
+  for (const f of plan) for (const key of f.references ?? []) {
+    if (!owners.has(entryKey(key))) issues.push({ code: 'ENTRY_REFERENCE_UNOWNED', feature: f.id, entry: key, reason: `${f.id} の参照入口 ${key} に主担当がいません` });
+  }
+  return { issues, notices };
+}
+
+export const gapText = i => `[${i.code}] ${i.reason}`;
+
+export function outcomeChecks(feature, oldRun, { newRun, phase = 'old' } = {}) {
+  const issues = [];
+  let total = 0;
+  let verified = 0;
+  for (const s of feature.scenarios) {
+    const kinds = stepKinds(s);
+    const base = { feature: feature.id, scenario: s.id };
+    const hasOutcome = kinds.some(k => k.kind === 'Outcome');
+    if (!hasOutcome) issues.push({ ...base, code: 'NO_OUTCOME', reason: `${s.id} に「ならば」がありません。期待する結果を書いてください`, nextAction: 'add ならば' });
+    if (excludedOn(s, 'new')) continue;
+    const side = excludedOn(s, 'old') ? 'new' : 'old';
+    if (side === 'new' && phase !== 'new') continue;
+    total += s.pickles.length;
+    if (!hasOutcome) continue;
+    const record = (side === 'old' ? oldRun : newRun)?.scenarios?.[s.id];
+    // 未実行・版違い・失敗は実行判定で扱う。成功した記録には各例の証拠が必要。
+    if (!record || record.hash !== s.hash || record.status === 'excluded') continue;
+    for (const sp of s.pickles) {
+      const { pickle, code } = resolveExample(s, sp, record);
+      if (code && record.status !== 'passed') continue;
+      const checks = pickle?.checks;
+      const example = { ...base, side, line: sp.line, ...(sp.exampleKey && { exampleKey: sp.exampleKey }), nextAction: `rerun ${side}` };
+      const values = Object.entries(sp.values ?? {}).map(([k, v]) => `${k}=${v}`).join('、');
+      const label = `${s.id}（${sp.line}行目、${side === 'old' ? '元' : '新'}${values ? `、${values}` : ''}）`;
+      if (code || !Array.isArray(checks) || checks.length !== kinds.length || !Array.from(checks).every(n => Number.isSafeInteger(n) && n >= 0)) {
+        issues.push({ ...example, code: 'CHECKS_UNKNOWN', reason: `${label} の確認回数が不明です（期待するステップ数 ${kinds.length}、記録 ${Array.isArray(checks) ? checks.length : 'なし'}）。tests/bdd/support.mjs をキットの最新版に更新し、bdd.mjs run ${side} で再実行してください` });
+        continue;
+      }
+      const empty = kinds.filter((k, i) => k.kind === 'Outcome' && checks[i] === 0);
+      for (const k of empty) issues.push({ ...example, code: 'NO_ASSERTION', step: k.text, reason: `${label} の「ならば ${k.text}」で expect が0回です。support.mjs の expect で結果を確かめてください` });
+      if (!empty.length) verified++;
+    }
+  }
+  return { issues, verified, total };
+}
+
 // An entry of plan.md as an address pattern, or null when it is not one (a
 // batch, a mail). `*` is one part of a path, `**` any number; {id}, :id and
 // <id> are one part too. A query in the entry (?action=confirm) must be in the
@@ -154,7 +217,10 @@ const METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i;
 export function entryPattern(entry) {
   const text = String(entry ?? '').trim();
   const method = text.match(METHOD)?.[1]?.toUpperCase() ?? null;
-  const [where, query = ''] = text.replace(METHOD, '').split('#')[0].trim().split('?');
+  const address = text.replace(METHOD, '').split('#')[0].trim();
+  const separator = address.indexOf('?');
+  const where = separator < 0 ? address : address.slice(0, separator);
+  const query = separator < 0 ? '' : address.slice(separator + 1);
   if (!where.startsWith('/')) return null;
   const glob = where
     .replace(/\{[^/}]+\}|<[^/>]+>|(?<=\/):[^/]+/g, '\u0001')
@@ -173,7 +239,9 @@ export function entryPattern(entry) {
 // answers made from a contract (level 3), or written by hand for a level 1 or 2
 // system, says so with @推定.
 const GUESSED = new Set(['file', 'step', 'recording of another call']);
-export function findGaps(feature, oldRun, entries = [], deps = []) {
+export function findGaps(feature, oldRun, entries = [], deps = [], options = {}) {
+  // finish は check で判定した同じ例と理由を報告にも使う。
+  const outcomes = options.outcomes ?? outcomeChecks(feature, oldRun, options);
   const runs = current(feature, oldRun);
   // The requests the browser sent, with their method; a screen a single-page
   // app shows without a request counts for an entry that names no method.
@@ -192,28 +260,20 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
     const by = entry.trim() === '/' ? [] : notRun.filter((s) => (s.tags.includes(TAG.unverified) || s.tags.includes(TAG.manual)) && named.test(String(s.description ?? ''))).map((s) => s.id);
     return by.length ? { entry, reached: false, manual: true, by } : { entry, reached, manual: false };
   });
-  // A 結果 step that made no check passes on any system.
-  const unchecked = [];
   const notes = [];
   const issues = [];
   for (const { s, r } of runs) {
-    const kinds = stepKinds(s);
-    const empty = new Set();
     for (const p of r.pickles ?? []) {
-      if (p.trailCut) issues.push({ code: 'trail-cut', scenario: s.id, line: p.line, reason: '画面・リクエストの記録上限を超えたため、入口の網羅を確認できません' });
+      if (p.trailCut) issues.push({ code: 'trail-cut', feature: feature.id, scenario: s.id, line: p.line, reason: `${s.id}（${p.line}行目）：画面・リクエストの記録上限を超えたため、入口の網羅を確認できません` });
       if (p.last && !(p.visits ?? []).length) notes.push(`${s.id}: used a browser but recorded no screen of the system (did it go to another address than --base?)`);
-      if (p.status !== 'passed' || !Array.isArray(p.checks)) continue;
-      if (p.checks.length !== kinds.length) { notes.push(`${s.id}: ${p.checks.length} step(s) counted, ${kinds.length} in the scenario; its checks were not compared (run it again with this kit's support.mjs)`); continue; }
-      kinds.forEach((k, i) => { if (k.kind === 'Outcome' && !p.checks[i]) empty.add(k.text); });
     }
-    for (const step of empty) unchecked.push({ id: s.id, step });
   }
-  const problems = issues.map(i => `${i.scenario}（${i.line}行目）：${i.reason}`);
-  for (const e of entryRows) {
-    if (e.manual) continue;
-    if (!e.reached && !issues.length) problems.push(`entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or, when the old system cannot run it, name it in the description of the @元で未確認 or @手動 scenario that covers it, or move the entry to the feature that does`);
+  if (!issues.length) for (const e of entryRows) {
+    if (!e.manual && !e.reached) issues.push({ code: 'ENTRY_UNREACHED', feature: feature.id, entry: e.entry, reason: `entry ${e.entry}: no scenario reached it on the old system${notRun.length ? ` (${notRun.map((s) => s.id).join(', ')} do not run there)` : ''}; write a scenario that goes there, or, when the old system cannot run it, name it in the description of the @元で未確認 or @手動 scenario that covers it, or move the entry to the feature that does` });
   }
-  for (const u of unchecked) problems.push(`${u.id}: the 結果 step 「${u.step}」 checked nothing (no expect), so it passes on any system; make its step definition check what it says`);
+  issues.push(...outcomes.issues);
+  const unchecked = outcomes.issues.filter(i => i.code === 'NO_ASSERTION').map(i => ({ id: i.scenario, step: i.step }));
+  const problems = issues.map(gapText);
   const level = new Map(deps.map((d) => [d.name, d.level]));
   for (const { s, r } of runs) {
     const calls = (r.pickles ?? []).flatMap((p) => Object.entries(p.outside?.calls ?? {}).flatMap(([name, list]) => list.map((c) => ({ name, ...c }))));
@@ -231,8 +291,8 @@ export function findGaps(feature, oldRun, entries = [], deps = []) {
     const why = [TAG.estimated, TAG.unverified].filter((t) => s.tags.includes(t));
     if (why.length && !String(s.description ?? '').trim()) problems.push(`${s.id}: ${why.join(' and ')} without a description; say under the scenario's name what could not be run or read (the old system cannot reach it, an outside API's answer from its contract, a library without source) so the reviewers know what is a guess`);
   }
-  if (!runs.length) problems.push(`${feature.id}: no run on the old system for the scenarios as they are now`);
-  return { entries: entryRows, unchecked, problems, issues, notes: [...new Set(notes)] };
+  if (!options.oldUnavailable && !runs.length && notRun.length < feature.scenarios.length) problems.push(`${feature.id}: no run on the old system for the scenarios as they are now`);
+  return { entries: entryRows, outcomes, unchecked, problems, issues, notes: [...new Set(notes)] };
 }
 
 // --- the old and the new run ------------------------------------------------------------
