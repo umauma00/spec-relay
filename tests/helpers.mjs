@@ -13,6 +13,14 @@ export function tempDir(prefix = 'spec-relay-') {
   return dir;
 }
 
+// Work around nodejs/node#61878 (fixed in nodejs/node#61950, absent in
+// Node 22.24.0): on Windows Node 22, fs.cpSync without a filter takes a
+// native path that mishandles non-ASCII destination paths and silently
+// copies nothing. Passing a filter forces the JS recursive copy path.
+export function copyTree(src, dst) {
+  fs.cpSync(src, dst, { recursive: true, filter: () => true });
+}
+
 export function write(dir, rel, text) {
   fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
   fs.writeFileSync(path.join(dir, rel), text);
