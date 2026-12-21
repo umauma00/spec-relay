@@ -78,9 +78,11 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 短絡評価の右辺にある呼び出しには、左辺の条件を関連付けます。たとえば `active && fetch("/orders")` の HTTP 候補には「`active` が真のとき」という guard が付きます。
 
-未対応の構文は無言で0件にせず、件数と位置を診断で報告します。現在の未対応は C# の `switch`、PHP の `match`、Python の `match`、Ruby の `case/in`、Go の型 `switch` です。未対応の文法を解析済みとして扱いません。
+未対応の構文は無言で0件にせず、件数と位置を診断で報告します。現在の未対応は C# の `switch`、PHP の `match`、Python の `match`、Ruby の `case/in`、Go の型 `switch` です。未対応の構文を含むファイルは、対応部分の候補は残しますが完全解析には数えず、`requiredExtensions` の充足にも使わず、状態は `incomplete` になります（`required` では完了を保留し、`warn` では注意として出します）。C# の `switch` を含む案件では、対応表で人が確認できるようになるまで `warn` で運用するか、対象を明示的に除外してください。
 
 別名解決は初版の限界です。`const ship = fetch; ship("/orders")` や `import` の別名は、候補として数えず `alias-not-resolved` の診断で限界を表示します。
+
+静的解析で原理的に見えない副作用もあります。ORM のダーティチェック（JPA・Entity Framework などが変更を検知して自動で保存する仕組み）、リフレクションや DI 経由の動的呼び出し、トリガー・ストアドプロシージャ側の書き込み、フレームワークのコールバックは候補に出ません。候補が0件でも「副作用がない」ことにはなりません。DB の状態は `state:` の観測とシナリオの「ならば」で確かめてください。
 
 ## 副作用候補の分類
 
@@ -103,16 +105,18 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 候補 ID は言語・相対パス・クラスと関数の識別子・構文種別・正規化したトークン列から作るハッシュで、秘密のリテラルを含みません。空白やコメントの違いでは変わらず（`if(x>=5000)` と `if(x >= 5000)` は同じ ID）、演算子が変われば別 ID になります（`>=` と `>`）。文字列内部の空白や演算子は保持します。同一関数内で同じ候補が重なる場合は出現順と親の分岐を記録し、対応が曖昧なものは `ambiguous` とします。
 
-同じ入力なら、時刻を除いて同じ結果を同じ並び順で出力します。書き込みは同一ディレクトリの一時ファイルを検証してから入れ替えます。ソースの追加・削除・内容、設定、ルール、文法の版が変われば結果は `stale` になります。時刻だけで一致は決めません。解析に失敗した場合は、以前の成功結果を最新扱いにしません。
+同じ入力なら、時刻を除いて同じ結果を同じ並び順で出力します。書き込みは同一ディレクトリの一時ファイルを検証してから入れ替えます。出力先の祖先やファイル自体がリンク・ジャンクションの場合は、リンク先を壊さないよう書き込みを拒否します。ソースの追加・削除・内容、設定、ルール、文法の版が変われば結果は `stale` になります。時刻だけで一致は決めません。解析に失敗した場合は失敗を共有の `manifest.json` に記録し、以前の成功結果を最新扱いにしません（`.work/` を消したり別の環境で開いたりしても復活しません）。走査中にソースが追加・変更された場合も成功として封印しません。
 
-`status` は設定がある場合に解析状態（未実施・最新・`stale`・失敗・件数・確認時刻）を表示します。`finish` は `mode: "required"` のとき実ファイルから鮮度を再確認し、結果がない・古い・解析に失敗していれば完了を保留します。`warn` では注意として出します。
+再走査時の変更・削除・移動の照合と再対応候補の提示は、対応表と一緒に扱う次の工程（`inventory check`）の担当です。この工程では候補 ID・出現順・`ambiguous` を記録するところまでを行います。
+
+`status` は設定がある場合に保存済みの解析状態（未実施・最新・`stale`・失敗・`incomplete`・件数・確認時刻）を表示します。通常の `status` はソース全体を読み直しません。`finish` は実ファイルから鮮度を再確認し、`mode: "required"` で結果がない・古い・失敗・`incomplete` なら完了を保留します。`warn` では注意として出し、`off` では判定に使いません（壊れた `manifest.json` も `required` のときだけ完了を止めます）。
 
 ## 終了コードと診断
 
 | 終了コード | 意味 |
 |---|---|
 | `0` | 成功、または警告のみ |
-| `1` | 要求した解析の未達（対象0件、`requiredExtensions` の解析済み0件、対象の構文エラーなど） |
+| `1` | 要求した解析の未達（対象0件、`requiredExtensions` の解析済み0件、構文エラー、未対応構文など）。`mode` によらず、完全解析できなかったものがあれば `1` です。`mode` は `finish` での扱いだけを決めます |
 | `2` | 使い方・設定・依存不足 |
 
 `--json` の標準出力には JSON だけを出します。
@@ -127,7 +131,9 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 | `unsupported-syntax` | 未対応の構文（件数と位置付き） |
 | `alias-not-resolved` | 別名解決の限界 |
 | `syntax-error` / `partial` | 構文エラー。ファイルは完全解析に入らない |
-| `empty-file` | 空ファイル |
+| `empty-file` | 空ファイル（`__init__.py` のような目印。失敗にはせず、必須拡張子の充足にも数えません） |
+| `parse-error` | そのファイルの解析が例外で終わった（他のファイルの走査は続けます） |
+| `http-context-unresolved` | `file_get_contents` の文脈引数が変数経由などで、HTTP 用か確定できない |
 | `invalid-encoding` | 指定した文字コードで読めない |
 | `too-large` | `maxFileBytes` 超過 |
 | `read-error` / `source-changed` | 読み取り失敗、解析中の変更 |
@@ -140,12 +146,14 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 解析は導入先の `migration/.local/analysis/node_modules` のコードを実行するため、`inventory scan` の起動前と `doctor.mjs` で次を検証します。
 
-- `git ls-files migration/.local/analysis/node_modules` が空であること（リポジトリに含まれたコードは実行しません。`.gitignore` は追跡済みファイルには効かないためです）。
+- `git ls-files migration/.local/analysis migration/.work/analysis` が空であること（リポジトリに含まれたコードは実行せず、作業結果も混入させません。`.gitignore` は追跡済みファイルには効かないためです）。未追跡でも、否定パターンなどで実効的に除外されていなければ止めます。
 - `migration/.local/analysis/package-lock.json` がキットの `templates/analysis/package-lock.json` と一致すること。
+- 依存までの祖先と読み込む JS・WASM がリンク・ジャンクションでないこと（追跡検査の見えない場所にある実体を実行しません）。
+- git リポジトリなのに git が使えず検査できない場合は、検査済みとは扱わず止めます（git のないただのフォルダでは診断を出して続けます）。
 
-どちらかが崩れていれば実行せず、復旧コマンド（`git rm -r --cached`、`inventory init` の再実行、`npm.cmd ci`）を表示します。
+どれかが崩れていれば実行せず、復旧コマンド（`git rm -r --cached`、`inventory init` の再実行、`npm.cmd ci`）を表示します。
 
-`migration/analysis/config.json` は人の設定として、`manifest.json` はキットが書く記録として、フックがエージェントの編集を止めます。`mode: "required"` を書き換えて完了条件を無力化することはできません。
+`migration/analysis/config.json` のモードと対象範囲（`mode`・`include`・`exclude`・`requiredExtensions`・上限・文字コードと、`kit.json` の `sourceRoot`・`targetRoot`）は調査承認の対象です。承認後に `required` を緩める、範囲を狭める、設定ファイルを消す、といった変更は調査の再承認が必要になります。案件ルール（`rules`）の追加・調整と解析結果そのものは承認対象に含めません。フック（既定は無効）は補助策で、エージェントによる設定・manifest の編集やフォルダごとの削除を止めます。封印と承認の限界は [SAFEGUARDS.md](SAFEGUARDS.md) と同じです。
 
 ## サンプルでの再現値
 
@@ -189,21 +197,22 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 
 - 版は `1`。規則 ID と候補 ID は全機能で、例の ID は機能内で重複させません。同じシナリオの同じ例を複数の規則で参照できます。候補の消滅・変更・重複や未知の候補 ID は `stale` です。再解析後に人が根拠を読み直します。
 - どの判断にも空でない `reason` と1件以上の候補が必要です。`test` のみ `cases` が必要で、1例以上を指定します。`exclude` は判断者 `decidedBy` も必須で、判断の対象版は候補 ID に結び付きます。`manual`・`change`・`investigate` は未解決として残ります。未知の判断・シナリオ・項目（`verified` など）は設定エラーです。
-- テンプレートでは `inputs` に入力列と値を文字列で指定します。通常シナリオでは省略します。期待文言・金額・回数は Gherkin の「ならば」と「例」だけに書きます。
-- 任意の `observations` には観測先を指定します。`state:cart` は実行後の `stateAfter.tables.cart`、`http:warehouse` と `mail:mail` は受け口別の `outside.calls` と `outside.mails`、`write:POST /complete.php` はブラウザーの `writeCounts` から数えます。HTTP は受け口全体の件数です。送信先パス・本文・金額はステップで検査します。同じテスト版の `stubs.json` に受け口があり、取得に成功した場合だけ空配列や取得済み一覧内のキー省略を0件と数えます。未取得は `not-observed`、取得失敗・不正な JSON 本文・全件集計のない記録打ち切りなどは `incomplete` です。
+- テンプレートでは `inputs` に入力列と値を文字列で指定します。通常シナリオでは省略します。期待文言・金額・回数は Gherkin の「ならば」と「例」だけに書きます。「ならば」だけで参照する結果列は `inputs` に指定できません（期待値で例を選ぶことになるため、設定エラーです）。同じ規則の中で同じ具体例を複数の必須例に数えることもできません（`duplicate-example`）。例の列をどのステップも参照していない場合は、結果ステップが置き換わったものとして `missing-outcome` になります。結果列を明示したい場合は任意の `outcomeColumns`（列名のみ。「ならば」での参照と非空を検証します）が使えます。
+- 任意の `observations` には観測先を指定します。`write:` は書き込みメソッド（`POST`・`PUT` など）だけが対象で、`GET`・`HEAD`・`OPTIONS` は設定エラーです。パスは記録側と同じくパーセントエンコードとクエリの並びを正規化して照合するので、日本語パスもそのまま書けます。`state:cart` は実行後の `stateAfter.tables.cart`、`http:warehouse` と `mail:mail` は受け口別の `outside.calls` と `outside.mails`、`write:POST /complete.php` はブラウザーの `writeCounts` から数えます。HTTP は受け口全体の件数です。送信先パス・本文・金額はステップで検査します。同じテスト版の `stubs.json` に受け口があり、取得に成功した場合だけ空配列や取得済み一覧内のキー省略を0件と数えます。未取得は `not-observed`、取得失敗・不正な JSON 本文・全件集計のない記録打ち切りなどは `incomplete` です。
 
 ```powershell
 node "$kit/scripts/bdd.mjs" inventory check ORD
 node "$kit/scripts/bdd.mjs" inventory check ORD --json
 ```
 
-結果は `migration/.work/analysis/coverage/ORD.json` に再生成します。手で編集しません。設定・封印済み解析結果・全対応表から作る `analysisLock` は `testsLock` と独立しています。解析や対応表だけを変更しても実行記録と業務合意は引き続き使えます。
+結果は `migration/.work/analysis/coverage/ORD.json` に再生成します。手で編集しません。設定・封印済み解析結果・全対応表から作る `analysisLock` は `testsLock` と独立しています。解析や対応表だけを変更しても実行記録と業務合意は引き続き使えます。照合の証拠に使う実行記録は封印付きのものだけです（封印のない記録は、照合が使う項目が封印導入後のものなので、編集された記録として扱います）。旧側の実行記録には、その時点で見ていた解析の版（対象ファイルのダイジェストと候補 ID）が残ります。
 
 | 判定 | 照合担当の次の作業 |
 |---|---|
 | `missing-example` / `ambiguous-example` | 入力に一致する行が0件なら例を追加し、複数なら入力列を追加する |
 | `missing-outcome` | 展開した例の結果ステップがない。検査する結果を書く |
 | `wrong-expectation` | 結果ステップが参照する列の欠落・空欄、または現行版の旧側で検査を実行した結果ステップの失敗。例・実際の表示・ステップ実装を確認する |
+| `old-source-changed` | 旧側の実行後に、その規則の根拠ファイルが変わり、候補も変わった。候補 ID を付け替えても古い旧側の証拠は復活しないので、旧側を再実行する。コメントだけの変更や、候補が変わらない変更では証拠は保たれる |
 | `not-run` → `old-confirmed` → `compared` | 現行版の同じ例で、各結果ステップの検査回数、実行全体の成功、指定した観測を確認する。旧側の次に新側を実行し、比較完了後も `differs` が真なら差の判断が必要 |
 | `code-only` / `new-confirmed` | 旧側なし、`@変更`、`@元で未確認` では例と結果の記載を確認し、新側を実行する。新旧一致には数えない |
 | `manual` | `@手動` でも例と結果の記載を確認する。自動実行・比較の対象外で、必須の自動検証は満たさない |

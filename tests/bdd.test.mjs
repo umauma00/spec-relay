@@ -12,8 +12,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tempDir, write } from './helpers.mjs';
-import { initInventory, scan } from '../scripts/inventory/index.mjs';
+import { copyTree, tempDir, write } from './helpers.mjs';
+import { initInventory, scan, readMappings, analysisConfigDigest } from '../scripts/inventory/index.mjs';
 import { accept, importResolutions, listDecisions, inventoryCheck, init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
@@ -36,7 +36,7 @@ function repo() {
   if (!fs.existsSync(path.join(MODULES, 'playwright-bdd'))) throw new Error('run `npm ci --prefix templates/bdd --ignore-scripts` once first');
   const root = tempDir('spec-relay-bdd-');
   init(root);
-  fs.cpSync(path.join(SHOP, 'target'), root, { recursive: true });
+  copyTree(path.join(SHOP, 'target'), root);
   fs.symlinkSync(MODULES, path.join(root, 'tests', 'bdd', 'node_modules'), 'junction');
   return root;
 }
@@ -62,7 +62,17 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
     pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, checks: passingChecks(s), status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
-  fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios }));
+  const record = { kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios };
+  const manifestFile = path.join(root, 'migration/analysis/manifest.json');
+  if (fs.existsSync(manifestFile)) {
+    if (side === 'old') {
+      const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+      record.analysis = { files: manifest.files, candidateIds: manifest.candidates.map(c => c.id).sort() };
+    }
+    fs.writeFileSync(runFile(root, side, f.id), JSON.stringify(sealRecord(record)));
+  } else {
+    fs.writeFileSync(runFile(root, side, f.id), JSON.stringify(record));
+  }
 }
 
 let clock = Date.parse('2026-12-17T00:00:00Z');
@@ -678,7 +688,7 @@ const RUNTIME_DONE = (kept = {}) => fs.readFileSync(path.join(KIT, 'templates/mi
   .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (_line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
 // The survey and design documents setup copies, filled in for the shop.
 function documents(root) {
-  fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
+  copyTree(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'));
   write(root, 'migration/survey/context-map.md', '# コンテキストの地図\n\n| コンテキスト | 何をするところか | 主なフォルダー・ファイル | 持っているデータ | 使うコンテキスト |\n|---|---|---|---|---|\n| 受注 | 注文を受ける | `old/` | 注文 | |\n');
   write(root, 'migration/survey/inventory.md', '# 入口の一覧\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カートを見る | `old/cart.php` |\n| `/confirm.php` | 画面 | 受注 | 注文を確定する | `old/confirm.php` |\n| `/export.php` | バッチ | 受注 | 注文を書き出す | `old/export.php` |\n');
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
@@ -743,7 +753,7 @@ test('PR06 メソッドだけ大文字化し、指定なしとの重なりは注
 test('the survey is approved only when every entry point is in a feature, and a change after it shows', () => {
   const root = repo();
   // The templates as setup left them: nothing to approve yet.
-  fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
+  copyTree(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'));
   let r = approve(root, 'survey', quietly);
   assert.equal(r.code, 1);
   assert.match(r.problems.join('\n'), /migration\/plan\.md is still the kit's template/);
@@ -2009,7 +2019,7 @@ test('bdd.mjs CLI dispatches init, review, gaps, agree, check, compare and rejec
 test('review page marks slots containing apostrophes and runtimeUntouched returns strict booleans', () => {
   const root = repo();
   assert.strictEqual(runtimeUntouched(root), false);
-  fs.cpSync(path.join(KIT, 'templates/migration/survey/runtime.md'), path.join(root, 'migration/survey/runtime.md'));
+  copyTree(path.join(KIT, 'templates/migration/survey/runtime.md'), path.join(root, 'migration/survey/runtime.md'));
   assert.strictEqual(runtimeUntouched(root), true);
   edit(root, '送料は <送料> と表示される', "送料は <customer's送料> と表示される");
   const draft = renderReview(root, 'ORD', { draft: true, out: 'slot.html' });
@@ -2598,19 +2608,33 @@ test('PR03 Canvas の合意保留と封印不一致の表示', async () => {
 });
 
 const grammar = 'node_modules/@vscode/tree-sitter-wasm';
-const withInventory = { skip: !fs.existsSync(path.join(KIT, grammar)) && 'install the kit devDependency @vscode/tree-sitter-wasm' };
+// Root devDependency locally; the CI inventory job installs templates/analysis.
+const grammarDir = [path.join(KIT, grammar), path.join(KIT, 'templates/analysis', grammar)]
+  .find(dir => fs.existsSync(dir));
+if (process.env.SPEC_RELAY_REQUIRE_INVENTORY === '1' && !grammarDir) {
+  throw new Error('SPEC_RELAY_REQUIRE_INVENTORY=1 but @vscode/tree-sitter-wasm is not installed');
+}
+const withInventory = { skip: !grammarDir && 'install the kit devDependency @vscode/tree-sitter-wasm' };
 const mappingFile = 'migration/analysis/features/ORD.json';
 const inventoryConfig = 'migration/analysis/config.json';
 async function mappedOrder(root = repo()) {
-  fs.cpSync(path.join(SHOP, 'old'), path.join(root, 'old'), { recursive: true });
+  copyTree(path.join(SHOP, 'old'), path.join(root, 'old'));
   initInventory(root);
-  fs.cpSync(path.join(KIT, grammar), path.join(root, 'migration/.local/analysis', grammar), { recursive: true });
+  copyTree(grammarDir, path.join(root, 'migration/.local/analysis', grammar));
   const configure = (mode, options = {}) => write(root, inventoryConfig, JSON.stringify({
     version: 1, mode, include: ['old'], requiredExtensions: ['.php'], ...options,
     rules: [{ id: 'warehouse', language: 'php', callee: 'tell_warehouse', category: 'warehouse.request' }],
   }));
   configure('required');
   const { candidates } = await scan(root);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'migration/analysis/manifest.json'), 'utf8'));
+  for (const side of ['old', 'new']) {
+    const file = runFile(root, side, 'ORD');
+    if (!fs.existsSync(file)) continue;
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (side === 'old') record.analysis = { files: manifest.files, candidateIds: manifest.candidates.map(c => c.id).sort() };
+    fs.writeFileSync(file, JSON.stringify(sealRecord(record)));
+  }
   const holiday = candidates.find(c => c.scope === 'delivery_note');
   const rule = {
     ruleId: 'ORD.HOLIDAY', decision: 'test', reason: '年始の配送案内', candidateIds: [holiday.id],
@@ -2744,6 +2768,10 @@ test('PR08 モードと合意・手動・旧側なし', withInventory, async () 
   const lock = testsLock(root, ord(root));
   const before = report();
   assert.equal(before.counts.compared, 4);
+  // The analysis scope is part of the survey approval: adding it after the
+  // approval asks the person to approve again before finish can pass.
+  assert.equal(finish(root).code, 1);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(finish(root).code, 0);
   rule.reason += 'を確認';
   save();
@@ -2756,6 +2784,7 @@ test('PR08 モードと合意・手動・旧側なし', withInventory, async () 
   for (const mode of ['required', 'warn', 'off']) {
     configure(mode);
     await scan(root);
+    assert.equal(approve(root, 'survey', quietly).code, 0);
     const required = mode === 'required';
     for (const r of [gaps(root, ord(root)), status(root)]) {
       assert.equal(r.inventory.findings.some(i => i.code === 'missing-example'), mode !== 'off');
@@ -2818,6 +2847,7 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   }
   configure('required', { highRiskCandidateIds: rule.candidateIds });
   await scan(root);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
   const excluded = { ...rule, decision: 'exclude', cases: undefined, reason: '別機能で扱う' };
   save([excluded]);
   assert.equal(report().code, 2);
@@ -2832,6 +2862,10 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   fs.unlinkSync(path.join(root, inventoryConfig));
   assert.equal(status(root).inventory.previousScope.mode, 'required');
   assert.equal(report().mode, 'off');
+  // Deleting the approved required settings does not finish quietly: the
+  // person approves the survey again, now without analysis.
+  assert.equal(finish(root).code, 1);
+  assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(finish(root).code, 0);
 });
 
@@ -3164,4 +3198,70 @@ test('記録の索引は全体と機能別の問題の順序、封印数、旧�
   assert.equal(recordState(root, null, true, context).problems[0], 'migration/analysis/manifest.json has no seal: rerun bdd.mjs inventory scan');
   write(root, 'migration/runs/old/A/a.jpg', 'ok');
   assert.deepEqual(recordState(root, 'A', true, createProjectContext(root)).problems, [invalid]);
+});
+
+test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {
+  const { root, report, rule, save, codes } = await mappedOrder();
+  fakeRun(root, 'old', { run: 'old' });
+  fakeRun(root, 'new', { run: 'new' });
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // Selecting examples by the outcome column is rejected outright.
+  save([{ ...rule, cases: rule.cases.map(c => ({ ...c, inputs: { 案内: 'お届けは3日後です' } })) }]);
+  assert.equal(report().code, 2);
+  // The same example twice in one rule counts once, not twice.
+  save([{ ...rule, cases: [rule.cases[0], { ...rule.cases[0], caseId: 'dup' }] }]);
+  assert.equal(codes()[1], 'duplicate-example');
+  assert.equal(report().counts.compared, 1);
+  save();
+  // Replacing the outcome step so the column is unused is missing-outcome.
+  edit(root, 'ならば 「<案内>」と表示される', 'ならば 案内が表示される');
+  assert.equal(codes()[0], 'missing-outcome');
+  edit(root, 'ならば 案内が表示される', 'ならば 「<案内>」と表示される');
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // A seal-less run record is not coverage evidence.
+  const file = runFile(root, 'old', 'ORD');
+  const sealed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const { sealed: _drop, ...unsealed } = sealed;
+  fs.writeFileSync(file, JSON.stringify(unsealed));
+  assert.deepEqual(codes(), Array(4).fill('not-run'));
+  fs.writeFileSync(file, JSON.stringify(sealed));
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // Changing the operator and re-mapping to the new candidate id does not
+  // revive the old run: the source it saw is gone.
+  const lib = path.join(root, 'old/lib.php');
+  const original = fs.readFileSync(lib, 'utf8');
+  fs.writeFileSync(lib, original.replace("$md <= '0103'", "$md < '0103'"));
+  const { candidates } = await scan(root);
+  const moved = candidates.find(c => c.scope === 'delivery_note');
+  save([{ ...rule, candidateIds: [moved.id] }]);
+  assert.deepEqual(codes(), Array(4).fill('old-source-changed'));
+  // A comment-only change keeps the candidate, and the evidence with it.
+  fs.writeFileSync(lib, original.replace("$md <= '0103'", "$md /* end */<='0103'"));
+  await scan(root);
+  save();
+  assert.deepEqual(codes(), Array(4).fill('compared'));
+  // write:GET is a configuration error, not a silent zero.
+  save([{ ...rule, cases: [{ ...rule.cases[0], observations: ['write:GET /complete.php'] }] }]);
+  assert.equal(report().code, 2);
+  save();
+});
+
+test('PR08 承認ダイジェスト互換と壊れた設定のモード', withInventory, async () => {
+  const { root, configure } = await mappedOrder();
+  configure('required');
+  const plain = analysisConfigDigest(root);
+  configure('required', { highRiskCandidateIds: [], requiredRuleIds: [] });
+  assert.equal(analysisConfigDigest(root), plain);
+  configure('required', { requiredRuleIds: ['ORD.HOLIDAY'] });
+  assert.notEqual(analysisConfigDigest(root), plain);
+  configure('warn', { requiredExtensions: 'broken' });
+  assert.equal(status(root).inventory.mode, 'warn');
+  configure('off', { requiredExtensions: 'broken' });
+  assert.equal(status(root).inventory.mode, 'off');
+});
+
+test('PR08 対応表の予約名と衝突', withInventory, async () => {
+  const { root } = await mappedOrder();
+  write(root, 'migration/analysis/features/NUL.json', JSON.stringify({ version: 1, feature: 'NUL', rules: [] }));
+  assert.throws(() => readMappings(root, [{ id: 'NUL' }, { id: 'ORD' }]), /Invalid or duplicate/);
 });
