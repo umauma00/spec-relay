@@ -42,18 +42,18 @@ export const EDIT_TOOLS = ['edit', 'create', 'str_replace_editor', 'apply_patch'
 const PATH_KEYS = ['path', 'file_path', 'filePath', 'new_path', 'newPath', 'old_path', 'oldPath'];
 const FOLD = process.platform === 'win32' || process.platform === 'darwin';
 // What the kit's scripts write, as a shell command could name it.
-const RECORDS = String.raw`migration[\\/]+(?:kit\.json|analysis[\\/]+(?:(?:config|manifest)\.json|features(?:[\\/]|\b))|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
+const RECORDS = String.raw`migration[\\/]+(?:kit\.json|analysis(?:[\\/]+(?:(?:config|manifest)\.json|features(?:[\\/]|\b))|(?:[\\/]|\b))|approvals\.json|runs(?:[\\/]|\b)|review(?:[\\/]|\b))`;
 // Running questions are edited by the orchestrator (never subagents).
 const QUESTIONS_FILES = String.raw`migration[\\/]+questions\.(?:json|md)(?![\w.-])`;
 const WRITE_VERBS = '(?:set-content|add-content|out-file|clear-content|new-item|ni|copy-item|cp|copy|move-item|mv|move|rename-item|ren|remove-item|rm|del|erase|tee|tee-object|truncate|dd|sed|perl)';
-const writePatternsFor = (target) => [
+const writePatternsFor = (rawTarget) => { const target = `(?:${rawTarget})`; return [
   new RegExp(String.raw`(?:^|[\s;&|(])${WRITE_VERBS}\b[^;|&]*${target}`, 'i'),
   new RegExp(String.raw`>>?\s*["']?[^\s;|&]*${target}`, 'i'),
   new RegExp(String.raw`\[(?:system\.)?io\.file\]::\w+\([^)]*${target}`, 'i'),
   new RegExp(String.raw`(?:^|[\s;&|(])(?:node|python3?|py|perl|ruby|php)(?:\.exe)?\b[^;|&]*\s-(?:e|p|c|r)\b[^;|&]*${target}`, 'i'),
   // git can put back an older record too.
   new RegExp(String.raw`(?:^|[\s;&|(])git(?:\.exe)?\s+(?:checkout|restore|reset|mv|rm|apply|stash)\b[^;|&]*${target}`, 'i'),
-];
+]; };
 const RECORD_WRITES = writePatternsFor(RECORDS);
 const QUESTION_WRITES = writePatternsFor(QUESTIONS_FILES);
 export const writesRecord = (command) => RECORD_WRITES.some((pattern) => pattern.test(command));
@@ -170,6 +170,18 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
       const root = findRoot(dir);
       if (!root || !enforced(root)) continue;
       if (writesRecord(command)) return 'only the person changes analysis settings and decisions. migration/kit.json, the analysis manifest, approvals.json, runs/ and review/ are written only by the kit\'s scripts (setup.mjs and bdd.mjs); run the script instead';
+      // cd migration/analysis; rm config.json names no migration/ path.
+      // The same write spelled from migration/ or from inside features/
+      // is the same write.
+      const relDir = fold(relTo(root, dir));
+      const relativeTargets = relDir === 'migration'
+        ? String.raw`analysis(?:[\\/]+(?:(?:config|manifest)\.json|features(?:[\\/]|\b))|(?:[\\/]|\b))`
+        : relDir === 'migration/analysis'
+          ? String.raw`(?:config|manifest)\.json|features(?:[\\/]|\b)|\.\.?\b`
+          : under(relDir, 'migration/analysis/features') ? String.raw`\S+` : null;
+      if (relativeTargets && writePatternsFor(relativeTargets).some((pattern) => pattern.test(command))) {
+        return 'analysis settings, decisions and manifest are written only by the person and bdd.mjs inventory scan; run the script instead';
+      }
       if (subagent && writesQuestions(command)) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
       if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, resolution, decision, accept, agree and reopen: they record the person\'s decisions';
     }

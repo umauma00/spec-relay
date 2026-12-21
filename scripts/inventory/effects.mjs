@@ -9,21 +9,36 @@ const apis = {
   ruby: { 'File.write': 'file.write', 'Net::HTTP.post': 'http.request', send_mail: 'mail.send' },
 };
 
+// PHP function and method names are case-insensitive, and a project rule may
+// write a method call with '.', '->' or '?->'; compare those forms as one.
+const phpKey = (name) => name.toLowerCase().replaceAll('?->', '.').replaceAll('->', '.');
+
 function httpContext(args) {
-  const [url, , context] = args?.namedChildren.filter((n) => !n.type.includes('comment')) ?? [];
+  const [url, , context] = args?.namedChildren.filter((n) => !n.isExtra && !n.type.includes('comment')) ?? [];
   if (/^['"]https?:\/\//i.test(url?.text)) return true;
   const call = context?.firstNamedChild;
-  return call?.type === 'function_call_expression' && call.childForFieldName('function')?.text === 'stream_context_create' &&
+  return call?.type === 'function_call_expression' && call.childForFieldName('function')?.text.toLowerCase() === 'stream_context_create' &&
     call.descendantsOfType('array_element_initializer').some((entry) => /^['"]http['"]\s*=>/i.test(entry.text));
 }
 
+// file_get_contents with a context argument we cannot resolve inline (a
+// variable, a helper call): the HTTP use may be real, so say so instead of
+// silently counting nothing.
+export function httpContextUnresolved(language, callee, args) {
+  if (language !== 'php' || phpKey(callee) !== 'file_get_contents') return false;
+  const list = args?.namedChildren.filter((n) => !n.isExtra && !n.type.includes('comment')) ?? [];
+  return list.length >= 3 && !httpContext(args);
+}
+
 export function classify(language, callee, args, rules) {
-  const rule = rules.find((r) => r.language === language && r.callee === callee);
+  const rule = rules.find((r) => r.language === language &&
+    (language === 'php' ? phpKey(r.callee) === phpKey(callee) : r.callee === callee));
   if (rule) return { category: rule.category, basis: 'project-rule', confidence: 'high', ruleId: rule.id };
-  const name = callee.replaceAll('?.', '.');
-  const api = language === 'csharp' && /\.SaveChanges(Async)?$/.test(name) ? name.split('.').at(-1) : name;
+  const name = callee.replaceAll('?.', '.').replaceAll('?->', '.').replaceAll('->', '.');
+  const api = language === 'csharp' && /\.SaveChanges(Async)?$/.test(name) ? name.split('.').at(-1)
+    : language === 'php' ? name.toLowerCase() : name;
   if (Object.hasOwn(apis[language], api)) return { category: apis[language][api], basis: 'api-name', confidence: 'high' };
-  if (language === 'php' && name === 'file_get_contents' && httpContext(args)) {
+  if (language === 'php' && api === 'file_get_contents' && httpContext(args)) {
     return { category: 'http.request', basis: 'http-context', confidence: 'medium' };
   }
   if (/(?:repository|repo)\.save$/i.test(name)) return { category: 'db.write', basis: 'method-name', confidence: 'medium' };

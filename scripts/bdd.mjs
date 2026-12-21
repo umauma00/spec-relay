@@ -109,7 +109,7 @@
 //
 // Exits 0 when the command succeeded, 1 when it ran and the answer is no
 // (a failed scenario, an agreement not reached), 2 on bad usage.
-import { analysisSummary, ensureIgnore, readMappings, replaceJson } from './inventory/index.mjs';
+import { analysisConfigDigest, analysisSummary, ensureIgnore, readMappings, replaceJson } from './inventory/index.mjs';
 import { evaluateInventory } from './inventory/coverage.mjs';
 import { evaluateFeature } from './bdd-state.mjs';
 import { appendDecisions, decisionState, validTime, findingFor } from './bdd-decisions.mjs';
@@ -376,8 +376,12 @@ function assignments(root, plan) {
 // scenario hash, example key, open files and completeness of the comparison.
 function inventoryEvidence(root, f, none) {
   const { lock, oldRun, newRun, records, open } = featureInput(root, f);
+  // Coverage evidence must be a sealed record: the fields it relies on
+  // (execution, exampleKey) only exist in records written after seals, so a
+  // seal-less record here was edited, not inherited.
   const valid = (run, side) => run?.side === side && run.feature === f.id && run.run &&
     run.kind === 'spec-relay-bdd-run' && run.lock === lock.hash && !lock.problems.length &&
+    recordSeal(run) === 'sealed' &&
     !records.some(p => p.startsWith(`${RUNS_DIR}/${side}/`)) ? run : null;
   const old = none ? null : valid(oldRun, 'old');
   const nw = newRun?.execution?.status === 'passed' ? valid(newRun, 'new') : null;
@@ -393,7 +397,7 @@ function inventoryEvidence(root, f, none) {
   // /end emits sparse calls and mails maps. Only receivers included in this
   // run's locked stubs.json can have a known zero when their key is absent.
   const receivers = new Set(readOutside(root).deps.map(d => `${d.kind}:${d.name}`));
-  return { ...f, examples, receivers, runs: { old: old?.run, new: nw?.run } };
+  return { ...f, examples, receivers, oldAnalysis: old?.analysis ?? null, runs: { old: old?.run, new: nw?.run } };
 }
 
 function inventoryText(i) {
@@ -402,9 +406,9 @@ function inventoryText(i) {
     ...Object.values(i.inputs ?? {}), sources && `根拠 ${sources}`, i.nextAction && `次の操作 ${i.nextAction}`].filter(Boolean).join(' ');
 }
 
-function inventoryReport(root, features, id) {
+function inventoryReport(root, features, id, { recheck = true, phase = 'new' } = {}) {
   const context = {};
-  const analysis = analysisSummary(root, context);
+  const analysis = analysisSummary(root, { recheck, context });
   const mode = analysis?.mode ?? 'off';
   const findings = [];
   const problems = [];
@@ -426,7 +430,8 @@ function inventoryReport(root, features, id) {
     code: 'unsupported-syntax', blocking: false, reason: `未対応の構文 ${analysis.counts.unsupported}件`, nextAction: 'scan.json の位置を確認',
   });
   if (!config) {
-    problems.push(inventoryText(findings[0]));
+    (mode === 'required' ? problems : notices).push(inventoryText(findings[0]));
+    report.counts = { required: 0, written: 0, missing: 0, unclassified: null, highRisk: null, unevaluated: null, compared: 0 };
     return { analysis, report };
   }
   try {
@@ -437,21 +442,29 @@ function inventoryReport(root, features, id) {
     const none = oldSystem(root) === 'none';
     const evidence = features.map(f => mappings.some(m => m.feature === f.id) ? inventoryEvidence(root, f, none) : f);
     report.runs = Object.fromEntries(evidence.filter(f => f.runs && (!id || id === f.id)).map(f => [f.id, f.runs]));
-    const all = evaluateInventory({ mappings, features: evidence, candidates: manifest?.candidates ?? [], highRiskCandidateIds, requiredRuleIds, none });
+    const all = evaluateInventory({ mappings, features: evidence, candidates: manifest?.candidates ?? [], highRiskCandidateIds, requiredRuleIds, none, phase, mode, manifestFiles: manifest?.files ?? {} });
     findings.push(...all.filter(i => !id || !i.feature || i.feature === id));
   } catch (error) {
     findings.push({ code: 'invalid-mapping', reason: error.message, nextAction: '設定と対応表を確認' });
     report.code = 2;
+    // The candidate pool does not vanish because the mapping is broken:
+    // count it as unclassified instead of reporting a clean zero.
+    const pool = manifest?.candidates ?? null;
+    report.unclassifiedPool = pool && {
+      unclassified: pool.length,
+      highRisk: pool.filter(c => (config.highRiskCandidateIds ?? []).includes(c.id)).length,
+    };
   }
   const cases = findings.filter(i => i.caseId);
   const written = cases.filter(i => i.exampleKey).length;
   report.counts = {
     required: cases.length, written, missing: cases.length - written,
-    unclassified: findings.filter(i => i.code === 'unclassified').length,
-    highRisk: findings.filter(i => i.code === 'unclassified' && i.blocking).length,
-    unevaluated: findings.filter(i => i.code === 'unclassified' && !i.blocking).length,
+    unclassified: report.unclassifiedPool?.unclassified ?? findings.filter(i => i.code === 'unclassified').length,
+    highRisk: report.unclassifiedPool?.highRisk ?? findings.filter(i => i.code === 'unclassified' && i.blocking).length,
     compared: cases.filter(i => i.code === 'compared').length,
   };
+  report.counts.unevaluated = report.counts.unclassified - report.counts.highRisk;
+  delete report.unclassifiedPool;
   notices.push(`inventory: 必要な例 ${cases.length}件 記載済み ${written}件 不足 ${cases.length - written}件 未分類 ${report.counts.unclassified}件（高リスク ${report.counts.highRisk}件、リスク未評価 ${report.counts.unevaluated}件）`);
   for (const i of findings) {
     if (i.blocking === false && !i.nextAction) continue;
@@ -466,13 +479,13 @@ export function inventoryCheck(root, id) {
   if (problems.length) throw new Error(problems.join('\n'));
   if (reservedName(id) || !features.some(f => f.id === id)) throw new Error(`Invalid inventory feature: ${id}`);
   const { report } = inventoryReport(root, features, id);
-  replaceJson(path.join(root, 'migration/.work/analysis/coverage', `${safeName(id)}.json`), report);
+  replaceJson(root, `migration/.work/analysis/coverage/${safeName(id)}.json`, report);
   return report;
 }
 
 export function gaps(root, feature) {
   const configured = fs.existsSync(path.join(root, 'migration/analysis/config.json'));
-  const { report } = inventoryReport(root, configured ? readFeatures(root).features : [], feature.id);
+  const { report } = inventoryReport(root, configured ? readFeatures(root).features : [], feature.id, { phase: 'old' });
   const plan = readPlan(root);
   const ownership = assignments(root, plan);
   const g = featureGaps(root, feature, plan, { phase: 'old' });
@@ -540,7 +553,7 @@ function evaluateProject(root, options) {
   const previous = readJson(path.join(root, FINISH_RECORD));
   const saved = recordSeal(previous) === 'sealed' ? previous : null;
   const nw = options ? options.new ?? [] : saved?.newPaths ?? [];
-  const { st, features, checks, declaration, runVersions, newRuns } = projectStatus(root, options, saved);
+  const { st, features, checks, declaration, runVersions, newRuns } = projectStatus(root, options, saved, { recheckAnalysis: options !== undefined });
   const problems = [];
   const reasons = [];
   const plan = readPlan(root);
@@ -631,7 +644,12 @@ function evaluateProject(root, options) {
   const summary = { automaticDone, manualPending, accepted, acceptance, buildId };
   const acceptedDifferences = Object.fromEntries(rows.filter(r => r.differences.some(d => d.approved))
     .map(r => [r.f.id, r.differences.filter(d => d.approved).map(d => d.differenceId)]));
+  // A failed finish must not erase the last successful required scope:
+  // the scope-change notice compares against it next time.
+  const lastRequiredScope = st.inventory.scope?.mode === 'required' && ok ? st.inventory.scope
+    : saved?.lastRequiredScope ?? (saved?.ok && saved?.inventoryScope?.mode === 'required' ? saved.inventoryScope : undefined);
   const record = { kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope,
+    ...(lastRequiredScope ? { lastRequiredScope } : {}),
     analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems: [...new Set(problems)],
     ...summary, version, declaration, runVersions, newPaths: nw, acceptedDifferences, legacyAcceptedDifferences: legacy };
   return { st, features, rows, ddlResult, signIns, reasons, notices, summary, record };
@@ -1215,12 +1233,18 @@ export function crossCuttingProblems(root) {
   const missing = kept.filter((r) => !plan.get(r.key));
   return missing.length ? [`migration/design.md 「横断的な動き」 does not say how the new system keeps: ${missing.map((r) => `「${r.item}」`).join(', ')} (one row each, its 項目 as in survey/runtime.md, 新しいシステムでの再現 filled in; the old behaviour is kept unless the person decided otherwise)`] : [];
 }
+const ANALYSIS_CONFIG = 'migration/analysis/config.json';
 const STEP_FILES = {
-  survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
+  // The analysis mode and scope are part of what the survey approval covers
+  // (not the project rules, not the raw results): relaxing required or
+  // narrowing the scope afterwards asks for a fresh approval.
+  survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })(),
+    ...(fs.existsSync(path.join(root, ANALYSIS_CONFIG)) ? [ANALYSIS_CONFIG] : [])],
   design: () => ['migration/design.md'],
 };
 // plan.md counts by its 機能 table only: decisions written below it later do not unsettle the approval.
 const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
+  if (rel === ANALYSIS_CONFIG) return [rel, analysisConfigDigest(root)];
   const t = readFile(root, rel);
   if (t === null) return [rel, null];
   return [rel, sha(rel === PLAN ? JSON.stringify(tableRows(t, /機能|features/i)) : t)];
@@ -1354,7 +1378,7 @@ export function approvalState(root, step) {
   if (!a || typeof a !== 'object' || Array.isArray(a) || !a.files || typeof a.files !== 'object' || Array.isArray(a.files)) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
   // A file a later kit's setup added, still its template (runtime.md after 0.99.0), changes nothing that was approved.
-  const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
+  const added = (rel) => !(rel in a.files) && rel !== ANALYSIS_CONFIG && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
   return { approved: true, at: a.at, changed: lockChanges(a.files, now).filter((rel) => !added(rel)) };
 }
 
@@ -1392,7 +1416,7 @@ export function reopen(root, id, { out = console.log } = {}) {
 }
 
 // Where each feature stands and what comes next.
-function projectStatus(root, options, saved) {
+function projectStatus(root, options, saved, { recheckAnalysis = false } = {}) {
   const lib = gherkinLib(root);
   const { features, problems } = lib.problem ? { features: [], problems: [] } : readFeatures(root, lib);
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
@@ -1401,9 +1425,11 @@ function projectStatus(root, options, saved) {
   // The records as they are on disk: one changed after the kit wrote it is a
   // problem here and everywhere it would decide; one from before seals is
   // named in `records.legacy` and accepted as it is.
-  const { analysis, report: inventory } = inventoryReport(root, features);
+  const { analysis, report: inventory } = inventoryReport(root, features, undefined, { recheck: recheckAnalysis });
   problems.push(...inventory.problems);
-  const records = recordState(root, null, false);
+  // A broken analysis manifest blocks only a required analysis; warn reports
+  // it as a notice through finish, off and no config ignore it.
+  const records = recordState(root, null, analysis?.mode === 'required');
   problems.push(...records.problems);
   const plan = readPlan(root);
   const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
@@ -1442,9 +1468,10 @@ function projectStatus(root, options, saved) {
     ...features.filter((f) => !plan.some((p) => safeName(p.id).toLowerCase() === safeName(f.id).toLowerCase())).map((f) => row(f, null)),
   ];
   const fin = saved;
-  if (fin?.inventoryScope?.mode === 'required' && JSON.stringify(fin.inventoryScope) !== JSON.stringify(inventory.scope)) {
+  const lastRequired = fin?.lastRequiredScope ?? (fin?.ok ? fin?.inventoryScope : null);
+  if (lastRequired?.mode === 'required' && JSON.stringify(lastRequired) !== JSON.stringify(inventory.scope)) {
     inventory.notices.push('inventory: 前回の required の範囲が変更されました。変更理由を人が記録してください');
-    inventory.previousScope = fin.inventoryScope;
+    inventory.previousScope = lastRequired;
   }
   let next = null;
   if (!steps.survey.approved) next = 'survey: fill in migration/survey/ and migration/plan.md, ask the person the questions of survey/hearing.md 「調査のあとの質問」 at once, then the person reviews them (bdd.mjs approve survey)';
@@ -1482,7 +1509,7 @@ function projectStatus(root, options, saved) {
   if (pending && (finishedBefore || pendingRow.agreed === 'changed since' || pendingRow.agreed === 'seal broken')) next = pending.reason;
   else if (next?.startsWith('finished:') && analysis?.mode === 'required' && analysis.state !== 'current') next = 'inventory scan';
   else if (inventory.problems.length && /^finish(ed)?:/.test(next)) next = inventory.findings.find(i => i.blocking !== false)?.nextAction;
-  else if (next?.startsWith('finished:') && inventory.mode === 'required' && fin.analysisLock !== inventory.analysisLock) next = 'bdd.mjs finish';
+  else if (next?.startsWith('finished:') && inventory.mode !== 'off' && fin.analysisLock && fin.analysisLock !== inventory.analysisLock) next = 'bdd.mjs finish';
   else if (next?.startsWith('finished:') && (waiting.questions.length || problems.length)) next = waiting.questions.length ? 'answer questions' : 'check records';
   const st = { inventory, ...(analysis ? { analysis } : {}), oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
   return { st, features, checks, declaration, runVersions, newRuns };

@@ -201,4 +201,17 @@ test('agents cannot edit the inventory settings, decisions or sealed manifest', 
     assert.ok(edit(dir, file));
     assert.ok(shell(dir, `Set-Content ${file} x`));
   }
+  // Deleting the whole folder, or cd-ing into it first, is the same write.
+  assert.ok(shell(dir, 'Remove-Item -Recurse migration/analysis'));
+  assert.ok(shell(dir, 'rm -rf migration/analysis'));
+  assert.ok(shell(dir, 'cd migration/analysis; rm config.json'));
+  assert.ok(shell(dir, 'Set-Location migration/analysis; Set-Content manifest.json x'));
+  // The same write spelled from migration/ or from inside features/.
+  assert.ok(shell(dir, 'cd migration; rm analysis/config.json'));
+  assert.ok(shell(dir, 'cd migration; Set-Content analysis/features/ORD.json x'));
+  assert.ok(shell(dir, 'cd migration/analysis/features; rm ORD.json'));
+  assert.ok(shell(dir, 'cd migration/analysis/features; Set-Content ORD.json x'));
+  // Reading them is not a write.
+  assert.equal(shell(dir, 'cd migration/analysis; Get-Content config.json'), null);
+  assert.equal(shell(dir, 'cd migration; Get-Content analysis/config.json'), null);
 });
