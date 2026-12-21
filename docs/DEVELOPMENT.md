@@ -58,7 +58,7 @@ npm run typecheck         # tsc --noEmit。// @ts-check を付けたファイル
 ```
 
 - PHP と Playwright で本当に通す試験（見本の店を元と新で動かし、レビューの HTML をブラウザーで答える）は、`SPEC_RELAY_E2E_REAL=1` のときだけ動きます（Windows は Edge、ほかは `SPEC_RELAY_E2E_CHANNEL=chrome`）。CI では Windows と Ubuntu で実行しています。
-- CI は lint と型チェック（Ubuntu）、Windows と Ubuntu の Node.js 22.1.0・22・24・26 で `npm test` を実行し、Node.js 16 で doctor が古い版を説明できることも確かめます。本当に通す試験は、Node.js 22 と、新しく入れる人が `winget install OpenJS.NodeJS.LTS` で入る LTS（今は 26）で動かします。
+- CI は lint と型チェック（Ubuntu）、Windows と Ubuntu の Node.js 22.1.0・22・24・26 で `npm test` を実行し、Node.js 16 で doctor が古い版を説明できることも確かめます。静的解析のテストは専用ジョブ（Windows と Ubuntu、Node.js 22・26）で、`templates/analysis` の固定依存を `npm ci` してから `SPEC_RELAY_REQUIRE_INVENTORY=1` で実行します（WASM がなければスキップではなく失敗）。通常の `npm test` ジョブは解析依存なしのままにし、解析なしでもキットが動くことを確かめ続けます。本当に通す試験は、Node.js 22 と、新しく入れる人が `winget install OpenJS.NodeJS.LTS` で入る LTS（今は 26）で動かします。
 
 ## 版を上げるとき
 

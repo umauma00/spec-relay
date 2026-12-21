@@ -7,11 +7,11 @@ import { stepKinds } from '../bdd-trail.mjs';
  * @typedef {{line:number,exampleKey:string,values:Record<string,string>|null,steps:{text:string}[]}} Example
  * @typedef {{id:string,name:string,hash:string,tags:string[],outline:boolean,pickles:Example[],steps:Step[],background:Step[]}} Scenario
  * @typedef {{kind:string,text:string}} Step
- * @typedef {{caseId:string,scenario:string,inputs?:Record<string,string>,observations?:string[]}} Case
+ * @typedef {{caseId:string,scenario:string,inputs?:Record<string,string>,observations?:string[],outcomeColumns?:string[]}} Case
  * @typedef {{ruleId:string,decision:string,candidateIds:string[],reason:string,decidedBy?:string,cases?:Case[]}} Rule
  * @typedef {{feature:string,version:number,rules:Rule[]}} Mapping
  * @typedef {{old?:any,oldFailure?:any,new?:any,compared:boolean,differs:boolean}} Comparison
- * @typedef {{id:string,scenarios:Scenario[],examples:Map<string,Comparison>,receivers:Set<string>,runs:Record<string,string>}} Feature
+ * @typedef {{id:string,scenarios:Scenario[],examples:Map<string,Comparison>,receivers:Set<string>,runs:Record<string,string>,oldAnalysis?:{files?:Record<string,string>,candidateIds?:string[]}|null}} Feature
  * @typedef {{code:string,reason:string,nextAction:string,feature?:string,ruleId?:string,caseId?:string,scenario?:string,
  *   inputs?:Record<string,string>,exampleKey?:string,sources?:Candidate[],blocking?:boolean,counts?:Record<string,number>,differs?:boolean}} Finding
  */
@@ -25,6 +25,29 @@ function claim(seen, id) {
   if (!text(id) || seen.has(id)) return false;
   seen.add(id);
   return true;
+}
+
+const stepText = (/** @type {any} */ st) => [st.text, st.docString ?? '', ...(st.table ?? []).flat()].join('\n');
+/** @param {Scenario} s @param {string} column @param {boolean} outcomeOnly */
+const referencedIn = (s, column, outcomeOnly) => [...s.background, ...s.steps]
+  .some(st => (outcomeOnly ? st.kind === 'Outcome' : st.kind !== 'Outcome') && stepText(st).includes(`<${column}>`));
+// A column only the outcome steps use is an expectation, not an input:
+// selecting examples by it would let the expected answer pick its own row.
+/** @param {Scenario} s @param {string} column */
+const outcomeOnly = (s, column) => referencedIn(s, column, true) && !referencedIn(s, column, false);
+
+// Recorded write paths are percent-encoded and query-sorted (support.mjs);
+// normalize the selector the same way so a Japanese path still matches.
+/** @param {string} name */
+function normalizeWrite(name) {
+  const cut = name.indexOf('?');
+  const rawPath = cut < 0 ? name : name.slice(0, cut);
+  let pathname = rawPath;
+  try { pathname = new URL(rawPath, 'http://inventory.invalid').pathname; } catch { /* keep as written */ }
+  if (cut < 0) return pathname;
+  const query = new URLSearchParams(name.slice(cut + 1));
+  query.sort();
+  return query.size ? `${pathname}?${query}` : pathname;
 }
 
 // Only selectors belong here. In particular, reject verified and hand-written results.
@@ -48,13 +71,18 @@ function validate(mappings, features) {
       }
       if (!Array.isArray(r.cases) || !r.cases.length) throw fail('cases');
       for (const c of r.cases) {
-        if (!shape(c, ['caseId', 'scenario', 'inputs', 'observations']) || !claim(cases, c.caseId)) throw fail('caseId/fields');
+        if (!shape(c, ['caseId', 'scenario', 'inputs', 'observations', 'outcomeColumns']) || !claim(cases, c.caseId)) throw fail('caseId/fields');
         const s = f.scenarios.find(s => s.id === c.scenario);
         if (!s) throw fail('scenario');
         if (s.outline ? !c.inputs || typeof c.inputs !== 'object' || Array.isArray(c.inputs) || !Object.keys(c.inputs).length ||
-          !Object.entries(c.inputs).every(([k, v]) => text(k) && typeof v === 'string' && s.pickles.some(p => p.values && Object.hasOwn(p.values, k))) : c.inputs !== undefined) throw fail('inputs');
+          !Object.entries(c.inputs).every(([k, v]) => text(k) && typeof v === 'string' && !outcomeOnly(s, k) &&
+            s.pickles.some(p => p.values && Object.hasOwn(p.values, k))) : c.inputs !== undefined) throw fail('inputs');
+        if (c.outcomeColumns !== undefined && (!Array.isArray(c.outcomeColumns) || !c.outcomeColumns.length ||
+          new Set(c.outcomeColumns).size !== c.outcomeColumns.length ||
+          !c.outcomeColumns.every(k => text(k) && referencedIn(s, k, true) &&
+            s.pickles.some(p => p.values && Object.hasOwn(p.values, k))))) throw fail('outcomeColumns');
         if (c.observations !== undefined && (!Array.isArray(c.observations) || new Set(c.observations).size !== c.observations.length ||
-          !c.observations.every(o => text(o) && /^(?:(?:state|http|mail):\S+|write:[A-Z]+ \/\S*)$/.test(o)))) throw fail('observations');
+          !c.observations.every(o => text(o) && /^(?:(?:state|http|mail):\S+|write:(?!GET |HEAD |OPTIONS )[A-Z]+ \/\S*)$/.test(o)))) throw fail('observations');
       }
     }
   }
@@ -71,7 +99,8 @@ function count(p, selector, receivers) {
     let n = 0;
     for (const item of p.writeCounts) {
       if (!Number.isSafeInteger(item?.count) || item.count < 0 || !item.method || !item.path) return NaN;
-      if (`${item.method} ${item.path}` === name) n += item.count;
+      const wanted = name.replace(/^(\S+) (.*)$/, (_m, method, p) => `${method} ${normalizeWrite(p)}`);
+      if (`${item.method} ${normalizeWrite(item.path)}` === wanted) n += item.count;
     }
     return n;
   }
@@ -99,8 +128,8 @@ function count(p, selector, receivers) {
   return total.count >= items.length && (outside.cut || total.count === items.length) && /^[a-f0-9]{64}$/.test(total.digest) ? total.count : NaN;
 }
 
-/** @param {Feature} f @param {Case} c @param {boolean} none @returns {Finding} */
-function evaluateCase(f, c, none) {
+/** @param {Feature} f @param {Case} c @param {boolean} none @param {string} [phase] @param {Candidate[]} [sources] @param {{mode?:string,manifestFiles?:Record<string,string>}} [context] @returns {Finding} */
+function evaluateCase(f, c, none, phase = 'new', sources = [], context = {}) {
   const s = f.scenarios.find(s => s.id === c.scenario);
   if (!s) throw new Error(c.scenario);
   const matches = s.pickles.filter(p => !p.values || Object.entries(c.inputs ?? {}).every(([k, v]) => p.values?.[k] === v));
@@ -108,6 +137,13 @@ function evaluateCase(f, c, none) {
   if (matches.length > 1) return { code: 'ambiguous-example', reason: '複数の例が一致', nextAction: '入力列を追加' };
   const p = matches[0];
   const exampleKey = p.exampleKey;
+  // An example column no step references checks nothing: the outcome step
+  // that used it was replaced or removed after the mapping was written.
+  const unused = Object.keys(p.values ?? {}).filter(k => !referencedIn(s, k, true) && !referencedIn(s, k, false));
+  if (unused.length) return { exampleKey, code: 'missing-outcome', reason: `例の列「${unused.join('、')}」をどのステップも使っていない`, nextAction: '結果ステップとならばを確認' };
+  for (const k of c.outcomeColumns ?? []) {
+    if (!p.values?.[k]?.trim()) return { exampleKey, code: 'wrong-expectation', reason: `結果列「${k}」が空または欠落`, nextAction: '例とならばを確認' };
+  }
   const kinds = stepKinds(s);
   const outcomes = kinds.flatMap((step, i) => step.kind === 'Outcome' ? [i] : []);
   if (!outcomes.length || outcomes.some(i => !kinds[i].text.trim() || !p.steps[i])) {
@@ -130,6 +166,17 @@ function evaluateCase(f, c, none) {
   if (!single && failure?.exampleKey === exampleKey && outcomes.includes(failure.failedStep) && failure.checks?.[failure.failedStep] > 0) {
     return { exampleKey, code: 'wrong-expectation', reason: '旧側の結果検査が失敗', nextAction: '例の期待値と旧側の実行結果・ステップ実装を確認' };
   }
+  if (!single && sources.length) {
+    // The old run must have seen this rule's source as it is now: the file
+    // unchanged, or the candidate itself unchanged (a comment edit). A
+    // changed condition re-mapped to its new id needs a fresh old run.
+    const recorded = f.oldAnalysis;
+    const staleSource = recorded
+      ? sources.some(src => recorded.files?.[src.path] !== context.manifestFiles?.[src.path] &&
+          !recorded.candidateIds?.includes(src.id))
+      : context.mode === 'required' && Boolean(f.runs?.old);
+    if (staleSource) return { exampleKey, counts, code: 'old-source-changed', reason: recorded ? '旧側の実行後に条件の根拠が変わった' : '旧側の実行時に解析の版が記録されていない', nextAction: 'bdd.mjs run old で再確認' };
+  }
   for (const side of /** @type {const} */ (['old', 'new'])) {
     if (single && side === 'old') continue;
     const result = pair?.[side];
@@ -137,7 +184,10 @@ function evaluateCase(f, c, none) {
     if (result?.exampleKey !== exampleKey || result?.status !== 'passed' || !Array.isArray(checks) || checks.length !== kinds.length ||
       !Array.from(checks).every(n => Number.isSafeInteger(n) && n >= 0) || !outcomes.every(i => checks[i] > 0)) {
       const code = side === 'old' ? 'not-run' : single ? 'code-only' : 'old-confirmed';
-      return { exampleKey, counts, code, reason: `${single ? 'コード確認のみ。' : ''}${side} の有効な結果検査なし`, nextAction: `bdd.mjs run ${side} で検証` };
+      // In the old-side phase (gaps before agreement) the new side has not
+      // run yet by design; that is progress, not a gap.
+      const blocking = !(phase === 'old' && side === 'new');
+      return { exampleKey, counts, code, blocking, reason: `${single ? 'コード確認のみ。' : ''}${side} の有効な結果検査なし`, nextAction: `bdd.mjs run ${side} で検証` };
     }
     for (const selector of c.observations ?? []) {
       const n = count(result, selector, f.receivers);
@@ -153,8 +203,8 @@ function evaluateCase(f, c, none) {
   return { exampleKey, counts, code: 'compared', differs: pair.differs, reason: pair.differs ? '差あり' : '一致', nextAction: pair.differs ? '差を確認' : '', blocking: false };
 }
 
-/** @param {{mappings:Mapping[],features:Feature[],candidates:Candidate[],highRiskCandidateIds:string[],requiredRuleIds:string[],none:boolean}} input */
-export function evaluateInventory({ mappings, features, candidates, highRiskCandidateIds, requiredRuleIds, none }) {
+/** @param {{mappings:Mapping[],features:Feature[],candidates:Candidate[],highRiskCandidateIds:string[],requiredRuleIds:string[],none:boolean,phase?:string,mode?:string,manifestFiles?:Record<string,string>}} input */
+export function evaluateInventory({ mappings, features, candidates, highRiskCandidateIds, requiredRuleIds, none, phase = 'new', mode = 'warn', manifestFiles = {} }) {
   const seen = validate(mappings, features);
   const high = new Set(highRiskCandidateIds);
   /** @type {Map<string,Candidate>} */
@@ -183,7 +233,21 @@ export function evaluateInventory({ mappings, features, candidates, highRiskCand
         const excluded = r.decision === 'exclude';
         findings.push({ ...base, code: r.decision, reason: r.reason, nextAction: excluded ? '' : '人が判断を確認', blocking: !excluded });
       }
-      for (const c of r.cases ?? []) findings.push({ ...base, ...c, ...evaluateCase(f, c, none) });
+      const ruleStale = sources.length !== r.candidateIds.length || sources.some(c => c.ambiguous);
+      const seenExamples = new Set();
+      for (const c of r.cases ?? []) {
+        const result = evaluateCase(f, c, none, phase, sources, { mode, manifestFiles });
+        if (result.exampleKey && seenExamples.has(result.exampleKey)) {
+          findings.push({ ...base, ...c, exampleKey: result.exampleKey, code: 'duplicate-example', reason: '同じ具体例を複数の必須例に数えている', nextAction: '入力列を追加するかケースを分ける' });
+          continue;
+        }
+        if (result.exampleKey) seenExamples.add(result.exampleKey);
+        if (ruleStale && ['compared', 'old-confirmed', 'new-confirmed'].includes(result.code)) {
+          findings.push({ ...base, ...c, ...result, code: 'stale', blocking: true, reason: stale.reason, nextAction: stale.nextAction });
+          continue;
+        }
+        findings.push({ ...base, ...c, ...result });
+      }
     }
   }
   return findings;
