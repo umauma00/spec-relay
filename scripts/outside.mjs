@@ -354,12 +354,41 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
   // Pickup folders: the .eml files that came since the last look, oldest first;
   // a file still being written (changed in the last moment, or locked) waits.
   const folders = deps.filter((d) => d.kind === 'mail' && d.folder).map((d) => ({ name: d.name, dir: path.resolve(root, d.folder), seen: new Set() }));
-  const listFolder = (dir) => { try { return fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.eml')); } catch { return []; } };
-  for (const f of folders) { fs.mkdirSync(f.dir, { recursive: true }); for (const n of listFolder(f.dir)) f.seen.add(n); }
+  // A folder that cannot be listed is not an empty folder: "no mail" may
+  // only be concluded from a listing that actually succeeded.
+  const listFolder = (dir) => {
+    try { return { names: fs.readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.eml')) }; }
+    catch (error) { return { names: [], error }; }
+  };
+  for (const f of folders) {
+    fs.mkdirSync(f.dir, { recursive: true });
+    const listed = listFolder(f.dir);
+    if (listed.error) f.listError = listed.error;
+    for (const n of listed.names) f.seen.add(n);
+  }
   const readFolders = (scn, { final = false } = {}) => {
     let waiting = 0;
     for (const f of folders) {
-      const fresh = listFolder(f.dir).filter((n) => !f.seen.has(n)).map((n) => { try { return { n, t: fs.statSync(path.join(f.dir, n)).mtimeMs }; } catch { return null; } }).filter(Boolean).sort((a, b) => a.t - b.t || (a.n < b.n ? -1 : 1));
+      const listed = listFolder(f.dir);
+      const failure = listed.error ?? f.listError;
+      if (failure) {
+        if (final) {
+          if (scn) scn.error = `${f.name}: mail folder could not be listed (${failure.message})`;
+          note(`${f.name}: mail folder could not be listed (${failure.message})`);
+        } else waiting += 1;
+        continue;
+      }
+      const fresh = [];
+      for (const n of listed.names.filter((name) => !f.seen.has(name))) {
+        try { fresh.push({ n, t: fs.statSync(path.join(f.dir, n)).mtimeMs }); }
+        catch (error) {
+          if (final) {
+            if (scn) scn.error = `${f.name}: ${n} could not be checked (${error.message})`;
+            note(`${f.name}: ${n} could not be checked (${error.message})`);
+          } else waiting += 1;
+        }
+      }
+      fresh.sort((a, b) => a.t - b.t || (a.n < b.n ? -1 : 1));
       for (const { n, t } of fresh) {
         if (!final && Date.now() - t < 100) { waiting += 1; continue; }
         let m;

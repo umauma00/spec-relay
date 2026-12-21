@@ -298,5 +298,17 @@ export function record(root, side, feature, records, { evidenceDir, open = side 
     else status = 'passed';
   }
   const execution = { status, stage, code, signal, timedOut, reason, expectedExamples, recordedExamples, ...(launchError ? { launchError } : {}) };
-  return saveRun(root, side, feature.id, runId, { buildId, execution, base, lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open } : {}), images: kept, scenarios });
+  // An old run records the analysis version it saw, so coverage can tell
+  // whether a rule's source changed after the evidence was gathered.
+  // testsLock stays separate: mapping or rule edits never stale a run.
+  let analysis;
+  if (side === 'old') {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(root, 'migration/analysis/manifest.json'), 'utf8'));
+      if (manifest?.files && Array.isArray(manifest.candidates)) {
+        analysis = { files: manifest.files, candidateIds: manifest.candidates.map((c) => c.id).sort() };
+      }
+    } catch { /* no analysis: nothing to record */ }
+  }
+  return saveRun(root, side, feature.id, runId, { buildId, execution, base, lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open } : {}), ...(analysis ? { analysis } : {}), images: kept, scenarios });
 }
