@@ -56,6 +56,8 @@ export function questions(root, running = runningQuestionsFrom(root)) {
 
 const STEP_JA = { survey: '調査', design: '移行先の設計' };
 const NEXT_JA = Object.assign(Object.create(null), {
+  'rerun old': '元のシステムで再実行する',
+  'rerun new': '新しいシステムで再実行する',
   done: '完了',
   'write the scenarios': 'シナリオを書く',
   agree: '合意を記録する',

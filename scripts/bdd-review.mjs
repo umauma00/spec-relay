@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHOICES, RUNS_DIR, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, recordState, reviewDir, runImages, safeName, sealRecord, sha, testsLock,
+  CHOICES, RUNS_DIR, TAG, answerState, excludedOn, executionProblem, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, recordState, reviewDir, runImages, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, resolveExample, scenarioFlows } from './bdd-trail.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
@@ -204,6 +204,9 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   if (recordProblems.length) return { code: 1, problems: recordProblems };
   const lock = testsLock(root, feature);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
+  const issue = executionProblem(run);
+  if (issue && !draft) return { code: 1, problems: [issue] };
+  if (issue) run = null;
   if (run && run.lock !== lock.hash && !draft) {
     return { code: 1, problems: [`${id}: tests/bdd/ changed after the last run on the old system, so the page would show what other tests saw. Run \`bdd.mjs run old\` again (or write a draft page with --draft).`] };
   }
@@ -254,7 +257,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   const css = fs.readFileSync(path.join(HERE, 'bdd-review', 'review.css'), 'utf8');
   const js = fs.readFileSync(path.join(HERE, 'bdd-review', 'review.js'), 'utf8');
   const meta = {
-    kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: notReady.length > 0 || Boolean(run && run.lock !== lock.hash),
+    kind: 'spec-relay-review', version: 1, feature: feature.id, name: feature.name, draft: Boolean(issue) || notReady.length > 0 || Boolean(run && run.lock !== lock.hash),
     // The tests the evidence on this page came from: the answers carry it back.
     // Without an old run it is the tests as they are now, but only when nothing
     // of the feature runs there: a draft before the old run carries no lock,
