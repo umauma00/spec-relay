@@ -201,8 +201,12 @@ test('the skill is hidden and the kit files it names exist', () => {
   // Every bdd.mjs command the skill runs exists.
   const usage = read('scripts/bdd.mjs');
   assert.match(usage, /node bdd\.mjs resolution import FILE/);
-  for (const name of ['bdd-state', 'bdd-decisions']) {
-    assert.ok(read('scripts/doctor.mjs').includes(`'${name}'`));
+  assert.match(usage, /node bdd\.mjs inventory check ID \[--json\]/);
+  assert.match(read('README.md'), /inventory check/);
+  assert.ok(text.includes('bdd.mjs inventory check <ID> [--json]'));
+  assert.ok(read('scripts/bdd-cli.mjs').includes('inventory check ID [--json]'));
+  for (const name of ['bdd-state', 'bdd-decisions', 'inventory/coverage']) {
+    assert.ok(read('scripts/doctor.mjs').includes(`'${path.basename(name)}'`));
     assert.ok(read('tsconfig.json').includes(`scripts/${name}.mjs`));
     assert.ok(read(`scripts/${name}.mjs`).startsWith('// @ts-check'));
   }
@@ -260,8 +264,12 @@ test('the plan and inventory templates have the columns bdd.mjs reads', async ()
 
 test('doctor names every kit file setup and the agents need, and they exist', async () => {
   const { checkKit } = await import('../scripts/doctor.mjs');
-  const result = checkKit({ kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (_ja, en) => en });
+  const context = { kitRoot: KIT_ROOT, kitVersion: 'x', exists: (f) => fs.existsSync(f), t: (_ja, en) => en };
+  const result = checkKit(context);
   assert.equal(result.level, 'ok', result.message);
+  const missing = checkKit({ ...context, exists: f => f !== path.join(KIT_ROOT, 'scripts/inventory/coverage.mjs') });
+  assert.equal(missing.level, 'fail');
+  assert.match(missing.message, /scripts\/inventory\/coverage\.mjs/);
 });
 
 // Every subagent role of kit.json is an agent the kit ships, and doctor (which

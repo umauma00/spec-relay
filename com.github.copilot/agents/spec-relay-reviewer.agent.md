@@ -145,3 +145,5 @@ wrong element or waits too little, the adapter, the environment, or the new
 code) with the evidence, and the one change to try next. Never propose
 loosening a check (a ならば step, an `expect`, a tag) or changing the old
 system.
+
+解析を使う場合は、設定・対応表の編集は人に任せる。金額・権限・通知の除外理由、間接呼び出し、例に対応する実際の検査を確認し、根拠の位置と次に必要な判断を報告する。

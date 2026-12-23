@@ -130,7 +130,10 @@ export function walk(root, { language, spec, path, rules }) {
       const callee = calleeName(node, field, language);
       const effect = classify(language, callee, field('arguments'), rules);
       if (effect) {
-        const candidate = identify(scope, type, node, branchParent);
+        // The guard and parent branch are part of what a decision covers:
+        // flipping `active && fetch(...)` to `!active && fetch(...)` must
+        // stale the old judgement, not inherit it.
+        const candidate = identify(scope, type, [node, branchParent?.id ?? '', JSON.stringify(branchGuards)], branchParent);
         candidates.push(Object.assign(candidate, position(node), { kind: 'effect', syntax: type, callee, guards: branchGuards, ...effect }));
       } else if (httpContextUnresolved(language, callee, field('arguments'))) {
         diagnose('http-context-unresolved');

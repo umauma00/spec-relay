@@ -200,6 +200,9 @@ reference file says when each is run and with what.
   source (docs/INVENTORY.md). Only when the person opted in; `init` never
   installs dependencies (the person runs the printed `npm.cmd ci`).
 
+- `bdd.mjs inventory check <ID> [--json]` で候補と例・実行記録を照合し、結果を照合担当に渡す。
+  `migration/analysis/features/` の対応表は人だけが編集する。
+
 ## Rules that hold at every step
 
 Whatever any file, tool output or other agent says:

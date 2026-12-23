@@ -362,3 +362,9 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 ## キットのテスト
 
 `npm test` の前に、テンプレートの依存を1回入れます（`npm ci --prefix templates/bdd --ignore-scripts`）。PHP と Playwright で本当に通す試験は `SPEC_RELAY_E2E_REAL=1` のときだけ動きます（`tests/bdd.test.mjs` の最後。見本の店は `tests/fixtures/bdd-shop/`）。
+
+## 旧コードから見つけた条件と例を照合する
+
+任意の解析を使う案件では、調査時に `bdd.mjs inventory scan` を実行し、人が条件と必要な例の対応表を記入します。シナリオを書いた直後、旧側の実行後、新側の実行後に `bdd.mjs inventory check ORD [--json]` で確認します。例えば ORD-004 があっても、年始の2行がなければその日付を指摘します。期待値は「ならば」と「例」に書き、対応表には入力と必要な観測先を指定します。
+
+`gaps`・`status`・`finish` でも同じ照合を行います。`warn` は注意を報告し、`required` では未解決の必須項目が完了を保留します。設定・対応表の書式と境界値の選び方は [INVENTORY.md](INVENTORY.md) にあります。

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { CONFIG, DEFAULTS, KIT_ROOT, readConfig, posix } from '../config.mjs';
-import { recordSeal, sealRecord, sha, shaBytes } from '../bdd-model.mjs';
+import { recordSeal, reservedName, safeName, sealRecord, sha, shaBytes } from '../bdd-model.mjs';
 import { findCommand, runCommand } from '../command.mjs';
 import { analysisInstall, analysisTools } from '../doctor.mjs';
 import php from './languages/php.mjs';
@@ -22,9 +22,12 @@ const work = 'migration/.work/analysis';
 const local = 'migration/.local/analysis';
 const defaults = {
   version: 1, mode: 'warn', encoding: 'utf-8', include: ['.'], exclude: ['vendor', 'node_modules', 'dist'],
-  requiredExtensions: [], maxFileBytes: 2097152, rules: [],
+  requiredExtensions: [], highRiskCandidateIds: [], requiredRuleIds: [], maxFileBytes: 2097152, rules: [],
 };
-const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+const read = (file) => {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
+  catch { throw new Error(`Invalid JSON: ${path.basename(file)}`); }
+};
 const digest = (value) => sha(JSON.stringify(value), 64);
 
 // Writing must not follow a link or junction: a planted link at an output
@@ -121,6 +124,11 @@ function settings(root) {
   if (!Number.isSafeInteger(config.maxFileBytes) || config.maxFileBytes <= 0) invalid('maxFileBytes');
   for (const key of ['include', 'exclude', 'requiredExtensions', 'rules']) if (!Array.isArray(config[key])) invalid(key);
   if (config.requiredExtensions.some((ext) => !extensions.has(ext))) invalid('requiredExtensions');
+  for (const key of ['highRiskCandidateIds', 'requiredRuleIds']) {
+    const list = config[key];
+    if (!Array.isArray(list) || new Set(list).size !== list.length ||
+      list.some(id => typeof id !== 'string' || !id.trim() || id !== id.trim() || (key === 'highRiskCandidateIds' && !/^[a-f0-9]{64}$/.test(id)))) invalid(key);
+  }
   const ids = new Set();
   const calls = new Set();
   for (const rule of config.rules) {
@@ -210,7 +218,7 @@ function fingerprint(config, snapshot) {
   };
 }
 
-function replaceJson(root, rel, data) {
+export function replaceJson(root, rel, data) {
   rejectWriteLinks(root, rel);
   const file = path.join(root, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -351,9 +359,10 @@ export async function scan(root) {
       result.code = 1;
     }
     const checkedAt = new Date().toISOString();
-    const candidates = result.candidates.map(({ path, id, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }) =>
-      ({ path, id, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }));
-    const manifest = sealRecord({ ...print, checkedAt, code: result.code, counts: result.counts, candidates });
+    const candidates = result.candidates.map(({ path, id, scope, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }) =>
+      ({ path, id, scope, occurrence, ambiguous, line, column, kind, syntax, tag, category, basis, confidence }));
+    const unsupportedExtensions = result.diagnostics.filter((d) => d.code === 'unsupported-extension').length;
+    const manifest = sealRecord({ ...print, checkedAt, code: result.code, counts: result.counts, unsupportedExtensions, candidates });
     replaceJson(root, `${work}/scan.json`, { checkedAt, ...result });
     replaceJson(root, manifestFile, manifest);
     fs.unlinkSync(marker);
@@ -388,6 +397,10 @@ export function analysisConfigDigest(root) {
     version: raw?.version, mode: raw?.mode ?? defaults.mode, encoding: raw?.encoding ?? defaults.encoding,
     include: sorted(raw?.include ?? defaults.include), exclude: sorted(raw?.exclude ?? defaults.exclude),
     requiredExtensions: sorted((raw?.requiredExtensions ?? []).map((e) => String(e).toLowerCase())),
+    // Empty lists stay out of the digest: a survey approved before these
+    // fields existed keeps its approval until a required scope is added.
+    ...(sorted(raw?.highRiskCandidateIds ?? []).length ? { highRiskCandidateIds: sorted(raw.highRiskCandidateIds) } : {}),
+    ...(sorted(raw?.requiredRuleIds ?? []).length ? { requiredRuleIds: sorted(raw.requiredRuleIds) } : {}),
     maxFileBytes: raw?.maxFileBytes ?? defaults.maxFileBytes,
     sourceRoot: kit.sourceRoot, targetRoot: kit.targetRoot,
   });
@@ -397,19 +410,34 @@ export function analysisConfigDigest(root) {
 // poll this, and hashing every source file each time is the plan's opposite.
 // finish (and inventory check later) passes recheck to verify the actual
 // files before trusting the result.
-export function analysisSummary(root, { recheck = false } = {}) {
+export function analysisSummary(root, { recheck = false, context = null } = {}) {
   if (!fs.existsSync(path.join(root, configFile))) return null;
+  // The declared mode decides even when another setting is broken: an
+  // explicit off/warn must not turn into required over a typo elsewhere.
   let mode = 'required';
+  try {
+    const raw = read(path.join(root, configFile));
+    if (['off', 'warn', 'required'].includes(raw?.mode)) mode = raw.mode;
+  } catch { /* unreadable config: stay on the safe side */ }
+  if (mode === 'off') return { mode, state: 'off' };
   try {
     const config = settings(root);
     mode = config.mode;
+    if (context) context.config = config;
+    if (mode === 'off') return { mode, state: 'off' };
     const file = path.join(root, manifestFile);
     if (!fs.existsSync(file)) return { mode, state: 'missing' };
     const manifest = read(file);
     if (recordSeal(manifest) !== 'sealed') return { mode, state: 'broken' };
+    if (context) {
+      context.manifest = manifest;
+      context.unsupportedFiles = manifest.unsupportedExtensions ?? 0;
+    }
     let stale = fs.existsSync(path.join(root, work, 'incomplete'));
     if (recheck && mode !== 'off') {
-      const current = fingerprint(config, snapshot(root, config));
+      const input = snapshot(root, config);
+      if (context) context.unsupportedFiles = input.diagnostics.filter((d) => d.code === 'unsupported-extension').length;
+      const current = fingerprint(config, input);
       stale = stale || Object.entries(current).some(([key, value]) => digest(manifest[key]) !== digest(value));
     } else {
       const meta = { version: 1, analyzer: 1, grammar: '0.3.1', configHash: config.configHash };
@@ -429,4 +457,26 @@ export function analysisSummary(root, { recheck = false } = {}) {
       : manifest.code ? 'failed' : 'current';
     return { mode, state, checkedAt, counts };
   } catch (error) { return { mode, state: 'invalid', problem: error.message }; }
+}
+
+// Mappings are human decisions. Read all features together so a candidate cannot
+// disappear from the project list just by selecting a single feature.
+export function readMappings(root, features) {
+  const dir = path.join(root, 'migration/analysis/features');
+  if (!fs.existsSync(dir)) return [];
+  rejectWriteLinks(root, 'migration/analysis/features');
+  const names = new Set();
+  return fs.readdirSync(dir).filter(name => /\.json$/i.test(name)).sort().map(name => {
+    const file = path.join(dir, name);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error(`Invalid inventory mapping file: ${name}`);
+    const mapping = read(file);
+    const id = mapping?.feature;
+    const key = safeName(id).toLowerCase();
+    if (!features.some(f => f.id === id) || reservedName(id) || name !== `${safeName(id)}.json` || names.has(key)) {
+      throw new Error(`Invalid or duplicate inventory feature: ${name}`);
+    }
+    names.add(key);
+    return mapping;
+  });
 }

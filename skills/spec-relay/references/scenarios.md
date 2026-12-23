@@ -4,6 +4,12 @@
 
 ## 3. Write the scenarios of a feature
 
+解析を使う場合は、入口ごとに通常・例外・境界を選ぶ。例を書いたら人に対応表の記入を依頼し、
+オーケストレーターが `bdd.mjs inventory check <ID> --json` を実行する。照合担当には旧コードを
+独立に読んでもらい、対応表・照合結果と突き合わせる。境界値の選び方は docs/INVENTORY.md に従う。
+未記載の例と結果ステップの不足を先に直し、旧側と新側の実行後にも照合する。質問はコードや実行から
+決められない業務判断に絞り、現行動作・推奨・影響・該当例を添える。
+
 For the next feature `bdd.mjs status` shows with "write the scenarios":
 
 1. **Analyst task.** Give it the plan.md row (ID, name, context, entry

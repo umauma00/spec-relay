@@ -101,3 +101,5 @@ without changing it (with why).
   and gives you the failures.
 - A failure is the new system's to fix. If a scenario looks wrong, report it;
   never work around it.
+
+解析を使う場合は、設定・対応表の編集は人に任せる。合意済みの例に沿って実装する。候補の除外やレビュー判断を変更せず、テストを緩めない。

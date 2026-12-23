@@ -7,7 +7,7 @@ import { comparisonText, differenceLines, issueText, noticeText } from './bdd-tr
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
-  FINISH_REPORT, QUESTIONS, agree, approve, check, ddl, finish, gaps, importAnswers, importResolutions, init,
+  FINISH_REPORT, QUESTIONS, agree, approve, check, ddl, finish, gaps, inventoryCheck, importAnswers, importResolutions, init,
   migrateQuestions, parseArgs, reopen, run, status,
 } from './bdd.mjs';
 import { QUESTIONS_JSON, syncQuestionsMarkdown } from './questions.mjs';
@@ -22,11 +22,17 @@ export async function main(argv) {
   const root = path.resolve(opts.root ?? process.cwd());
   const [command, ...rest] = opts.positional;
   if (command === 'inventory') {
-    if (rest.length !== 1 || !['init', 'scan'].includes(rest[0])) {
-      say(['usage: bdd.mjs inventory init | inventory scan [--json]']);
+    if (rest[0] === 'check' ? rest.length !== 2 : rest.length !== 1 || !['init', 'scan'].includes(rest[0])) {
+      say(['usage: bdd.mjs inventory init | inventory scan [--json] | inventory check ID [--json]']);
       return 2;
     }
     try {
+      if (rest[0] === 'check') {
+        const result = inventoryCheck(root, rest[1]);
+        if (opts.json) console.log(JSON.stringify(result, null, 2));
+        else console.log([rest[1], ...result.notices, ...result.problems].join('\n'));
+        return result.code;
+      }
       const { initInventory, scan } = await import('./inventory/index.mjs');
       const result = rest[0] === 'init' ? initInventory(root) : await scan(root);
       if (opts.json) console.log(JSON.stringify(result, null, 2));
@@ -151,6 +157,7 @@ export async function main(argv) {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
+    for (const note of r.inventory.notices) console.log(note);
     if (r.analysis) {
       const { mode, state, counts, checkedAt, problem } = r.analysis;
       console.log(`inventory (${mode}): ${state} ${checkedAt ?? ''} ${counts ? JSON.stringify(counts) : problem ?? ''}`);
@@ -191,6 +198,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

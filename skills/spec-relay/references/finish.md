@@ -4,6 +4,10 @@
 
 ## 7. Finish
 
+解析を使う場合は `bdd.mjs status --json` の全体の未分類と機能別の不足を確認する。
+`required` の未解決は担当に戻し、`warn` の注意は完了報告で人に示す。範囲縮小・解除は人が理由を記録する。
+エージェントは設定や対応表を書き換えない。
+
 When `bdd.mjs status` shows every feature done: run every feature on the new
 system at once (`run new` without `--feature`), so that a feature built later
 did not break an earlier one. Then run `node "<kit>/scripts/bdd.mjs" finish`
