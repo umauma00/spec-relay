@@ -704,7 +704,7 @@ function assignExport(root) {
   write(root, file, fs.readFileSync(path.join(root, file), 'utf8').replace('（まだ）', '`/export.php`'));
 }
 
-test('PR06 主担当の重複と参照先の欠落を区別し、主担当だけに到達を求める', () => {
+test('主担当の重複と参照先の欠落を区別し、主担当だけに到達を求める', () => {
   const root = repo();
   documents(root);
   assert.match(approve(root, 'survey', quietly).problems.join(), /ENTRY_UNASSIGNED.*export/);
@@ -731,7 +731,7 @@ test('PR06 主担当の重複と参照先の欠落を区別し、主担当だけ
   assert.deepEqual(status(root).steps.survey.changed, ['migration/plan.md']);
 });
 
-test('PR06 メソッドだけ大文字化し、指定なしとの重なりは注意に留める', () => {
+test('メソッドだけ大文字化し、指定なしとの重なりは注意に留める', () => {
   const root = repo();
   documents(root);
   assignExport(root);
@@ -1062,7 +1062,7 @@ test('the screen flow: rows by first reach, a move back dashed, the same every t
   assert.equal(featureFlow({ ...feature, scenarios: [{ ...a, hash: 'other' }] }, run).nodes.length, 0);
 });
 
-test('PR06 ORD-002 の唯一の結果を削ると以前の成功記録があっても完了できない', () => {
+test('ORD-002 の唯一の結果を削ると以前の成功記録があっても完了できない', () => {
   const root = completedOrder();
   edit(root, '      ならば 「在庫が不足しています（ボールペン 黒：残り 10）」と表示される', '');
   const f = ord(root);
@@ -1073,7 +1073,7 @@ test('PR06 ORD-002 の唯一の結果を削ると以前の成功記録があっ�
   assert.match(review.stdout, /Note: .*NO_OUTCOME.*ORD-002/);
 });
 
-test('PR06 結果の確認は展開例ごとに判定し、入口に到達しても検査漏れを残す', () => {
+test('結果の確認は展開例ごとに判定し、入口に到達しても検査漏れを残す', () => {
   const root = completedOrder();
   const file = runFile(root, 'old', 'ORD');
   const record = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -1095,7 +1095,7 @@ test('PR06 結果の確認は展開例ごとに判定し、入口に到達して
   }
 });
 
-test('PR06 旧側対象外の自動例は新側で検査し、手動も結果を必須とする', () => {
+test('旧側対象外の自動例は新側で検査し、手動も結果を必須とする', () => {
   for (const tag of ['@変更', '@元で未確認', '@手動']) {
     const s = sc('A-1', [['Outcome', '結果が残る']], { tags: [tag] });
     s.description = '元では実行できない';
@@ -2435,7 +2435,7 @@ function completedOrder(without) {
   return root;
 }
 
-test('PR03 変更の範囲と理由が各コマンドと Canvas で一致する', async t => {
+test('変更の範囲と理由が各コマンドと Canvas で一致する', async t => {
   const { main } = await import('../scripts/bdd-cli.mjs');
   const { state } = await import('../scripts/canvas.mjs');
   const output = [];
@@ -2490,7 +2490,7 @@ test('PR03 変更の範囲と理由が各コマンドと Canvas で一致する'
   }
 });
 
-test('PR03 指摘の再出力・処置・質問・封印と再合意の履歴', async () => {
+test('指摘の再出力・処置・質問・封印と再合意の履歴', async () => {
   const { main } = await import('../scripts/bdd-cli.mjs');
   const { importResolutions } = await import('../scripts/bdd.mjs');
   const root = completedOrder();
@@ -2547,7 +2547,7 @@ test('PR03 指摘の再出力・処置・質問・封印と再合意の履歴', 
   assert.equal(importResolutions(root, file).code, 1);
 });
 
-test('PR03 同時刻の競合と古い文面を区別し、テスト差の承認は次の版に持ち越さない', () => {
+test('同時刻の競合と古い文面を区別し、テスト差の承認は次の版に持ち越さない', () => {
   const root = completedOrder();
   const keep = answers(root, '鈴木', allKeep);
   const other = { ...answers(root, '鈴木', { 'ORD-001': 'change' }), exportedAt: keep.exportedAt };
@@ -2582,7 +2582,7 @@ test('PR03 同時刻の競合と古い文面を区別し、テスト差の承認
   assert.match(readFeatures(root).problems.join(), /Windows reserved/);
 });
 
-test('PR03 機能別ステップは所有機能だけ、共通ステップは両機能を差し戻す', () => {
+test('機能別ステップは所有機能だけ、共通ステップは両機能を差し戻す', () => {
   const root = repo();
   write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品\n  @id:RET-001\n  シナリオ: 返品\n    もし 返品する\n    ならば 返品が記録される\n');
   const { features, problems } = readFeatures(root);
@@ -2609,7 +2609,7 @@ test('PR03 機能別ステップは所有機能だけ、共通ステップは両
   }
 });
 
-test('PR03 Canvas の合意保留と封印不一致の表示', async () => {
+test('Canvas の合意保留と封印不一致の表示', async () => {
   const { pageHtml } = await import('../scripts/canvas.mjs');
   const root = completedOrder();
   take(root, answers(root, '物流', { 'ORD-002': 'unsure' }));
@@ -2660,7 +2660,7 @@ async function mappedOrder(root = repo()) {
   return { root, rule, candidates, configure, save, report, codes };
 }
 
-test('PR08 年始の2行と実行証拠', withInventory, async t => {
+test('年始の2行と実行証拠', withInventory, async t => {
   const { root, report, codes } = await mappedOrder();
   const full = fs.readFileSync(path.join(root, FEATURE), 'utf8');
   write(root, FEATURE, full.replace(/^.*2027年1月[34]日.*$/gm, ''));
@@ -2698,7 +2698,7 @@ test('PR08 年始の2行と実行証拠', withInventory, async t => {
   assert.deepEqual(codes(), Array(4).fill('not-run'));
 });
 
-test('PR08 案内の欠落と結果ステップ', withInventory, async () => {
+test('案内の欠落と結果ステップ', withInventory, async () => {
   const { root, codes } = await mappedOrder();
   const row = '2027年1月3日   | ';
   edit(root, row + deliveries[2][1], row + deliveries[3][1]);
@@ -2718,7 +2718,7 @@ test('PR08 案内の欠落と結果ステップ', withInventory, async () => {
   assert.equal(codes()[0], 'missing-outcome');
 });
 
-test('PR08 倉庫の2候補と各側の送信1件', withInventory, async () => {
+test('倉庫の2候補と各側の送信1件', withInventory, async () => {
   const { root, report, save, candidates } = await mappedOrder();
   const ids = candidates.filter(c => ['tell_warehouse', 'file_get_contents'].includes(c.callee)).map(c => c.id);
   assert.equal(ids.length, 2);
@@ -2760,7 +2760,7 @@ test('PR08 倉庫の2候補と各側の送信1件', withInventory, async () => {
   assert.equal(item().code, 'incomplete');
 });
 
-test('PR08 コメントと演算子変更の再確認', withInventory, async () => {
+test('コメントと演算子変更の再確認', withInventory, async () => {
   const { root, report } = await mappedOrder();
   const file = path.join(root, 'old/lib.php');
   const original = fs.readFileSync(file, 'utf8');
@@ -2776,7 +2776,7 @@ test('PR08 コメントと演算子変更の再確認', withInventory, async () 
   assert.equal(stale(), true);
 });
 
-test('PR08 モードと合意・手動・旧側なし', withInventory, async () => {
+test('モードと合意・手動・旧側なし', withInventory, async () => {
   const { root, report, rule, save, configure, codes } = await mappedOrder(completedOrder());
   const lock = testsLock(root, ord(root));
   const before = report();
@@ -2826,7 +2826,7 @@ test('PR08 モードと合意・手動・旧側なし', withInventory, async () 
   assert.equal(report().counts.compared, 0);
 });
 
-test('PR08 対応表の版・重複・未知参照・自己申告を検証', withInventory, async () => {
+test('対応表の版・重複・未知参照・自己申告を検証', withInventory, async () => {
   const { root, report, rule, save } = await mappedOrder();
   const c = rule.cases[0];
   for (const change of [{ verified: true }, { decision: 'skip' }, { reason: ' ' }, { cases: [] }, { cases: [c, c] },
@@ -2851,7 +2851,7 @@ test('PR08 対応表の版・重複・未知参照・自己申告を検証', wit
   assert.equal(report().code, 2);
 });
 
-test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, async () => {
+test('必須範囲の検証と未分類・除外・解除', withInventory, async () => {
   const { root, report, rule, configure, save, candidates } = await mappedOrder(completedOrder());
   for (const settings of [{ requiredRuleIds: [''] }, { requiredRuleIds: ['A', 'A'] },
     { highRiskCandidateIds: ['bad'] }, { highRiskCandidateIds: [candidates[0].id, candidates[0].id] }]) {
@@ -2896,7 +2896,7 @@ function submit(root, data, buildId) {
   return importResolutions(root, file, { buildId });
 }
 
-test('PR09 倉庫金額の承認は再実行で維持し、宛先・値・版の変化と未比較を通さない', async t => {
+test('倉庫金額の承認は再実行で維持し、宛先・値・版の変化と未比較を通さない', async t => {
   const root = completedOrder();
   const { main } = await import('../scripts/bdd-cli.mjs');
   const output = [];
@@ -2979,7 +2979,7 @@ function manualOrder() {
 }
 const observation = { ...reviewer, scenario: 'ORD-001', kind: 'manual-observation', action: 'review', result: 'passed', buildId: 'b27', evidenceRef: 'proof/check.pdf' };
 
-test('PR09 手動のみの機能の状態が status --json・Canvas・完了報告で一致し、受入後も再検査する', async t => {
+test('手動のみの機能の状態が status --json・Canvas・完了報告で一致し、受入後も再検査する', async t => {
   const { pageHtml } = await import('../scripts/canvas.mjs');
   const { main } = await import('../scripts/bdd-cli.mjs');
   const output = [];
@@ -3053,7 +3053,7 @@ test('status shows what holds the finish only once the features are done, and im
   assert.doesNotMatch(output.join('\n'), /要修正|no scenarios are written/);
 });
 
-test('PR09 手動確認のビルド・証拠・入力の検証', async () => {
+test('手動確認のビルド・証拠・入力の検証', async () => {
   const root = manualOrder();
   assert.match(submit(root, observation).problems.join(), /未確定.*--build-id/);
   assert.match(submit(root, observation, 'b28').problems.join(), /buildId/);
@@ -3083,7 +3083,7 @@ test('PR09 手動確認のビルド・証拠・入力の検証', async () => {
   assert.match(recordState(root).problems.join(), /resolutions.json/);
 });
 
-test('PR09 タグ別の必須記録は対象のシナリオ・必須項目・版を確認する', () => {
+test('タグ別の必須記録は対象のシナリオ・必須項目・版を確認する', () => {
   const root = completedOrder();
   for (const [id, tag] of [['001', '@変更'], ['002', '@元で未確認'], ['003', '@推定']]) edit(root, `@id:ORD-${id}`, `@id:ORD-${id} ${tag}`);
   edit(root, '理由が表示されてカートに戻る', '理由が表示されてカートに戻る\n      旧環境で在庫不足を再現できない');
@@ -3111,7 +3111,7 @@ test('PR09 タグ別の必須記録は対象のシナリオ・必須項目・版
   assert.equal(accept(root, reviewer).code, 0);
 });
 
-test('PR10 詳細比較だけでも受入後に記録したファイルの内容を再確認する', () => {
+test('詳細比較だけでも受入後に記録したファイルの内容を再確認する', () => {
   const root = manualOrder();
   assert.equal(submit(root, observation, 'b27').code, 0);
   const options = { ...reviewer, buildId: 'b27', schemaOld: 'old.json', schemaNew: 'new.json' };
@@ -3242,7 +3242,7 @@ test('記録の索引は全体と機能別の問題の順序、封印数、旧�
   assert.deepEqual(recordState(root, 'A', true, createProjectContext(root)).problems, [invalid]);
 });
 
-test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {
+test('結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {
   const { root, report, rule, save, codes } = await mappedOrder();
   fakeRun(root, 'old', { run: 'old' });
   fakeRun(root, 'new', { run: 'new' });
@@ -3288,7 +3288,7 @@ test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withIn
   save();
 });
 
-test('PR08 承認ダイジェスト互換と壊れた設定のモード', withInventory, async () => {
+test('承認ダイジェスト互換と壊れた設定のモード', withInventory, async () => {
   const { root, configure } = await mappedOrder();
   configure('required');
   const plain = analysisConfigDigest(root);
@@ -3302,7 +3302,7 @@ test('PR08 承認ダイジェスト互換と壊れた設定のモード', withIn
   assert.equal(status(root).inventory.mode, 'off');
 });
 
-test('PR08 対応表の予約名と衝突', withInventory, async () => {
+test('対応表の予約名と衝突', withInventory, async () => {
   const { root } = await mappedOrder();
   write(root, 'migration/analysis/features/NUL.json', JSON.stringify({ version: 1, feature: 'NUL', rules: [] }));
   assert.throws(() => readMappings(root, [{ id: 'NUL' }, { id: 'ORD' }]), /Invalid or duplicate/);

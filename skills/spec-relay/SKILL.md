@@ -165,6 +165,9 @@ background.
   features are at different steps at once, read the file of each step you
   touch. A summary, a compaction summary or your memory of an earlier
   session is not a substitute for reading the file.
+- `bdd.mjs status --json` lists every example (over a megabyte in a large
+  migration). Use the plain `status`; when a step needs the JSON, write it to
+  a file under `migration/.work/` and read only the fields named.
 - After a compaction or in a new session, before acting: re-read this core
   file and the reference file of the current step, the cross-cutting
   reference file of anything the work involves (a question, a subagent, a
