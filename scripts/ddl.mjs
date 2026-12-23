@@ -109,18 +109,21 @@ const CONSTRAINT = /^(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE(?:\s+(?:KE
 const INDEX_WORDS = String.raw`(?:\s+(?:UNIQUE|CLUSTERED|NONCLUSTERED|COLUMNSTORE|USING\s+\w+))*`;
 const INDEX_LIST = new RegExp(String.raw`^(?:KEY|INDEX)\b(?:\s*${PART})?${INDEX_WORDS}\s*\(\s*(?!\d|'|max\b)`, 'iu');
 // SQL Server's INDEX cci CLUSTERED COLUMNSTORE has no list, and HASH stands before one.
-const INDEX_KIND = new RegExp(String.raw`^INDEX\s+${PART}\s+(?:UNIQUE\s+)?(?:CLUSTERED|NONCLUSTERED)\b`, 'iu');
+const INDEX_KIND = new RegExp(String.raw`^INDEX\s+${PART}\s+(?:UNIQUE\s+)?(?:CLUSTERED|NONCLUSTERED|HASH)\b`, 'iu');
 const isConstraint = (def) => (/^(?:KEY|INDEX)\b/i.test(def) ? INDEX_LIST.test(def) || INDEX_KIND.test(def) : CONSTRAINT.test(def));
 
-// The key a table of this name has in `tables`, or undefined. When only one
-// table has the name, a statement that names no schema means it, and so does
-// one that names a schema when the table was written without (USE shop;
-// CREATE TABLE orders; ALTER TABLE shop.orders). A DROP takes the schema as it is.
-function keyOf(tables, name, { drop = false } = {}) {
-  const bare = bareName(name); const schema = schemaName(name);
+// The key of the table a DROP, ALTER or RENAME means, or undefined. Without one
+// in its schema, a statement that names no schema means the only table there is,
+// and one that names a schema the table written without (USE shop; CREATE TABLE
+// orders; ALTER TABLE shop.orders). A DROP does not go that far: a table gone by
+// mistake would hide a difference. What it leaves out it names in `warnings`.
+function keyOf(tables, name, warnings, { drop = false } = {}) {
+  const bare = bareName(name); const schema = schemaName(name); const named = parts(name).length > 1;
   const same = [...tables].filter(([, t]) => t.bare === bare);
-  const only = same.length === 1 && (!schema || (!drop && !same[0][1].schema)) ? same[0] : undefined;
-  return (same.find(([, t]) => t.schema === schema) ?? only)?.[0];
+  const found = same.find(([, t]) => t.schema === schema)
+    ?? (named ? (drop ? undefined : same.find(([, t]) => !t.named)) : same.length === 1 ? same[0] : undefined);
+  if (!found && same.length && !(drop && named && same.every(([, t]) => t.named))) warnings.push(`${drop ? 'DROP' : 'ALTER'} TABLE ${name.trim()} not applied: ${same.length === 1 ? 'the table of that name stands in another schema or in none' : 'several schemas have a table of that name'}; write the schema there, or the change in design.md`);
+  return found?.[0];
 }
 // Puts a table in. The same name in two schemas is two tables: the second has
 // its schema in its key.
@@ -128,7 +131,7 @@ function putTable(tables, name, columns) {
   const bare = bareName(name); const schema = schemaName(name);
   const there = [...tables].filter(([, x]) => x.bare === bare);
   const same = there.find(([, x]) => x.schema === schema);
-  tables.set(same ? same[0] : there.length ? `${schema || 'dbo'}.${bare}` : bare, { name: unquote(parts(name).pop()), bare, schema, columns });
+  tables.set(same ? same[0] : there.length ? `${schema || 'dbo'}.${bare}` : bare, { name: unquote(parts(name).pop()), bare, schema, named: parts(name).length > 1, columns });
 }
 
 // The tables of SQL text: Map(name -> { name, bare, schema, columns: [names] }),
@@ -149,10 +152,10 @@ export function parseDdl(sql, tables = new Map(), warnings = []) {
     }
     if (m) { warnings.push(`CREATE TABLE ${unquote(parts(m[1]).pop())} without a column list (AS SELECT, LIKE, PARTITION OF) not read: write its columns in design.md`); continue; }
     m = st.match(re(String.raw`^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${NAME}(?:\s*,\s*${NAME})*)`));
-    if (m) { for (const t of m[1].split(/\s*,\s*/)) tables.delete(keyOf(tables, t, { drop: true })); continue; }
+    if (m) { for (const t of m[1].split(/\s*,\s*/)) tables.delete(keyOf(tables, t, warnings, { drop: true })); continue; }
     m = st.match(re(String.raw`^(?:ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+RENAME\s+TO\s+(${NAME})|RENAME\s+TABLE\s+(${NAME})\s+TO\s+(${NAME}))`));
     if (m) {
-      const from = keyOf(tables, m[1] ?? m[3]); const to = m[2] ?? m[4];
+      const from = keyOf(tables, m[1] ?? m[3], warnings); const to = m[2] ?? m[4];
       const t = tables.get(from);
       if (t) { tables.delete(from); putTable(tables, schemaName(to) || !t.schema ? to : `"${t.schema}".${to}`, t.columns); }
       continue;
@@ -160,7 +163,7 @@ export function parseDdl(sql, tables = new Map(), warnings = []) {
     if (/^EXEC(?:UTE)?\s+sp_rename\b/i.test(st)) { warnings.push('sp_rename not read: write the renamed table or column in design.md'); continue; }
     m = st.match(re(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+([\s\S]+)$`));
     if (m) {
-      const t = tables.get(keyOf(tables, m[1]));
+      const t = tables.get(keyOf(tables, m[1], warnings));
       if (!t) continue;
       // T-SQL lists several columns after one ADD or DROP COLUMN: "DROP COLUMN a, b".
       let last = null;

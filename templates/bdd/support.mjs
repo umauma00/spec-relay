@@ -284,6 +284,7 @@ export function parseNow(text) {
 // mail when its subject is the same and everyone it went to is named; a step
 // that names nobody, when the text is the same. One shown mail stands for one
 // sent mail: the same subject to a customer and to an administrator is two.
+const addresses = (text) => text.match(/[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]*\w/g)?.map((a) => a.replace(/^'/, '')) ?? [];
 export function unshownMails(items, mails) {
   const shown = items.filter((e) => e.kind === 'mail');
   const out = [];
@@ -291,8 +292,8 @@ export function unshownMails(items, mails) {
     const people = [...(m.to ?? []), ...(m.cc ?? []), ...(m.bcc ?? [])];
     const i = shown.findIndex((e) => {
       if (e.subject !== m.subject) return false;
-      const named = [e.to, e.cc, e.bcc].filter(Boolean).join(' ').toLowerCase().split(/[\s,;:、；<>()（）"]+/).filter(Boolean);
-      return named.length ? people.every((a) => named.includes(a.toLowerCase())) : Boolean(e.body.trim()) && m.body.includes(e.body.trim()) && !m.cc?.length && !m.bcc?.length;
+      const named = [e.to, e.cc, e.bcc].filter(Boolean).join(' ').toLowerCase();
+      return named ? people.every((a) => addresses(named).includes(a.toLowerCase())) : Boolean(e.body.trim()) && m.body.includes(e.body.trim()) && !m.cc?.length && !m.bcc?.length;
     });
     if (i >= 0) { shown.splice(i, 1); continue; }
     const list = (who) => (who ?? []).join(', ');

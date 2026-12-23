@@ -192,7 +192,11 @@ export function fnv(text) {
   for (const b of Buffer.from(text, 'utf8')) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, '0');
 }
-const BLOCK = /-----BEGIN SPEC-RELAY ANSWERS-----((?:(?!-----BEGIN SPEC-RELAY ANSWERS-----)[\s\S])*?)-----END SPEC-RELAY ANSWERS ([0-9a-f]{8})-----/;
+// A mail program may wrap the marker lines too, and quote what it wrapped.
+const GAP = String.raw`(?:[\s>]|=\r?\n|&nbsp;)+`;
+const BEGIN = `-----BEGIN${GAP}SPEC-RELAY${GAP}ANSWERS`;
+const END = `-----END${GAP}SPEC-RELAY${GAP}ANSWERS`;
+const BLOCK = new RegExp(`${BEGIN}-----((?:(?!${BEGIN})[\\s\\S])*?)${END}${GAP}([0-9a-f]{8})-----`);
 
 // The answers in a file the page wrote, or in a mail with the copied block:
 // { answers } or { problem }.
@@ -225,8 +229,8 @@ export function parseAnswers(text) {
 export function parseAllAnswers(text) {
   const blocks = [...text.matchAll(new RegExp(BLOCK.source, 'g'))];
   // A block cut on the way beside a whole one: someone's answers are missing.
-  const marks = (word) => (text.match(new RegExp(`-----${word}[\\s>]+SPEC-RELAY[\\s>]+ANSWERS`, 'g')) ?? []).length;
-  const cut = blocks.length && Math.max(marks('BEGIN'), marks('END')) > blocks.length
+  const marks = (mark) => (text.match(new RegExp(mark, 'g')) ?? []).length;
+  const cut = blocks.length && Math.max(marks(BEGIN), marks(END)) > blocks.length
     ? ['another copied block in it is cut or broken, so the answers in that block were not taken in; compare the names below with who answered, and ask the one missing for the file 「回答を書き出す」 writes'] : [];
   if (blocks.length < 2) { const r = parseAnswers(blocks[0]?.[0] ?? text); return r.problem ? { answers: [], problems: [r.problem, ...cut] } : { answers: [r.answers], problems: cut }; }
   const good = new Map();

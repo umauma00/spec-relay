@@ -78,11 +78,10 @@ without changing it (with why).
 - **Outside systems and the date.** In its test settings the new system calls
   every dependency at the address of tests/bdd/stubs.json (never the real
   one) and sends mail to its SMTP port or pickup folder. It reads the date
-  through something a test can set (an injected clock), and
-  `adapters/new.mjs` gets the twin of `setNow(date)`. The calls and mails it
-  sends must match the old system's: `check` and `compare` show any that differ.
-- **Signing in.** `adapters/new.mjs` gets the twin of `signIn({ page,
-  context, user, secret })`, the way design.md ログインの扱い says. With SSO, an
+  through something a test can set (an injected clock), and `setNow(date)`
+  gets its twin. The calls and mails it sends must match the old system's: `check` and `compare` show any that differ.
+- **Signing in.** `signIn({ page, context, user, secret })` gets its twin,
+  the way design.md ログインの扱い says. With SSO, an
   outside IdP or Windows sign-in, build the test-only way in (a test profile
   or setting that signs in a fixed user with the same roles) so that it is
   off unless the test settings turn it on (the setting is in no production

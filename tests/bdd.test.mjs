@@ -606,6 +606,9 @@ test('a mail with the blocks of two people brings both in; a broken one is named
   fs.writeFileSync(path.join(dir, 'mail.txt'), mail);
   assert.equal(importAnswers(root, [dir], quietly).code, 0);
   assert.deepEqual(answerState(ord(root), readAnswers(root, 'ORD'))['ORD-001'].current.map((a) => [a.reviewer, a.choice]).sort(), [['佐藤', 'keep'], ['田中', 'change']]);
+  // The markers wrapped on the way: the same answers, read once.
+  const html = sato.join('\r\n').replace('SPEC-RELAY ANSWERS--', 'SPEC-RELAY\r\nANSWERS--').replace('END SPEC', 'END =\r\nSPEC');
+  assert.deepEqual([parseAllAnswers(`${sato.join('\n')}\n${html}`), parseAllAnswers(html)].map((p) => [p.answers.length, p.problems]), [[1, []], [1, []]]);
   // The same block twice (the text and the HTML of one mail): one that reads is enough.
   const mangled = [...sato.slice(0, 1), 'AAAA', ...sato.slice(1)];
   assert.deepEqual([parseAllAnswers([...sato, ...mangled].join('\n'))].map((p) => [p.answers.length, p.problems.length]), [[1, 0]]);
@@ -616,8 +619,7 @@ test('a mail with the blocks of two people brings both in; a broken one is named
   const cut = parseAllAnswers([...sato.slice(0, 3), ...tanaka].join('\n'));
   assert.equal(cut.answers[0].reviewer, '田中');
   // Whoever's block was cut, its answers do not go missing silently.
-  const wrapped = [...tanaka.slice(0, -1), ...tanaka.at(-1).split(' ')];
-  for (const lost of [cut, ...[tanaka.slice(0, -1), tanaka.slice(1), wrapped].map((own) => parseAllAnswers([...own, ...sato.map((l) => `> ${l}`)].join('\n')))]) {
+  for (const lost of [cut, ...[tanaka.slice(0, -1), tanaka.slice(1)].map((own) => parseAllAnswers([...own, ...sato.map((l) => `> ${l}`)].join('\n')))]) {
     assert.equal(lost.answers.length, 1);
     assert.match(lost.problems.join(), /another copied block in it is cut or broken/);
   }
@@ -995,6 +997,8 @@ test('a file that depends on what the lock does not see, or an adapter that wait
   assert.match(problem('steps/ORD.mjs', "const m = await import('../adapters/new.mjs');\n"), /may change after the review/);
   assert.match(problem('adapters/old/ORD.mjs', "import { secret } from '../../support.mjs';\n"), /imports support\.mjs, which loads the adapters itself/);
   assert.equal(problem('steps/ORD.mjs', "import { Given, adapter } from '../support.mjs';\nimport { x } from './ORD/parts.mjs';\nimport { y } from './helpers/y.mjs';\n"), '');
+  assert.match(problem('steps/shared.mjs', "import rules from '../../../app/rules.mjs';\n"), /a file outside tests\/bdd\//);
+  assert.equal(problem('adapters/old/ORD.mjs', "// Do not import '../../support.mjs'\n/** @type {import('../../support.mjs').Page} */\nexport default { async signIn() { await import('../../support.mjs'); } }; // from './RET.mjs'\n"), '');
   assert.equal(problem('adapters/new/ORD.mjs', "import { db } from '../new.mjs';\nimport { x } from './db.mjs';\n"), '');
 });
 
@@ -1013,6 +1017,7 @@ test('every mail the business has not seen is evidence: one shown mail stands fo
   // An address that ends with another is not that other one.
   const two = ['info@x.jp', 'admin-info@x.jp'].map((a) => ({ to: [a], subject: 'S', body: a }));
   assert.deepEqual(unshownMails([{ kind: 'mail', to: '管理者 <admin-info@x.jp>', subject: 'S', body: '' }], two).map((m) => m.to), ['info@x.jp']);
+  for (const to of ['info@x.jp，admin-info@x.jp', '宛先：info@x.jp様／admin-info@x.jp', "'info@x.jp'・<admin-info@x.jp>."]) assert.deepEqual(unshownMails([{ kind: 'mail', to, subject: 'S', body: '' }], [{ ...two[0], cc: ['admin-info@x.jp'] }]), [], to);
   const mail = (to, more = {}) => ({ to: [to], cc: [], subject: 'ご注文', body: `${to} 様`, ...more });
   const customer = mail('c@example.com'); const admin = mail('admin@example.com');
   assert.deepEqual(unshownMails([], [customer, admin]).map((m) => m.to), ['c@example.com', 'admin@example.com']);
@@ -1520,6 +1525,12 @@ test('ddl: the same name in two schemas is two tables, and a column may be calle
   assert.deepEqual(parseDdl('CREATE TABLE history.orders (id int); CREATE TABLE public.orders (id int); ALTER TABLE orders ADD total int;').get('orders').columns, ['id']);
   assert.equal(parseDdl('CREATE TABLE dbo.orders (id int); DROP TABLE staging.orders;').size, 1);
   assert.deepEqual(parseDdl('CREATE TABLE orders (id int); ALTER TABLE shop.orders ADD total int;').get('orders').columns, ['id', 'total']);
+  assert.deepEqual(parseDdl('CREATE TABLE archive.orders (id int); CREATE TABLE orders (id int); ALTER TABLE shop.orders ADD tax int;').get('dbo.orders').columns, ['id', 'tax']);
+  assert.equal(parseDdl('CREATE TABLE archive.orders (id int); DROP TABLE IF EXISTS dbo.orders; CREATE TABLE dbo.orders (id int);').size, 2);
+  // What cannot be told apart is said, not dropped.
+  const unsaid = [];
+  parseDdl('CREATE TABLE shop.orders (id int); CREATE TABLE archive.orders (id int); ALTER TABLE orders ADD tax int; CREATE TABLE tmp (id int); DROP TABLE shop.tmp;', new Map(), unsaid);
+  assert.deepEqual(unsaid.map((w) => w.split(':')[0]), ['ALTER TABLE orders not applied', 'DROP TABLE shop.tmp not applied']);
   assert.deepEqual(parseDdl('CREATE TABLE sales.orders (id int); ALTER TABLE orders ADD total int;').get('orders').columns, ['id', 'total']);
 });
 

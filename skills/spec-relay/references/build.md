@@ -20,10 +20,10 @@ system. Then, for a feature whose status says "implement":
    its module under the target root, `tests/bdd/adapters/new/<ID>.mjs`, and
    the shared `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json` when it
    holds them (one implementer at a time; see
-   [Working in parallel](parallel.md)). `adapters/new.mjs` and
-   `adapters/new/<ID>.mjs` get the twin of every function in
-   `adapters/old.mjs` and `adapters/old/<ID>.mjs`, `snapshot()` included, with
-   the same table and column names; `paths.json` lists every path the new system changed, form targets
+   [Working in parallel](parallel.md)). Every function of `adapters/old.mjs`
+   gets its twin in `adapters/new.mjs`, and one of `adapters/old/<ID>.mjs` in
+   `adapters/new/<ID>.mjs`, `snapshot()` included, with the same table and
+   column names; `paths.json` lists every path the new system changed, form targets
    and redirects too, so that the runs compare screen by screen. `setNow`
    gets its twin too, and the new system reads its clock through something a
    test can set; `signIn` gets its twin, with a test-only way in when

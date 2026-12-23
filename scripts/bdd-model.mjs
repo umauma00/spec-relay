@@ -399,10 +399,14 @@ function codeProblem(rel, code, owner, stepOwners) {
   const adapter = rel.startsWith('adapters/');
   if (adapter && usesOutside(code)) return `${BDD_DIR}/${rel} uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step`;
   if (!adapter && asksSide(code)) return `${BDD_DIR}/${rel} uses \`side\` or SPEC_RELAY_SIDE: a step must do the same on both systems; put what differs in adapters/old.mjs and adapters/new.mjs`;
-  for (const [, spec] of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"](\.[^'"]*)['"]/g)) {
+  // Not what a comment says.
+  const text = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/\s.*$/gm, '');
+  for (const [all, spec] of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"](\.[^'"]*)['"]/g)) {
     const target = path.posix.join(path.posix.dirname(rel), spec);
     // support.mjs waits for the adapter it loads: neither would ever finish.
-    if (adapter && target === 'support.mjs') return `${BDD_DIR}/${rel} imports support.mjs, which loads the adapters itself: no test would start. Read a login value with process.env.NAME (signIn gets secret() as an argument)`;
+    // An import() inside a function comes later and does no harm.
+    if (adapter && target === 'support.mjs' && !all.includes('(')) return `${BDD_DIR}/${rel} imports support.mjs, which loads the adapters itself: no test would start. Read a login value with process.env.NAME (signIn gets secret() as an argument)`;
+    if (target.startsWith('../') && !isOpen(rel)) return `${BDD_DIR}/${rel} imports ${spec}, a file outside ${BDD_DIR}/ that the kit cannot lock; put a copy in ${BDD_DIR}/`;
     const other = stepOwner(target, stepOwners);
     if (other && ownerKey(other) !== owner) return `${BDD_DIR}/${rel} imports ${spec}, a file of feature ${other} alone: a change there would not send ${owner ? 'this feature' : 'the other features'} back; put what both need in a shared file, or write it in both`;
     if (!isOpen(rel) && isOpen(target)) return `${BDD_DIR}/${rel} imports ${spec}, which may change after the review; the steps and the old adapter must not depend on it`;

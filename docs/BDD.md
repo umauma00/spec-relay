@@ -67,7 +67,7 @@ flowchart LR
 
 ステップは、利用者と同じ見つけ方（`getByRole`・`getByLabel`・`getByText`）で画面を操作します。元と新しいシステムで違うもの（データの入れ方、パス）は `adapters/` と `paths.json` に置き、ステップの中で新旧を分けません。証拠は `evidence.shot(page, '説明')`・`evidence.table(題, 列, 行)`・`evidence.mail({ to, cc, bcc, subject, body })`・`evidence.text(題, 本文)` で残します。画面写真を残さなかったシナリオは、最後の画面が自動で残ります。
 
-ステップの `adapter` は、共通の `adapters/<old|new>.mjs` に、その機能の `adapters/<old|new>/<機能 ID>.mjs` を足したものです。同じ名前の関数を両方に書くと、どちらが動くか分からなくなるので止まります。`snapshot()` だけは両方に書け、返した表を合わせて記録します（同じ表を両方で返すと、データを読めなかった記録になり、`gaps` が挙げます）。アダプターから `support.mjs` は読み込めません（`support.mjs` がアダプターを読み込むためです。`run` が理由を出して止まります）。環境変数は `process.env.名前` で読みます。ほかの機能だけのファイルも読み込めません。
+ステップの `adapter` は、共通の `adapters/<old|new>.mjs` に、その機能の `adapters/<old|new>/<機能 ID>.mjs` を足したものです。同じ名前の関数を両方に書くと、どちらが動くか分からなくなるので止まります。`snapshot()` だけは両方に書け、返した表を合わせて記録します（同じ表を両方で返すと、データを読めなかった記録になり、`gaps` が挙げます）。アダプターから `support.mjs` は読み込めません（`support.mjs` がアダプターを読み込むためです。`run` が理由を出して止まります）。環境変数は `process.env.名前` で読みます。ステップとアダプターは、ほかの機能だけのファイルと `tests/bdd/` の外のファイルも読み込めません（変わっても固定が気付けないため）。
 
 ステップが何もしなくても、キットは毎回これを記録します（`migration/runs/<old|new>/<ID>.json`）。
 
