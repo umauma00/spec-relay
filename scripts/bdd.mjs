@@ -284,7 +284,7 @@ export function importResolutions(root, file, { buildId } = {}) {
     const record = sealRecord({ kind: 'spec-relay-decisions', feature: feature.id, decisions });
     fs.mkdirSync(reviewDir(root, feature.id), { recursive: true });
     fs.writeFileSync(resolutionFile(root, feature.id), `${JSON.stringify(record, null, 2)}\n`);
-    return { code: 0, problems: [] };
+    return { code: 0, problems: [], feature: feature.id, added: decisions.length - input.decisions.length };
   } catch (error) { return { code: 1, problems: [`${file}: ${error.message}`] }; }
 }
 
@@ -409,7 +409,10 @@ function inventoryText(i) {
     ...Object.values(i.inputs ?? {}), sources && `根拠 ${sources}`, i.nextAction && `次の操作 ${i.nextAction}`].filter(Boolean).join(' ');
 }
 
-function inventoryReport(root, features, id, project = createProjectContext(root), { recheck = true, phase = 'new' } = {}) {
+// A legacy system has thousands of candidates nobody has rated yet. status,
+// gaps and finish run at every step, so they give their number only;
+// `every` (inventory check) keeps the list in its findings.
+function inventoryReport(root, features, id, project = createProjectContext(root), { recheck = true, phase = 'new', every = false } = {}) {
   const context = {};
   const analysis = analysisSummary(root, { recheck, context });
   const mode = analysis?.mode ?? 'off';
@@ -468,8 +471,10 @@ function inventoryReport(root, features, id, project = createProjectContext(root
   };
   report.counts.unevaluated = report.counts.unclassified - report.counts.highRisk;
   delete report.unclassifiedPool;
-  notices.push(`inventory: 必要な例 ${cases.length}件 記載済み ${written}件 不足 ${cases.length - written}件 未分類 ${report.counts.unclassified}件（高リスク ${report.counts.highRisk}件、リスク未評価 ${report.counts.unevaluated}件）`);
-  for (const i of findings) {
+  notices.push(`inventory: 必要な例 ${cases.length}件 記載済み ${written}件 不足 ${cases.length - written}件 未分類 ${report.counts.unclassified}件（高リスク ${report.counts.highRisk}件、リスク未評価 ${report.counts.unevaluated}件）${report.counts.unevaluated ? `。リスク未評価の一覧は inventory check ${id ?? '<ID>'} --json` : ''}`);
+  const listed = findings.filter(i => i.code !== 'unclassified' || i.blocking);
+  if (!every) report.findings = listed;
+  for (const i of listed) {
     if (i.blocking === false && !i.nextAction) continue;
     (mode === 'required' && i.blocking !== false ? problems : notices).push(inventoryText(i));
   }
@@ -481,7 +486,7 @@ export function inventoryCheck(root, id) {
   const { features, problems } = readFeatures(root);
   if (problems.length) throw new Error(problems.join('\n'));
   if (reservedName(id) || !features.some(f => f.id === id)) throw new Error(`Invalid inventory feature: ${id}`);
-  const { report } = inventoryReport(root, features, id);
+  const { report } = inventoryReport(root, features, id, undefined, { every: true });
   replaceJson(root, `migration/.work/analysis/coverage/${safeName(id)}.json`, report);
   return report;
 }
@@ -594,7 +599,7 @@ const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から
 
 const ACCEPTANCE = 'migration/runs/acceptance.json';
 const labels = {
-  blocked: '要修正', failed: '手動確認で不一致・要修正', pending: '自動検査完了・手動確認待ち',
+  working: '仕上げ前', blocked: '要修正', failed: '手動確認で不一致・要修正', pending: '自動検査完了・手動確認待ち',
   ready: '最終受入待ち', accepted: '受入済み', stale: '受入の再確認が必要',
 };
 
@@ -712,8 +717,11 @@ function evaluateProject(root, options) {
 export function status(root) {
   const { st, summary, record } = evaluateProject(root);
   for (const row of st.rows) {
-    if (row.done && (row.unapprovedDifferences || row.manualPending.length)) row.next = summary.acceptance.label;
+    if (!row.done || !(row.unapprovedDifferences || row.manualPending.length)) continue;
+    row.next = row.manualPending.some(r => r.failed) ? labels.failed : row.unapprovedDifferences ? '新旧の差の判断待ち' : '手動確認・タグ別の判断の記録待ち';
   }
+  // While features are still being written or run, nothing is wrong yet.
+  if (summary.acceptance.code === 'blocked' && !(st.rows.length && st.rows.every(r => r.done))) summary.acceptance = { code: 'working', label: labels.working };
   const { acceptance } = summary;
   if (st.nextReason && !st.next?.startsWith('survey:') && st.next === st.nextReason.reason) st.next = `${acceptance.label}（${st.next}）`;
   if (st.next?.startsWith('finished:') || st.next?.startsWith('finish:') || acceptance.code === 'stale') {

@@ -131,6 +131,8 @@ const part = s => /[.[\]]/.test(s) ? `[${s.replaceAll(']', ']]')}]` : s;
 const label = row => row.schema ? `${part(row.schema)}.${part(row.name)}` : part(row.name);
 /** @param {Row[]} rows */
 const byName = rows => new Map(rows.map(row => [label(row).toLowerCase(), row]));
+/** @param {Row[]} columns @returns {string[]} */
+const order = columns => [...columns].sort((a, b) => a.ordinal - b.ordinal).map(c => c.name.toLowerCase());
 /** @param {any[]} rows */
 const multiset = rows => rows.map(r => JSON.stringify(r)).sort().map(s => JSON.parse(s));
 
@@ -175,8 +177,14 @@ export function compareSchemas(oldSnap, newSnap, allowances = { schemaVersion: 1
     }
   }
   match(before.tables, after.tables, '', 'table', (target, a, b) => {
+    // Compare the order of the columns both sides have. column_id keeps the gap
+    // of a dropped column, so the raw numbers differ after recreating a table.
+    const shared = [a.columns, b.columns].map(order);
+    /** @param {number} side @param {Row} row */
+    const place = (side, row) => shared[side].filter(n => shared[1 - side].includes(n)).indexOf(row.name.toLowerCase()) + 1;
     match(a.columns, b.columns, `${target}.`, 'column', (path, x, y) => {
-      for (const field of ['ordinal', 'nullable']) diff(path, field, x[field], y[field]);
+      diff(path, 'ordinal', place(0, x), place(1, y));
+      diff(path, 'nullable', x.nullable, y.nullable);
       for (const field of ['type', 'identity', 'computed', 'default']) {
         if (x[field] && y[field]) {
           for (const k of Object.keys(x[field])) diff(path, `${field}.${k}`, x[field][k], y[field][k]);

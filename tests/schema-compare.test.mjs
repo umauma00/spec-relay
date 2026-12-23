@@ -45,17 +45,28 @@ test('scale, nullability and primary key are separate and scoped by schema', () 
   assert.equal(result.problems.length, 3);
 });
 
+test('a gap left by a dropped column and an added column do not move the other columns', () => {
+  const old = fixture();
+  // The old database once dropped its second column: column_id 1, 3.
+  old.tables[0].columns[1].ordinal = 3;
+  assert.deepEqual(compareSchemas(old, fixture()).differences, []);
+  const next = fixture();
+  next.tables[0].columns[1].ordinal = 3;
+  next.tables[0].columns.push({ ...structuredClone(next.tables[0].columns[0]), name: 'Added', ordinal: 2 });
+  assert.deepEqual(compareSchemas(old, next).differences.map(d => [d.target, d.property]), [['dbo.Orders.Added', 'column']]);
+});
+
 test('type, ordinal, identity, defaults, computed columns and trigger properties', () => {
   const next = fixture();
   const t = next.tables[0];
   Object.assign(t.columns[0].type, { name: 'Money', systemType: 'money', userType: 'Price', precision: 19, maxLength: 10, collation: 'Japanese_CI_AS' });
-  t.columns[0].ordinal++;
+  t.columns[0].ordinal = 3;
   t.columns[1].identity.seed = '9007199254740993';
   t.columns[0].default.definition = '(1)';
   t.columns[0].computed = { definition: 'Id+1', persisted: true };
   Object.assign(t.triggers[0], { disabled: true, events: ['DELETE'], definition: "SELECT 'a b'" });
   assert.deepEqual(compareSchemas(fixture(), next).differences.map(d => d.property).sort(), [
-    'ordinal', 'type.name', 'type.systemType', 'type.userType', 'type.precision', 'type.maxLength', 'type.collation',
+    'ordinal', 'ordinal', 'type.name', 'type.systemType', 'type.userType', 'type.precision', 'type.maxLength', 'type.collation',
     'identity.seed', 'default.definition', 'computed', 'trigger.disabled', 'trigger.events', 'trigger.definition',
   ].sort());
 });

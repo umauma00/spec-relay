@@ -1,7 +1,7 @@
 const web = { fetch: 'http.request', 'fs.writeFile': 'file.write', 'fs.writeFileSync': 'file.write' };
 const apis = {
   javascript: web, typescript: web,
-  php: { file_put_contents: 'file.write', mail: 'mail.send', mb_send_mail: 'mail.send', exec: 'process.exec' },
+  php: { file_put_contents: 'file.write', curl_exec: 'http.request', mail: 'mail.send', mb_send_mail: 'mail.send', exec: 'process.exec' },
   java: { 'Files.writeString': 'file.write', 'Files.write': 'file.write' },
   csharp: { SaveChangesAsync: 'db.write', SaveChanges: 'db.write', 'File.WriteAllText': 'file.write' },
   python: { 'requests.post': 'http.request', 'requests.get': 'http.request', 'subprocess.run': 'process.exec' },
@@ -19,6 +19,30 @@ function httpContext(args) {
   const call = context?.firstNamedChild;
   return call?.type === 'function_call_expression' && call.childForFieldName('function')?.text.toLowerCase() === 'stream_context_create' &&
     call.descendantsOfType('array_element_initializer').some((entry) => /^['"]http['"]\s*=>/i.test(entry.text));
+}
+
+// Old PHP and C# mostly write with SQL text, not with a repository. A literal
+// that starts with a writing verb says what it does; a statement built
+// elsewhere ($sql) may write, so the known database calls are listed with low
+// confidence rather than left out. A literal that only reads is no effect.
+const sqlCalls = {
+  php: /^(?:mysql_(?:unbuffered_|db_)?query|mysqli_(?:real_|multi_)?query|pg_query|sqlsrv_query|odbc_exec|(?:mysqli_|mysqli_stmt_|sqlsrv_|oci_|odbc_|pg_)execute|.*\.(?:exec|execute|multi_query))$/,
+  csharp: /\.ExecuteNonQuery(?:Async)?$/,
+  java: /\.(?:executeUpdate|executeLargeUpdate)$/,
+};
+const sqlMethod = /\.(?:query|exec|execute|prepare|multi_query|executeUpdate|prepareStatement|ExecuteSqlCommand(?:Async)?|ExecuteSqlRaw(?:Async)?)$/i;
+const sqlWrite = /^[a-z@$]{0,2}["']{1,3}\s*(?:insert|update|delete|replace|merge|truncate|create|alter|drop|exec|call)\b/i;
+const sqlRead = /^[a-z@$]{0,2}["']{1,3}\s*(?:select|show|describe|explain|set|use)\b/i;
+
+function sqlEffect(language, name, args) {
+  const known = sqlCalls[language]?.test(name);
+  if (!known && !sqlMethod.test(name)) return null;
+  const texts = args?.namedChildren.filter((n) => !n.isExtra && !n.type.includes('comment')).map((n) => n.text) ?? [];
+  if (texts.some((t) => sqlWrite.test(t))) return { category: 'db.write', basis: 'sql-literal', confidence: 'high' };
+  if (!known || texts.some((t) => sqlRead.test(t))) return null;
+  // ExecuteNonQuery and executeUpdate exist to write; a PHP query call may only read.
+  return language === 'php' ? { category: 'db.write', basis: 'sql-unresolved', confidence: 'low' }
+    : { category: 'db.write', basis: 'method-name', confidence: 'medium' };
 }
 
 // file_get_contents with a context argument we cannot resolve inline (a
@@ -40,6 +64,11 @@ export function classify(language, callee, args, rules) {
   if (Object.hasOwn(apis[language], api)) return { category: apis[language][api], basis: 'api-name', confidence: 'high' };
   if (language === 'php' && api === 'file_get_contents' && httpContext(args)) {
     return { category: 'http.request', basis: 'http-context', confidence: 'medium' };
+  }
+  const sql = sqlEffect(language, api, args);
+  if (sql) return sql;
+  if (language === 'csharp' && /\.(?:PostAsync|PutAsync|DeleteAsync|SendAsync|GetResponse(?:Async)?)$/.test(name)) {
+    return { category: 'http.request', basis: 'method-name', confidence: 'medium' };
   }
   if (/(?:repository|repo)\.save$/i.test(name)) return { category: 'db.write', basis: 'method-name', confidence: 'medium' };
   if (/^(cache|memory|map|list)\.save$/i.test(name)) return { category: 'external.call', basis: 'ambiguous-name', confidence: 'low' };
