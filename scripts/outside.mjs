@@ -201,7 +201,7 @@ export function bodyText(bytes, contentType = '') {
 // compare pages show it. A key, token or password becomes *** and the start of
 // its hash, so that another value still shows as a difference. Both sides of a
 // name count: user[password], ctl00$Password, passwordConfirm.
-const SECRET = /(?:^|_)(?:(?:api|access|private|secret|subscription|auth|client|app|shared|encryption|signing)_?key|token|secret|pass_?word|passwd|pwd|pass|passphrase|signature|sig|authorization|credentials?)(?:_?(?:\d+|confirm(?:ation)?|current|new|old))*$/;
+const SECRET = /(?:^|_)(?:(?:api|access|private|secret|subscription|auth|client|app|shared|encryption|signing)_?key|token|secret|pass_?word|passwd|pwd|pass|passphrase|signature|sig|authorization|credentials?)(?:_?(?:\d|confirm(?:ation)?|current|new|old))*$/;
 const isSecret = (name) => /パスワード|暗証番号/.test(name) || SECRET.test(String(name)
   .replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').toLowerCase()
   .replace(/[^a-z0-9]+/g, '_').replace(/_$/, ''));
@@ -214,26 +214,71 @@ export const maskQuery = (search) => String(search ?? '').split('&').map((part, 
   const value = part.slice(at + 1);
   return isSecret(name) || /^key$/i.test(name) ? `${part.slice(0, at)}=${masked(value, formPart(value))}` : part;
 }).join('&');
+// Where the string, number, list or object that starts at `from` ends.
+function jsonEnd(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '"') { for (i += 1; i < text.length && text[i] !== '"'; i += 1) if (text[i] === '\\') i += 1; } else if (c === '[' || c === '{') depth += 1;
+    else if (c === ']' || c === '}') { depth -= 1; if (depth < 0) return i; } else if (depth === 0 && /[,\s<&;]/.test(c)) return i;
+    if (depth === 0 && /["\]}]/.test(c)) return Math.min(i + 1, text.length);
+  }
+  return text.length;
+}
+// JSON members, XML elements and attributes with a secret name, wherever they
+// stand: a JSON text inside a form field, an XML text inside CDATA.
+function maskMarkup(text) {
+  let json = '';
+  let done = 0;
+  const string = /"((?:[^"\\]|\\.)*)"(\s*:\s*)?/g;
+  for (let m = string.exec(text); m; m = string.exec(text)) {
+    const from = string.lastIndex;
+    if (m[2] === undefined || from >= text.length || !isSecret(m[1])) continue;
+    const to = jsonEnd(text, from);
+    const raw = text.slice(from, to);
+    if (/^(?:null|true|false)?$/.test(raw)) continue;
+    json += `${text.slice(done, from)}"${masked(/^".*"$/s.test(raw) ? raw.slice(1, -1) : raw.replace(/^"/, ''))}"`;
+    done = to;
+    string.lastIndex = to;
+  }
+  const xml = json + text.slice(done);
+  let out = '';
+  done = 0;
+  for (const m of xml.matchAll(/<(?:[\w.-]+:)?([\w.-]+)(?:\s[^<>]*)?>/g)) {
+    const from = m.index + m[0].length;
+    if (m.index < done || m[0].endsWith('/>') || !isSecret(m[1])) continue;
+    const value = /^(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<])*/.exec(xml.slice(from))[0];
+    if (!value.trim()) continue;
+    out += xml.slice(done, from) + masked(value);
+    done = from + value.length;
+  }
+  return (out + xml.slice(done))
+    .replace(/(\s)([\w.:-]+)=(["'])((?:(?!\3)[\s\S])*)(?:\3|$)/g, (all, space, name, quote, value) => (isSecret(name) ? `${space}${name}=${quote}${masked(value)}${quote}` : all));
+}
 // The start of a body, masked. It may stop in the middle of a value, so each
-// kind of value also ends where the text ends. Only the start: these patterns
-// are slow on a long text.
+// kind of value also ends where the text ends. Only the start: some of these
+// patterns are slow on a long text.
 export function maskBody(whole, contentType = '') {
   const text = clip(whole);
-  const start = /^\s*([[{<"]|--)/.exec(text)?.[1];
-  if (/x-www-form-urlencoded/i.test(contentType) ? !start || start === '--' : !start && /^[^\s=&]+=/.test(text)) return maskQuery(text);
-  if (/multipart\//i.test(contentType) || start === '--') {
-    return text.split(/(\r?\n?--[^\r\n]+\r?\n)/).map((part) => {
-      const name = /\bname="([^"\r\n]*)"/i.exec(part)?.[1];
+  const start = /^\s*([[{<"])/.exec(text)?.[1];
+  if (/x-www-form-urlencoded/i.test(contentType) && !start) return maskQuery(text);
+  const boundary = /multipart\//i.test(contentType) || /^--\S+\r?\ncontent-/i.test(text) ? /(?:^|\n)(--[^\r\n]+)/.exec(text)?.[1] : null;
+  if (boundary) {
+    // Each part begins with the end of the boundary's line; the line break before the next boundary is the boundary's.
+    return text.split(boundary).map((part) => {
       const head = /\r?\n\r?\n/.exec(part);
       if (!head) return part;
       const from = head.index + head[0].length;
-      return part.slice(0, from) + (name !== undefined && isSecret(name) ? masked(part.slice(from)) : part.slice(from));
-    }).join('');
+      const end = /\r?\n$/.exec(part.slice(from));
+      const to = end ? from + end.index : part.length;
+      const name = /\bname="([^"\r\n]*)"/i.exec(part.slice(0, from))?.[1];
+      const value = part.slice(from, to);
+      return part.slice(0, from) + (name !== undefined && isSecret(name) ? masked(value) : maskMarkup(value)) + part.slice(to);
+    }).join(boundary);
   }
-  return text
-    .replace(/"((?:[^"\\]|\\.)*)"(\s*:\s*)(?:"((?:[^"\\]|\\.)*)(?:"|\\?$)|(-?\d[\d.eE+-]*)|(\[[^\]]*(?:\]|$)))/g, (all, name, colon, value, number, list) => (isSecret(name) ? `"${name}"${colon}"${masked(value ?? number ?? list)}"` : all))
-    .replace(/<((?:[\w.-]+:)?([\w.-]+))((?:\s[^<>]*)?)>(?!\s*<(?!!\[CDATA\[))((?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<])+)/g, (all, tag, name, rest, value) => (isSecret(name) ? `<${tag}${rest}>${masked(value)}` : all))
-    .replace(/(\s)([\w.:-]+)=(["'])((?:(?!\3)[^<>])*)(?:\3|$)/g, (all, space, name, quote, value) => (isSecret(name) ? `${space}${name}=${quote}${masked(value)}${quote}` : all));
+  // A form without its type, or one name=value a line.
+  if (!start && /^[^\s=&]+=/.test(text)) return text.split(/(\r?\n)/).map((line) => maskQuery(line)).join('');
+  return maskMarkup(text);
 }
 
 export function ruleFits(rule, call, scenario) {

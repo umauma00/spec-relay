@@ -296,6 +296,7 @@ test('in a browser: what the person wrote stays when the questions change, and a
     await q('Q2 ').locator('textarea').fill('田中さん');
     // Q1's recommendation changes: Q2 goes out, the words for Q1 stay and it says why.
     edit((t) => t.replace('**推奨**：段階4', '**推奨**：段階1'));
+    assert.equal(await page.getByText('変わりました').count(), 0);
     await page.click('#send');
     await page.getByText('1 件は、質問か推奨が変わったか').waitFor();
     assert.equal(sent.length, 1);
@@ -314,6 +315,11 @@ test('in a browser: what the person wrote stays when the questions change, and a
     await q('Q1 ').getByText('送信済み：検証環境がある').waitFor();
     assert.match(sent[1], /Q1（[^：]+）：本人のことば：検証環境がある$/m);
     assert.equal(await page.locator('#send').isDisabled(), true);
+    // The other page and back: what was chosen is still there.
+    await q('Q1 ').getByLabel('分からない').check();
+    await page.getByRole('link', { name: '進み具合' }).click();
+    await page.getByRole('link', { name: '質問' }).click();
+    assert.equal(await q('Q1 ').getByLabel('分からない').isChecked(), true);
     // Words for a question answered meanwhile stay until the person closes them.
     await q('Q1 ').getByLabel('分からない').check();
     await q('Q1 ').locator('textarea').fill('やはり佐藤さん');
@@ -324,5 +330,15 @@ test('in a browser: what the person wrote stays when the questions change, and a
     await page.getByRole('button', { name: '閉じる' }).click();
     await page.reload();
     assert.equal(await page.getByText('やはり佐藤さん').count(), 0);
+    // A recommendation nobody has read yet is not chosen for them after a refused send.
+    write(dir, HEARING, fs.readFileSync(path.join(repo(), HEARING), 'utf8'));
+    await page.goto(server.url('progress'));
+    await page.goto(server.url('questions'));
+    await q('Q2 ').getByLabel('違う答え').check();
+    edit((t) => t.replace('**推奨**：段階4', '**推奨**：段階2'));
+    await q('Q1 ').getByLabel('推奨どおり').check();
+    await page.click('#send');
+    await q('Q1 ').getByText('この質問か推奨が変わりました').waitFor();
+    assert.equal(await q('Q1 ').locator('input:checked').count(), 0);
   } finally { await browser.close(); await server.close(); }
 });

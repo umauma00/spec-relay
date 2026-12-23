@@ -259,8 +259,8 @@ const showText = (q) => { const t = q.querySelector('textarea'); t.hidden = choi
 // meanwhile keeps only the words, and nothing is chosen: the choice was about another text.
 // Words whose question is gone or answered stay in a note until the person closes it.
 const draftKey = 'spec-relay-drafts-' + token; const noteKey = 'spec-relay-note-' + token; const lostKey = 'spec-relay-lost-' + token;
-const keepDrafts = (note = '') => { try { sessionStorage.setItem(draftKey, JSON.stringify(cards().filter(changed).map((q) => ({ key: q.dataset.key, heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value, moved: q.dataset.moved === '1' })))); sessionStorage.setItem(noteKey, note); return true; } catch { return false; } };
-try {
+const keepDrafts = (note = '') => { if (view !== 'questions') return false; try { sessionStorage.setItem(draftKey, JSON.stringify(cards().filter((q) => changed(q) || q.dataset.moved === '1').map((q) => ({ key: q.dataset.key, heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value, moved: q.dataset.moved === '1' })))); sessionStorage.setItem(noteKey, note); return true; } catch { return false; } };
+if (view === 'questions') try {
   const drafts = JSON.parse(sessionStorage.getItem(draftKey) ?? '[]'); const lost = JSON.parse(sessionStorage.getItem(lostKey) ?? '[]'); const lostBefore = lost.length;
   for (const d of drafts) {
     const same = cards().find((q) => q.dataset.key === d.key); const q = same ?? cards().find((c) => c.dataset.heading === d.heading);
@@ -291,12 +291,13 @@ if (send) send.addEventListener('click', async () => {
     const j = await r.json();
     if (j.ok) {
       const took = new Set(j.accepted); const left = picked.filter((q) => !took.has(q.dataset.key));
-      for (const q of picked) if (took.has(q.dataset.key)) { q.dataset.sent = '1'; q.querySelectorAll('input,textarea').forEach((x) => { x.disabled = true; }); }
+      for (const q of picked) if (took.has(q.dataset.key)) { q.dataset.sent = '1'; q.querySelectorAll('input,textarea').forEach((x) => { x.disabled = true; }); } else q.dataset.moved = '1';
       const note = 'チャットに送りました（' + j.count + ' 件）。AI がファイルに書くと、この画面も変わります。' + (left.length ? ' ' + left.length + ' 件は、質問か推奨が変わったか、答えが書かれていたため送っていません。' : '');
       if (keepDrafts(note)) { location.reload(); return; }
       msg.textContent = note;
     }
     else if (r.status === 409) {
+      for (const q of picked) q.dataset.moved = '1';
       const note = '送っていません。画面を開いた後に、質問か推奨が変わったか、答えが書かれていました。読み直して、もう一度選んでください。';
       if (keepDrafts(note)) { location.reload(); return; }
       msg.textContent = note;

@@ -345,11 +345,24 @@ test('keys, tokens and passwords never reach a run record or a recording; anothe
   assert.equal(maskBody('--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--', 'multipart/form-data; boundary=b'), '--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--');
   assert.equal(maskBody('<r><Name>n</Name><Token></Token></r>', 'text/xml'), '<r><Name>n</Name><Token></Token></r>');
   assert.equal(maskQuery('?sig=a%2fb+c'), maskQuery('?sig=a%2Fb%20c'), 'one value written in two ways is one');
+  // Lists, objects and texts inside a text; what stands beside them stays as it is.
+  for (const [body, type, masked] of [
+    ['{"users":[{"name":"a","password":"hunter2"},{"n":1}],"z":[1]}', 'application/json', /^\{"users":\[\{"name":"a","password":"\*{3}[0-9a-f]{6}"\},\{"n":1\}\],"z":\[1\]\}$/],
+    ['{"password":["a]b","hunter2"],"n":[1]}', 'application/json', /^\{"password":"\*{3}[0-9a-f]{6}","n":\[1\]\}$/],
+    ['{"credentials":{"id":1,"pin":"hunter2"},"n":null,"token":null}', 'application/json', /^\{"credentials":"\*{3}[0-9a-f]{6}","n":null,"token":null\}$/],
+    ['<data><![CDATA[<password>hunter2</password>]]></data>', 'text/xml', /^<data><!\[CDATA\[<password>\*{3}[0-9a-f]{6}<\/password>\]\]><\/data>$/],
+    ['<a password="hunter2>x" b="c"/>', 'text/xml', /^<a password="\*{3}[0-9a-f]{6}" b="c"\/>$/],
+    ['key=hunter2\nsize=10\nname=x', 'text/plain', /^key=\*{3}[0-9a-f]{6}\nsize=10\nname=x$/],
+    ['--b\r\nContent-Type: text/xml\r\n\r\n<Password>hunter2</Password>\r\n--b--', 'multipart/related; boundary=b', /<Password>\*{3}[0-9a-f]{6}<\/Password>\r\n--b--$/],
+    ['--b\r\nContent-Disposition: form-data; name="password"\r\n\r\nhunt--er2\r\n--b--', 'multipart/form-data; boundary=b', /\r\n\r\n\*{3}[0-9a-f]{6}\r\n--b--$/],
+  ]) { assert.match(maskBody(body, type), masked, body); assert.doesNotMatch(maskBody(body, type), /hunt/, body); }
+  for (const same of ['<r>\n<Password />\n</r>\n', '{"a":"say \\"password\\": no","b":[{"c":1}]}', '<r><token>\n  <x>1</x></token></r>']) assert.equal(maskBody(same, ''), same);
   // Where the record cuts the body, the cut value is masked too; a big body takes no time.
   const pad = 'x'.repeat(7960);
   for (const [body, type] of [[`{"a":"${pad}","password":"hunter2hunter2`, 'application/json'], [`<r><a>${pad}</a><password>hunter2`, 'text/xml'], [`a=${pad}&password=hunter2`, 'application/x-www-form-urlencoded']]) assert.doesNotMatch(maskBody(`${body}${'hunter2'.repeat(200)}`, type), /hunter/, type);
   const began = Date.now();
-  for (const [unit, type] of [['a', 'application/x-www-form-urlencoded'], ['name="a" ', 'text/xml'], ['\\"', 'application/json'], ['<a>', 'text/xml'], ['"a":[', 'application/json'], ['--', 'multipart/form-data']]) maskBody(`"${unit.repeat(3e6)}`.slice(unit === '\\"' ? 0 : 1), type);
+  assert.match(maskQuery(`?token${'1'.repeat(5000)}x=1`), /x=1$/);
+  for (const [unit, type] of [['a', 'application/x-www-form-urlencoded'], ['name="a" ', 'text/xml'], ['\\"', 'application/json'], ['<a>', 'text/xml'], ['"a":[', 'application/json'], ['--', 'multipart/form-data'], ['token1111111111', 'application/x-www-form-urlencoded'], ['<token>', 'text/xml'], ['"token":', 'application/json'], [' a="', 'text/xml']]) maskBody(`"${unit.repeat(3e6)}`.slice(unit === '\\"' ? 0 : 1), type);
   assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
 
   const call = { method: 'GET', path: '/a', status: 200, answeredBy: 'target' };
