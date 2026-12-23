@@ -223,7 +223,7 @@ node "$kit/scripts/bdd.mjs" inventory check ORD --json
 
 ### 適用範囲と完了判定
 
-人が `config.json` に任意の `highRiskCandidateIds`（小文字の16進64桁の候補 ID）と `requiredRuleIds`（例 `["ORD.HOLIDAY"]`）を指定できます。どちらも重複・空欄のない配列で、既定は空です。後者は規則の登録漏れ（`missing-rule`）も検出します。登録済みの全 `test` 規則を照合します。抽出の確度と業務リスクは別に扱います。どの機能にも割り当てていない候補（`unclassified`）は全体に残し、高リスク指定のないものをリスク未評価として別に数えます。
+人が `config.json` に任意の `highRiskCandidateIds`（小文字の16進64桁の候補 ID）と `requiredRuleIds`（例 `["ORD.HOLIDAY"]`）を指定できます。どちらも重複・空欄のない配列で、既定は空です。後者は規則の登録漏れ（`missing-rule`）も検出します。登録済みの全 `test` 規則を照合します。抽出の確度と業務リスクは別に扱います。どの機能にも割り当てていない候補（`unclassified`）は全体に残し、高リスク指定のないものをリスク未評価として別に数えます。リスク未評価は数千件になることがあるので、`status`・`gaps`・`finish` は件数だけを出します。一覧は `inventory check <ID> --json` の `findings` か `manifest.json` で見ます。
 
 - 設定なし・`off` なら解析を使わない旨を表示し、従来の判定を維持します。
 - `warn` は `gaps`・`status` に注意を表示し、`finish` で未解決の内容を報告書に残します。

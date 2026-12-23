@@ -2852,6 +2852,12 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   assert.equal(report().code, 2);
   save([{ ...excluded, decidedBy: '業務担当' }]);
   assert.equal(report().counts.unevaluated, candidates.length - 1);
+  // status, gaps and finish give the number of unrated candidates; only
+  // inventory check lists them (a legacy system has thousands).
+  assert.equal(report().findings.filter(i => i.code === 'unclassified').length, candidates.length - 1);
+  assert.equal(report().notices.some(n => n.includes('unclassified')), false);
+  assert.equal(status(root).inventory.findings.some(i => i.code === 'unclassified'), false);
+  assert.match(status(root).inventory.notices.join(), new RegExp(`リスク未評価 ${candidates.length - 1}件）。リスク未評価の一覧は inventory check`));
   assert.equal(report().counts.highRisk, 0);
   assert.equal(finish(root).code, 0);
   save([]);
