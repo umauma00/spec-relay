@@ -3111,6 +3111,20 @@ test('PR09 タグ別の必須記録は対象のシナリオ・必須項目・版
   assert.equal(accept(root, reviewer).code, 0);
 });
 
+test('PR10 詳細比較だけでも受入後に記録したファイルの内容を再確認する', () => {
+  const root = manualOrder();
+  assert.equal(submit(root, observation, 'b27').code, 0);
+  const options = { ...reviewer, buildId: 'b27', schemaOld: 'old.json', schemaNew: 'new.json' };
+  const snap = { schemaVersion: 1, engine: 'sqlserver', database: 'old_spec_relay', capturedAt: '2026-12-01T00:00:00Z', tables: [] };
+  write(root, options.schemaOld, JSON.stringify(snap));
+  write(root, options.schemaNew, JSON.stringify({ ...snap, database: 'new_spec_relay' }));
+  assert.equal(finish(root, options).code, 0);
+  assert.equal(accept(root, options).code, 0);
+  assert.equal(status(root).accepted, true);
+  write(root, options.schemaNew, JSON.stringify({ ...snap, database: 'other_spec_relay' }));
+  assert.equal(status(root).acceptance.code, 'stale');
+});
+
 test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {
   const { root, report, rule, save, codes } = await mappedOrder();
   fakeRun(root, 'old', { run: 'old' });

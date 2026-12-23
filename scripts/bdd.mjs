@@ -64,8 +64,8 @@
 //        未比較の例があれば check と finish は停止。差の承認でも省略できない。
 //   node bdd.mjs decision import FILE [--build-id ID]
 //   node bdd.mjs decision list ID [--json]
-//   node bdd.mjs accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...]
-//   node bdd.mjs finish [--new FILE|FOLDER] [--build-id ID] [--accept-differences]
+//   node bdd.mjs accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] [--schema-old FILE --schema-new FILE]
+//   node bdd.mjs finish [--new FILE|FOLDER] [--build-id ID] [--accept-differences] [--schema-old FILE --schema-new FILE]
 //        the end: every feature agreed and passed on the new system in one
 //        run, nothing left out (gaps), no difference beyond what the steps
 //        check unless individually approved via decision import, the
@@ -73,10 +73,11 @@
 //        and migration/finish.md, the report for the person (the @手動,
 //        @元で未確認, @変更 and @推定 scenarios, the outside systems, the
 //        differences left, the decisions of plan.md)
-//   node bdd.mjs ddl --new FILE|FOLDER [--old FILE|FOLDER]
+//   node bdd.mjs ddl [--new FILE|FOLDER] [--old FILE|FOLDER] [--schema-old FILE --schema-new FILE]
 //        the new schema against the old DDL by name (tables, columns, column
 //        counts); the old one defaults to 「DDL のファイル：」 in
 //        migration/survey/database.md, the exceptions come from design.md
+//        --schema-old and --schema-new compare SQL Server metadata snapshots.
 //   Each feature runs with the shared files of tests/bdd/ and its own steps
 //   (steps/<ID>.mjs, steps/<ID>/), never another feature's.
 //   node bdd.mjs reopen ID
@@ -117,6 +118,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareRuns, comparisonText, differenceLines, structuredDifferences, entryAssignments, entryKey, findGaps, gapText, outcomeChecks, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
+import { compareSchemas, readSchemaJson } from './schema-compare.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
@@ -137,7 +139,7 @@ const now = () => new Date().toISOString();
 
 // --- options ------------------------------------------------------------------------
 
-const VALUE = new Set(['--build-id', '--reviewer', '--reason', '--at', '--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root', '--old', '--new']);
+const VALUE = new Set(['--build-id', '--reviewer', '--reason', '--at', '--base', '--feature', '--reset', '--allow-host', '--start', '--wait-seconds', '--timeout-minutes', '--out', '--root', '--old', '--new', '--schema-old', '--schema-new']);
 const FLAG = new Set(['--dev', '--draft', '--json', '--tests-changed-after-review', '--record', '--accept-differences']);
 export function parseArgs(argv) {
   const opts = { positional: [], features: [], allow: [], old: [], new: [] };
@@ -146,7 +148,7 @@ export function parseArgs(argv) {
     if (FLAG.has(a)) { opts[a.slice(2)] = true; continue; }
     if (VALUE.has(a)) {
       const v = argv[i + 1];
-      if (v === undefined || v.startsWith('--') || (a === '--build-id' && !v.trim())) return { problem: `${a} needs a value` };
+      if (v === undefined || v.startsWith('--') || (['--build-id', '--schema-old', '--schema-new'].includes(a) && !v.trim())) return { problem: `${a} needs a value` };
       i += 1;
       if (a === '--feature') opts.features.push(v);
       else if (a === '--allow-host') opts.allow.push(v.toLowerCase());
@@ -523,7 +525,7 @@ function featureGaps(root, feature, plan, options) {
 }
 
 // The old DDL against the new schema, by name: { code, problems, allowed }.
-export function ddl(root, { old = [], new: nw = [] } = {}) {
+function ddlNames(root, { old = [], new: nw = [] }) {
   const from = old.length ? old : oldDdlFiles(root);
   if (!from.length) return { code: 2, problems: ['no old DDL: pass --old FILE|FOLDER, or write it after 「DDL のファイル：」 in migration/survey/database.md'] };
   if (!nw.length) return { code: 2, problems: ['--new FILE|FOLDER is required: the new system\'s schema (its migrations, or a dump of the test database)'] };
@@ -537,6 +539,54 @@ export function ddl(root, { old = [], new: nw = [] } = {}) {
   if (!after.tables.size) return { code: 2, problems: [`no CREATE TABLE could be read in ${nw.join(', ')}`, ...warnings] };
   const result = compareDdl(before.tables, after.tables, allowedChanges(readFile(root, 'migration/design.md') ?? ''));
   return { code: result.problems.length ? 1 : 0, ...result, schemaHash: sha(JSON.stringify([[...before.tables], [...after.tables]]), 64), warnings, counts: { old: before.tables.size, new: after.tables.size } };
+}
+
+function detailedSchema(root, { schemaOld, schemaNew }) {
+  if (!schemaOld || !schemaNew) return { code: 2, problems: ['SQL Server詳細比較には --schema-old FILE --schema-new FILE が必要です'] };
+  try {
+    const before = readSchemaJson(path.resolve(root, schemaOld));
+    const after = readSchemaJson(path.resolve(root, schemaNew));
+    const file = path.join(root, 'migration/schema-exceptions.json');
+    const rules = fs.existsSync(file) ? readSchemaJson(file) : undefined;
+    const result = compareSchemas(before, after, rules);
+    if (result.invalid) return { ...result, code: 2 };
+    return { ...result, code: result.problems.length ? 1 : 0,
+      counts: { old: before.tables.length, new: after.tables.length },
+      schemaHash: sha(JSON.stringify([before, after, rules]), 64) };
+  } catch (error) { return { code: 2, problems: [error.message] }; }
+}
+
+export function ddl(root, options = {}) {
+  const detailRequested = options.schemaOld !== undefined || options.schemaNew !== undefined || options.requireSchema;
+  if (!detailRequested) return ddlNames(root, options);
+  const detail = detailedSchema(root, options);
+  let names = null;
+  if (options.old?.length || options.new?.length || DDL_FILE(root)) {
+    try { names = ddlNames(root, options); }
+    catch (error) { names = { code: 2, problems: [error.message] }; }
+  }
+  return {
+    code: Math.max(names?.code ?? 0, detail.code), names, detail,
+    problems: [...(names?.problems ?? []), ...detail.problems.map(p => `SQL Server詳細比較${detail.code === 2 ? '（判定不能）' : ''}: ${p}`)],
+    allowed: [...(names?.allowed ?? []), ...(detail.allowed ?? [])],
+    warnings: names?.warnings ?? [], counts: { ...names?.counts, schema: detail.counts },
+    schemaHash: sha(JSON.stringify([names?.schemaHash, detail.schemaHash]), 64),
+  };
+}
+
+function databaseReport(root, result) {
+  const names = result?.detail ? result.names : result;
+  const detail = result?.detail;
+  const lines = [names ? (names.code === 0
+    ? `元の DDL のテーブル ${names.counts.old} 件の名前・カラム名・カラム数が、新しいスキーマでも同じです。`
+    : `元の DDL との比較${names.code === 2 ? '（判定不能）' : ''}：${names.problems.join('、')}`)
+    : DDL_FILE(root) ? 'まだ比べていません（--new を渡してください）。' : '元の DDL はありません。'];
+  if (names?.allowed?.length) lines.push(`design.md で認めた違い：${names.allowed.join('、')}`);
+  if (!detail) return [...lines, 'SQL Server詳細比較は実施していません。'];
+  lines.push('', 'SQL Server詳細比較（表・列・型・制約・索引・トリガー）');
+  if (detail.code === 2) return [...lines, `判定不能：${detail.problems.join('、')}`];
+  return [...lines, `旧 ${detail.counts.old} 表、新 ${detail.counts.new} 表。未承認の差 ${detail.problems.length} 件、判断済み ${detail.allowed.length} 件。`,
+    ...detail.problems.map(p => `- 未承認：${p}`), ...detail.allowed.map(p => `- 判断済み：${p}`)];
 }
 
 // --- finish -------------------------------------------------------------------------
@@ -602,13 +652,15 @@ function evaluateProject(root, options) {
   const runs = new Set(rows.filter(r => r.onNew).map(r => r.run));
   if (rows.length && (runs.size > 1 || runs.has(null))) problems.push('the features were last run on the new system in separate runs: run them all at once (bdd.mjs run new without --feature), so that a feature built later did not break an earlier one');
   let ddlResult = null;
-  if (DDL_FILE(root)) {
-    if (!nw.length) problems.push('the old system has DDL (survey/database.md): pass --new with the new schema, so its names are checked once more');
-    else {
-      try { ddlResult = ddl(root, { new: nw }); }
-      catch (error) { ddlResult = { code: 2, problems: [error.message] }; }
-      if (ddlResult.code !== 0) problems.push(...(ddlResult.problems ?? []).map((x) => `ddl: ${x}`));
-    }
+  const schemaPaths = options ? { schemaOld: options.schemaOld, schemaNew: options.schemaNew } : saved?.schemaPaths ?? {};
+  const requireSchema = /^[ \t]*(?:[-*]\s*)?SQL Server詳細比較[ \t]*[:：][ \t]*必要[ \t]*$/mi.test(
+    (readFile(root, 'migration/survey/database.md') ?? '').replace(/<!--[\s\S]*?-->/g, ''));
+  const hasDdl = DDL_FILE(root);
+  if (hasDdl && !nw.length) problems.push('the old system has DDL (survey/database.md): pass --new with the new schema, so its names are checked once more');
+  if ((hasDdl && nw.length) || requireSchema || schemaPaths.schemaOld !== undefined || schemaPaths.schemaNew !== undefined) {
+    try { ddlResult = ddl(root, { new: hasDdl ? nw : [], ...schemaPaths, requireSchema }); }
+    catch (error) { ddlResult = { code: 2, problems: [error.message] }; }
+    if (ddlResult.code !== 0) problems.push(...ddlResult.problems.map(x => `ddl: ${x}`));
   }
   // Sign-in swapped for the tests: each way says how it stays off in production.
   const signIns = tableRows(readFile(root, 'migration/design.md') ?? '', /ログインの扱い/).filter((r) => r.some((c) => c.trim()));
@@ -656,7 +708,7 @@ function evaluateProject(root, options) {
   const record = { kind: 'spec-relay-finish', inventoryScope: st.inventory.scope, previousInventoryScope: st.inventory.previousScope,
     ...(lastRequiredScope ? { lastRequiredScope } : {}),
     analysisLock: st.inventory.analysisLock, at: now(), ok, run: [...runs][0] ?? null, problems: [...new Set(problems)],
-    ...summary, version, declaration, runVersions, newPaths: nw, acceptedDifferences, legacyAcceptedDifferences: legacy };
+    ...summary, version, declaration, runVersions, newPaths: nw, schemaPaths, acceptedDifferences, legacyAcceptedDifferences: legacy };
   return { st, features, rows, ddlResult, signIns, reasons, notices, summary, record };
 }
 
@@ -754,7 +806,7 @@ function writeFinish(root, { st, features, rows, ddlResult, signIns, reasons, no
     ...(tagged(TAG.estimated).length ? ['外部の応答を推定したシナリオ（@推定）：', '', ...tagged(TAG.estimated), ''] : []),
     '## データベース',
     '',
-    ddlResult ? (ddlResult.code === 0 ? `元の DDL のテーブル ${ddlResult.counts.old} 件の名前・カラム名・カラム数が、新しいスキーマでも同じです。${(ddlResult.allowed ?? []).length ? `design.md で認めた違い：${ddlResult.allowed.join('、')}` : ''}` : `元の DDL と違う所があります：${(ddlResult.problems ?? []).join('、')}`) : DDL_FILE(root) ? 'まだ比べていません（--new を渡してください）。' : '元の DDL はありません。',
+    ...databaseReport(root, ddlResult),
     '',
     ...(rows.some(r => r.differences.length) ? ['## 新旧の違い（手順が見ていない所）', '',
       ...(Object.keys(record.acceptedDifferences).length ? ['承認済みの差は、人が意図したものと判断して認めました。'] : []),

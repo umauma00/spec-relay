@@ -148,10 +148,10 @@ test('writesRecord reads the usual ways to write a file', () => {
   for (const no of ['cat migration/questions.json', 'Get-Content migration/questions.md', 'node bdd.mjs questions sync', 'Set-Content migration/questions.json.bak x']) assert.equal(writesQuestions(no), false, no);
 });
 
-test('only the orchestrator writes migration/questions.json and migration/questions.md (edit and shell)', () => {
+test('only the orchestrator writes questions and schema exceptions (edit and shell)', () => {
   const dir = on();
   const orch = { agentType: 'spec-relay-orchestrator' };
-  for (const file of ['migration/questions.json', 'migration/questions.md']) {
+  for (const file of ['migration/questions.json', 'migration/questions.md', 'migration/schema-exceptions.json']) {
     assert.equal(edit(dir, file), null, `default agent edit ${file}`);
     assert.equal(edit(dir, file, orch), null, `orchestrator edit ${file}`);
     assert.match(edit(dir, file, sub), /only the orchestrator writes/, `subagent edit ${file}`);

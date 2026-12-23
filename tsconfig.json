@@ -18,6 +18,7 @@
   "files": [
     "scripts/inventory/coverage.mjs",
     "scripts/bdd-state.mjs",
+    "scripts/schema-compare.mjs",
     "scripts/bdd-decisions.mjs",
     "scripts/util.mjs",
     "scripts/command.mjs",

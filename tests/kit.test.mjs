@@ -330,9 +330,29 @@ test('doctor knows the same efforts as setup', async () => {
   assert.match(odd.fix, /--checker-effort high/);
 });
 
+test('SQL Server metadata export checks scope, permission and definitions before writing', () => {
+  const script = read('templates/test-db/sqlserver/export-schema.ps1');
+  for (const pattern of [
+    /_spec_relay/, /Test-DatabaseExists \$Database/, /HAS_PERMS_BY_NAME\(DB_NAME\(\), 'DATABASE', 'VIEW DEFINITION'\)/,
+    /OR ISNULL\(HAS_PERMS_BY_NAME\(NULL, NULL, 'VIEW ANY DEFINITION'\), 0\) = 1/,
+    /spec_relay_owner/, /NOT IN \(\$KeepList\)/, /user_type_id=c.user_type_id/, /system_type_id=c.system_type_id/,
+    /is_included_column/, /is_descending_key/, /key_ordinal/, /'-y', '0'/, /FOR JSON PATH/,
+  ]) assert.match(script, pattern);
+  assert.equal(script.match(/JSON_QUERY\(COALESCE\(\(SELECT/g)?.length, 7);
+  const arrays = script.matchAll(/FOR JSON PATH(?:, INCLUDE_NULL_VALUES)?\), '\[\]'\)\) AS (\[?\w+\]?)/g);
+  assert.deepEqual(Array.from(arrays, match => match[1]), ['[columns]', '[columns]', '[keys]', 'foreignKeys', 'checks', 'triggers', 'tables']);
+  for (const field of ['c.definition', 'd.definition', 'p.definition', 'i.filter_definition', 'm.definition']) {
+    assert.ok(script.includes(`${field} IS NULL`));
+  }
+  const order = ['Test-Mark $Database', 'HAS_PERMS_BY_NAME', 'THROW 50000, \'unreadable', 'DECLARE @doc', 'Invoke-KitSql', 'ConvertFrom-Json', 'WriteAllText'];
+  const positions = order.map(token => script.indexOf(token));
+  assert.ok(positions.every((pos, i) => pos >= 0 && (!i || pos > positions[i - 1])));
+  assert.doesNotMatch(script, /\b(?:insert|update|delete|drop|truncate|create|alter)\b/i);
+});
+
 test('the test database scripts are saved for Windows PowerShell 5.1 and check the mark before emptying', () => {
   for (const dir of ['templates/test-db/postgresql', 'templates/test-db/sqlserver', 'templates/test-db/mysql']) {
-    assert.deepEqual(fs.readdirSync(path.join(KIT_ROOT, dir)).sort(), ['create-old-db.ps1', 'db-common.ps1', 'reset-old.ps1'], dir);
+    assert.deepEqual(fs.readdirSync(path.join(KIT_ROOT, dir)).sort(), ['create-old-db.ps1', 'db-common.ps1', ...(dir.endsWith('sqlserver') ? ['export-schema.ps1'] : []), 'reset-old.ps1'], dir);
     for (const name of fs.readdirSync(path.join(KIT_ROOT, dir))) {
       const bytes = fs.readFileSync(path.join(KIT_ROOT, dir, name));
       // Windows PowerShell 5.1 reads a UTF-8 file without a BOM as the ANSI code page.
@@ -556,6 +576,18 @@ test('the SQL Server test database scripts create, reset, keep history and refus
   const ps = (file, ...args) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(scripts, file), ...args], { encoding: 'utf8', env });
   try {
     assert.equal(ps('create-old-db.ps1').status, 0);
+    const output = path.join(repo, 'schema.json');
+    const exported = ps('export-schema.ps1', '-Database', db, '-OutFile', output);
+    assert.equal(exported.status, 0, exported.stderr + exported.stdout);
+    const snapshot = JSON.parse(fs.readFileSync(output, 'utf8'));
+    const { compareSchemas } = await import('../scripts/schema-compare.mjs');
+    const comparison = compareSchemas(snapshot, snapshot);
+    assert.deepEqual(comparison.problems, []);
+    assert.deepEqual(comparison.differences, []);
+    assert.equal(snapshot.database, db);
+    assert.ok(snapshot.tables.some(t => t.name === 'customer'));
+    assert.ok(!snapshot.tables.some(t => ['spec_relay_owner', 'flyway_schema_history'].includes(t.name)));
+    assert.deepEqual(snapshot.tables.find(t => t.name === 'child_tbl').foreignKeys[0].columns, ['parent_id']);
     assert.equal(sql(db, "insert into dbo.customer (name) output inserted.id values (N'x')"), '3', 'the identity follows the seeded ids');
     assert.equal(ps('reset-old.ps1').status, 0);
     assert.equal(sql(db, 'select count(*) from dbo.customer'), '2');
@@ -597,6 +629,9 @@ test('the SQL Server test database scripts create, reset, keep history and refus
     assert.notEqual(ps('create-old-db.ps1').status, 0);
     assert.notEqual(ps('create-old-db.ps1', '-Recreate').status, 0);
     assert.notEqual(ps('reset-old.ps1').status, 0);
+    const refused = path.join(repo, 'refused.json');
+    assert.notEqual(ps('export-schema.ps1', '-OutFile', refused).status, 0);
+    assert.equal(fs.existsSync(refused), false);
     assert.equal(sql(db, 'select count(*) from dbo.shared'), '1');
   } finally {
     drop();

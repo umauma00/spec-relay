@@ -1,4 +1,4 @@
-﻿# テスト用のデータベースの共通部分（spec-relay の例、SQL Server 2017 以上）。create-old-db.ps1 と reset-old.ps1 が読み込む。
+﻿# テスト用のデータベースの共通部分（spec-relay の例、SQL Server 2017 以上）。create-old-db.ps1、reset-old.ps1、export-schema.ps1 が読み込む。
 # 移行するリポジトリの migration/scripts/ に写し、下の値を design.md「テスト用のデータベース」に合わせて書き換える。
 # Windows PowerShell 5.1 と PowerShell 7 で動く（日本語を含むので BOM つき UTF-8 で保存する）。SQL に " を書かない（5.1 は引数の " を正しく渡せない）。
 # 接続は環境変数 TEST_DB_SERVER（例：localhost\SQLEXPRESS、(localdb)\MSSQLLocalDB、localhost,1433）。
@@ -43,7 +43,10 @@ function Invoke-KitSql([string]$Database, [string[]]$Arguments) {
   try {
     # Set SQLCMDPASSWORD only for this sqlcmd invocation so it never lingers in the caller's environment.
     if ($env:TEST_DB_USER -and $null -ne $testPwd) { $env:SQLCMDPASSWORD = $testPwd }
-    $raw = @(& sqlcmd -S $env:TEST_DB_SERVER -d $Database -b -I -C -f 65001 -h -1 -W @auth @Arguments 2>&1)
+    # -y 0 は -W、-h と併用できない。
+    $format = @('-h', '-1', '-W')
+    if ($Arguments -contains '-y') { $format = @() }
+    $raw = @(& sqlcmd -S $env:TEST_DB_SERVER -d $Database -b -I -C -f 65001 @format @auth @Arguments 2>&1)
     $code = $LASTEXITCODE
   } finally {
     if ($null -ne $prevPwd) { $env:SQLCMDPASSWORD = $prevPwd } else { Remove-Item Env:SQLCMDPASSWORD -ErrorAction SilentlyContinue }
@@ -66,11 +69,11 @@ function Get-KitScalar([string]$Database, [string]$Sql) {
   $lines = @(Invoke-KitSql $Database @('-Q', "set nocount on; $Sql") | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
   if ($lines.Count) { $lines[0] } else { $null }
 }
-function Test-DatabaseExists {
-  [bool](Get-KitScalar 'master' "select 1 from sys.databases where name = '$Db'")
+function Test-DatabaseExists([string]$Database = $Db) {
+  [bool](Get-KitScalar 'master' "select 1 from sys.databases where name = '$Database'")
 }
-function Test-Mark {
-  [bool](Get-KitScalar $Db "select 1 where db_name() = '$Db' and object_id('spec_relay.spec_relay_owner', 'U') is not null")
+function Test-Mark([string]$Database = $Db) {
+  [bool](Get-KitScalar $Database "select 1 where db_name() = '$Database' and object_id('spec_relay.spec_relay_owner', 'U') is not null")
 }
 # SQL の文字列を一時ファイルにする（UTF-8、BOM なし）。呼んだ側が消す。
 function Write-KitSqlFile([string]$Sql) {
