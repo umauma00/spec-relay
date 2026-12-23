@@ -2,6 +2,7 @@
 // out of bdd.mjs: starting the systems and the outside stand-ins, driving
 // playwright-bdd, and recording what each scenario did. The questions,
 // approvals and status stay in bdd.mjs.
+import { evaluateFeature } from './bdd-state.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -13,8 +14,8 @@ import { readOutside, startOutside } from './outside.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
 import { posix } from './util.mjs';
 import {
-  BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, executionProblem, gherkinLib, lockChanges, openFiles,
-  readAgreed, readFeatures, readRun, recordState, runFile, runImages, safeName, sealRecord, sha, shaBytes, tagFilter, testsLock,
+  BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, executionProblem, featureInput, gherkinLib, lockChanges, openFiles,
+  readFeatures, runFile, runImages, sealRecord, sha, shaBytes, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -81,39 +82,7 @@ export const OLD_SYSTEM_JA = { runs: '動かせる', partly: '一部だけ動か
 
 // What keeps a feature from running on the new system: [] when it may run.
 export function newRunProblems(root, feature, lock) {
-  const problems = [];
-  const agreedRel = `migration/review/${safeName(feature.id)}/agreed.json`;
-  const oldRel = `${RUNS_DIR}/old/${safeName(feature.id)}.json`;
-  const oldPrefix = `${RUNS_DIR}/old/`;
-  // Records changed after the kit wrote them (seals, screenshot hashes, or
-  // unreadable/non-object JSON) judge nothing: pull agreed.json and runs/old/
-  // problems directly from recordState.
-  const relevant = recordState(root, feature.id).problems.filter((p) => p.startsWith(`${agreedRel} `) || p.startsWith(oldPrefix));
-  const agreed = readAgreed(root, feature.id);
-  const agreedObj = agreed && typeof agreed === 'object' && !Array.isArray(agreed) ? agreed : null;
-  const old = readRun(root, 'old', feature.id);
-  const issue = executionProblem(old);
-  if (issue) relevant.push(issue);
-  if (!agreedObj) return relevant.length ? relevant : [`${feature.id}: not agreed yet (bdd.mjs agree ${feature.id})`];
-  problems.push(...relevant);
-  const agreedScenarios = agreedObj.scenarios && typeof agreedObj.scenarios === 'object' && !Array.isArray(agreedObj.scenarios) ? agreedObj.scenarios : {};
-  for (const s of feature.scenarios) {
-    if (agreedScenarios[s.id] === undefined) problems.push(`${s.id}: added after the agreement; ask the reviewers about it first`);
-    else if (agreedScenarios[s.id] !== s.hash) problems.push(`${s.id}: changed after the agreement; ask the reviewers about it again`);
-  }
-  for (const id of Object.keys(agreedScenarios)) if (!feature.scenarios.some((s) => s.id === id)) problems.push(`${id}: agreed, but no longer in ${feature.file}`);
-  const oldObj = old && typeof old === 'object' && !Array.isArray(old) ? old : null;
-  // A feature whose scenarios all stay off the old system has nothing to run there.
-  if (!oldObj) { if (!problems.some((p) => p.startsWith(`${oldRel} `)) && feature.scenarios.some((s) => !excludedOn(s, 'old'))) problems.push(`${feature.id}: no run on the old system`); }
-  else if (!issue) {
-    if (oldObj.lock !== lock.hash) problems.push(`${feature.id}: tests/bdd/ changed after the last run on the old system (${lockChanges(oldObj.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`);
-    for (const s of feature.scenarios) {
-      if (excludedOn(s, 'old')) continue;
-      const r = oldObj.scenarios?.[s.id];
-      if (!r || r.hash !== s.hash || r.status !== 'passed') problems.push(`${s.id}: did not pass on the old system as it is now`);
-    }
-  }
-  return problems;
+  return evaluateFeature(featureInput(root, feature, { lock })).runReasons.map(r => r.reason);
 }
 
 export async function run(root, side, opts, { out = console.log, execute = runNode } = {}) {
@@ -141,10 +110,11 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   const all = testsLock(root);
   if (all.problems.length) return { code: 2, problems: all.problems };
   // Each feature with the shared files and its own steps only.
+  const open = side === 'new' ? openFiles(root) : undefined;
   const locks = new Map(chosen.map((f) => [f.id, testsLock(root, f)]));
   if (side === 'new') {
-    const blocked = chosen.flatMap((f) => newRunProblems(root, f, locks.get(f.id)));
-    if (blocked.length) return { code: 1, problems: blocked };
+    const reasons = chosen.flatMap(f => evaluateFeature(featureInput(root, f, { lock: locks.get(f.id) })).runReasons);
+    if (reasons.length) return { code: 1, reasons, problems: reasons.map(r => r.reason) };
   }
   const bddDir = path.join(root, BDD_DIR);
   const work = path.join(root, RUNS_DIR, '.work', side);
@@ -218,7 +188,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
     } catch { /* 対応する例を証拠不足として扱う */ }
   }
   // 外部応答の記録自体がテスト版を変えるので、その前に全機能の版とシナリオを検査する。
-  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
+  const results = chosen.map((f) => record(root, side, f, records, { evidenceDir, open, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
   const recorded = opts.record && outside?.writeRecordings ? outside.writeRecordings(active.map((f) => f.id)) : [];
   fs.rmSync(work, { recursive: true, force: true });
   const timedOut = results.some((r) => r.execution.timedOut);
@@ -268,7 +238,7 @@ function shortError(pickle) {
 }
 
 // Turns the records of one run into migration/runs/<side>/<feature id>.json.
-export function record(root, side, feature, records, { evidenceDir, base, lock, runId, outcome }) {
+export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root) : undefined, base, lock, runId, outcome }) {
   const bddDir = path.join(root, BDD_DIR);
   const mine = records.filter((r) => posix(path.relative(root, path.resolve(bddDir, r.uri))) === feature.file);
   const source = fs.existsSync(path.join(root, feature.file)) && fs.readFileSync(path.join(root, feature.file), 'utf8').replace(/^\uFEFF/, '');
@@ -317,7 +287,7 @@ export function record(root, side, feature, records, { evidenceDir, base, lock, 
   let status = 'failed';
   let reason = failure;
   if (!failure) {
-    if (moved || current.problems.length || current.hash !== lock.hash) reason = 'TESTS_CHANGED';
+    if (moved || (open && lockChanges(open, openFiles(root)).length) || current.problems.length || current.hash !== lock.hash) reason = 'TESTS_CHANGED';
     else if (!expectedExamples) { status = 'not-required'; reason = 'ALL_EXCLUDED'; }
     else if (recordedExamples !== expectedExamples) { status = 'missing-evidence'; reason = 'MISSING_EVIDENCE'; }
     else if (!outcome) reason = 'PROCESS_UNCONFIRMED';
@@ -325,5 +295,5 @@ export function record(root, side, feature, records, { evidenceDir, base, lock, 
     else status = 'passed';
   }
   const execution = { status, stage, code, signal, timedOut, reason, expectedExamples, recordedExamples, ...(launchError ? { launchError } : {}) };
-  return saveRun(root, side, feature.id, runId, { execution, base, lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open: openFiles(root) } : {}), images: kept, scenarios });
+  return saveRun(root, side, feature.id, runId, { execution, base, lock: lock.hash, lockFiles: lock.files, ...(side === 'new' ? { open } : {}), images: kept, scenarios });
 }

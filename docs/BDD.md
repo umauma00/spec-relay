@@ -22,16 +22,16 @@ flowchart LR
 | `tests/bdd/stubs.json`・`tests/bdd/stubs/<名前>/` | 外部のシステムの一覧と、その応答（下の「外部のシステム」） | 移行先の設計のあと、解析する AI |
 | `tests/bdd/support.mjs`・`sendmail.cjs`・`playwright.config.mjs`・`package*.json` | キットのテンプレート。変えない | キット |
 | `migration/runs/old/<機能 ID>.json`・`migration/runs/new/…` | 実行の結果と証拠（画面写真・行・メール） | `bdd.mjs run` |
-| `migration/review/<機能 ID>/` | レビューの HTML、取り込んだ回答（`answers/`）、合意（`agreed.json`） | `bdd.mjs review`・`import`・`agree` |
+| `migration/review/<機能 ID>/` | レビューの HTML、取り込んだ回答（`answers/`）、指摘の処置（`resolutions.json`）、合意（`agreed.json`） | `bdd.mjs review`・`import`・`resolution import`・`agree` |
 
 `tests/bdd/` のうち `adapters/new.mjs` と `paths.json` 以外は、**レビューに出したら固定**です。固定は機能ごとです。機能だけのステップ（`steps/<機能 ID>.mjs` か `steps/<機能 ID>/` の中）は、その機能だけに効きます。ほかのファイル（共通のステップ、`adapters/old.mjs` など）は全機能に効くので、変えるとすべての機能で次のことが起きます。
 
 - レビューの HTML を作った後に変えると、`agree` が止まります。もう一度元のシステムで通し、HTML を作り直して聞き直します。人が変更を読んで「確かめる内容は減っていない」と判断したときだけ、`agree --tests-changed-after-review` で合意でき、変わったファイルが agreed.json に残ります。
-- 合意の後に変えると、もう一度元のシステムで通すまで新しいシステムでは実行できず、`check` が変わったファイルを知らせます（弱いテストに変えても通ってしまうため）。
-- `adapters/new.mjs` と `paths.json` は新しいシステムに合わせて書くので固定しません。そのかわり `check` が毎回名前を出すので、完了にする前に人が読みます（ここで答えを作れば、ステップは通ってしまいます）。
+- 合意の後に変えると、関係する機能の合意と新旧の実行結果が古くなり、`run new`・`check`・`finish` が止まります。元のシステムで通し直し、差を人が確認して再合意し、新しいシステムで再実行します。`--tests-changed-after-review` は回答時と合意時のテスト版の組にだけ効きます。次の変更には使えません。
+- `adapters/new.mjs` と `paths.json` は新しいシステムに合わせて書くので固定しません。追加・変更・削除のどれでも新側の実行と完了だけを無効にします。業務合意と元の実行結果は残ります。`check` が毎回名前を出すので、完了にする前に人が読みます（ここで答えを作れば、ステップは通ってしまいます）。
 - ステップ（`steps/`）が `side` や `SPEC_RELAY_SIDE` で新旧を分けていると、`run` が止まります。`tests/bdd/` の中のリンク（ジャンクション）も、指す先を固定できないので止まります。
 
-キットが書く記録（`migration/approvals.json`、実行の記録と画面写真、取り込んだ回答、合意、レビューページの記録、`migration/runs/finish.json`）には封印（中身のハッシュ、`sealed`）が付きます。後から書き換えられた記録は、`status`・`check`・`finish` が名前を出して止まり、それを根拠にするコマンド（`agree`・`run new`・`review`・`compare`）も止まります。封印のない記録（封印が付く前の版が書いたもの）はそのまま受け付け、`status` が名前を挙げます。限界は [SAFEGUARDS.md](SAFEGUARDS.md)「限界」にあります。
+キットが書く記録（`migration/approvals.json`、実行の記録と画面写真、取り込んだ回答、指摘の処置、合意、レビューページの記録、`migration/runs/finish.json`）には封印（中身のハッシュ、`sealed`）が付きます。後から書き換えられた記録は、`status`・`check`・`finish` が名前を出して止まり、それを根拠にするコマンド（`agree`・`run new`・`review`・`compare`）も止まります。封印のない記録（封印が付く前の版が書いたもの）はそのまま受け付け、`status` が名前を挙げます。限界は [SAFEGUARDS.md](SAFEGUARDS.md)「限界」にあります。
 
 ## シナリオの書き方
 
@@ -170,6 +170,7 @@ node <kit>/scripts/bdd.mjs run old --base http://localhost:8080 --reset "<テス
 node <kit>/scripts/bdd.mjs gaps ORD              # どのシナリオも通らない入口、何も確かめない「ならば」
 node <kit>/scripts/bdd.mjs review ORD            # migration/review/ORD/review-ORD-<日時>.html
 node <kit>/scripts/bdd.mjs import 回答.json 返信メール.txt   # フォルダーを渡すと、中の .json・.txt・.eml をすべて
+node <kit>/scripts/bdd.mjs resolution import 処置.json  # 指摘がある場合
 node <kit>/scripts/bdd.mjs agree ORD
 node <kit>/scripts/bdd.mjs run new --base http://localhost:3000 --start "npm run start" --reset "<テスト DB を戻すコマンド>"
 node <kit>/scripts/bdd.mjs check ORD
@@ -189,9 +190,38 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 - `migration/runs/<old|new>/<機能ID>.json` は起動前に封印付きの `running` で上書きします。中断した記録や `execution` がない旧記録は「全体終了未確認」です。該当する側で再実行してください。
 - 各例の結果と実行全体の結果（`execution`）を別々に保存します。全例が通っても、起動・生成・後処理の失敗、タイムアウト、必須例の証拠不足、実行中のテストや対象シナリオの変更があれば終了コードは 1 です。元の側で失敗すると正式レビュー・合意・新しい側の実行に進めません。どちらの失敗も完了を保留します。
 - 自動実行の対象がない機能にも同じ実行 ID で `not-required` を記録します。`@手動` の確認は引き続き人が行います。
-- `run new` は、合意がなく、合意の後にシナリオが変わり、または元のシステムでの最後の実行の後に `tests/bdd/` が変わっていると止まります。
+- `run new` は、合意が現在も有効で、元のシステムで必要な例が現行のテストで通っている場合だけ進めます。追加の異論・未処理の指摘・テストの変更でも止まります。
 - `gaps` は、plan.md のその機能の「入口」のうち、元のシステムでどのシナリオも通らなかったもの（ブラウザーが送ったリクエストのパスとメソッドで判定）と、`expect` を1回も呼ばなかった「ならば」のステップを挙げます。入口には `/orders/*`（1階層）、`/admin/**`（何階層でも）、`/orders/{id}`・`/orders/:id`・`/orders/<id>`（1階層）、`/order.do?action=confirm`（そのクエリを含むリクエストだけ）、`POST /orders`（そのメソッドだけ）が書けます。パスでない入口（バッチ、メール受信など）は `?` として挙げ、人が確かめます。`review` も同じものを知らせます。
 - `compare` と `check` は、新旧とも通ったシナリオについて、ステップが確かめていない所の違い（通った画面、GET 以外の書き込みのリクエスト、データの変化、外部への送信）を挙げます。読み取り（GET）は比べません（新しいシステムがシングルページアプリになると、API の読み取りが必ず増えるため）。わざとの違いかどうかは人が決めます。機能の完了は止めませんが、`finish` は違いが残っていると止まり、人が認めたときだけ `--accept-differences` で完了にできます。`compare` のページは、最後の画面を新旧並べ、違う画素を赤で示します（ブラウザーの中で計算します）。
+
+## 書かれていない動きの処置
+
+`status --json` の各機能で、`canAgree` は今合意を記録できるか、`agreementValid` は保存した合意が今も有効かを示します。`canRunNew` は新側の実行可否、`automaticDone` は機能の自動検査結果です。`reasons` の `code` と `nextAction` で保留理由と次の操作を確認できます。全機能の一括実行、差の判断や未回答の質問は引き続き `finish` でも確認します。
+
+同じシナリオの同じ版について、回答者ごとに最新の回答を採用します。同じ人の同時刻の回答が食い違うときは、本人に確認して新しい日時で回答し直してもらいます。別の人の異論でも合意と完了を保留します。期待値・タグ・手順を変えたシナリオは再実行と再回答が必要です。以前の回答は履歴に残り、コメントだけの変更ならそのまま照合できます。
+
+全員が「このままでよい」でも、書かれていない動きがあれば、`import` の表示か `status --json` の `findings` で `findingId` を確認します。機能 ID、回答者、空白や改行を整えた本文が同じ指摘は、書き出し直しても同じ ID です。人が判断した内容を次のように別ファイルに書き、`bdd.mjs resolution import 処置.json` で取り込みます。
+
+```json
+{
+  "feature": "ORD",
+  "resolutions": [
+    {
+      "findingId": "ここを表示された指摘IDに置き換える",
+      "disposition": "linked",
+      "linkedScenarioIds": ["ORD-001"],
+      "reviewer": "営業部 佐藤",
+      "at": "2026-12-20T10:30:00+09:00"
+    }
+  ]
+}
+```
+
+- `linked` では、その機能に現存するシナリオを1件以上指定します。例が足りなければ先に追加してレビューします。
+- `excluded` では `linkedScenarioIds` を外し、対象外と決めた理由を `reason` に書きます。
+- `question` では `linkedScenarioIds` を外し、既存の「進行中の質問」の ID を `questionId` に書きます。答えは従来どおり `migration/questions.json`（未移行なら `questions.md`）に記録します。回答と、その指摘への `linked` または `excluded` の両方が揃うまで保留します。後の処置も同じ質問を参照します。
+
+判断者 `reviewer` と時差付き日時 `at` を各処置に書き、判断を更新するときは新しい日時にします。封印付きの `resolutions.json` は直接編集しません。指摘や処置が変わったら再合意します。`agreed.json` にシナリオとテストの版、指摘と処置を保存し、以前の合意は `agreed-<日時>.json` に残します。
 
 ## 外部のシステム
 

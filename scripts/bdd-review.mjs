@@ -138,7 +138,7 @@ function answerBlock(s) {
 
 // Answered 「このままでよい」 by everyone who answered this text, on a page made
 // with the tests as they are now: not asked again.
-const settledOn = (current, lock) => current.length > 0 && current.every((a) => a.choice === 'keep' && a.lock === lock);
+const settledOn = (current, lock) => current.length > 0 && current.every((a) => !a.conflict && a.choice === 'keep' && a.lock === lock);
 
 // What the scenario sent to other systems on the old system, in a line the
 // business reads (mails show in full with the evidence).
@@ -159,8 +159,8 @@ function scenarioCard(s, run, state, shots, dev, lock) {
   const { current, earlier } = state[s.id];
   const keptBy = current.filter((a) => a.choice === 'keep').map((a) => a.reviewer);
   const settled = settledOn(current, lock);
-  const retest = !settled && current.length > 0 && current.every((a) => a.choice === 'keep');
-  const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
+  const retest = !settled && current.length > 0 && current.every((a) => !a.conflict && a.choice === 'keep');
+  const prior = current.length ? `<div class="prior">ご回答済み：${current.map((a) => `${esc(a.reviewer)}「${a.conflict ? '回答が競合しています' : esc(CHOICES[a.choice])}」${a.comment ? `（${esc(a.comment)}）` : ''}`).join('、')}</div>` : '';
   const unverified = s.tags.includes(TAG.unverified) ? '<div class="ev-none"><b>△ いまのシステムで動かしていません。</b>元のプログラムを読んで書いたシナリオです。業務でご存じの動きと合っているか、特にご確認ください。</div>' : '';
   const estimated = s.tags.includes(TAG.estimated) ? '<div class="ev-none"><b>△ 外部のシステムの応答は、本物ではなく仕様書から作ったものです。</b>相手のシステムが実際にこう答えるかは確かめていません。</div>' : '';
   const body = `${s.description ? `<p class="sc-desc">${esc(s.description)}</p>` : ''}${changedBlock(s, earlier)}${note ? `<p class="sc-note">${esc(note)}</p>` : ''}${stepsBlock(s)}${s.outline ? examplesBlock(s, run) : ''}${flowBlock(s, run)}${unverified}${estimated}${outsideBlock(s, run)}${evidenceBlock(s, run, shots)}${dev && s.notes.length ? `<div class="dev-ref">${s.notes.map(esc).join('<br>')}</div>` : ''}`;

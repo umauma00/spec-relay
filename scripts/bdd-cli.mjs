@@ -7,7 +7,7 @@ import { comparisonText, differenceLines, issueText } from './bdd-trail.mjs';
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
-  FINISH_REPORT, QUESTIONS, agree, approve, check, ddl, finish, gaps, importAnswers, init,
+  FINISH_REPORT, QUESTIONS, agree, approve, check, ddl, finish, gaps, importAnswers, importResolutions, init,
   migrateQuestions, parseArgs, reopen, run, status,
 } from './bdd.mjs';
 import { QUESTIONS_JSON, syncQuestionsMarkdown } from './questions.mjs';
@@ -52,6 +52,12 @@ export async function main(argv) {
     if (!rest.length) { say(['import needs the answer files']); return 2; }
     const r = importAnswers(root, rest);
     if (r.problems?.length) say(r.problems);
+    return r.code;
+  }
+  if (command === 'resolution') {
+    if (rest.length !== 2 || rest[0] !== 'import') { say(['resolution import FILE']); return 2; }
+    const r = importResolutions(root, rest[1]);
+    if (r.problems.length) say(r.problems);
     return r.code;
   }
   if (command === 'agree') {
@@ -158,6 +164,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

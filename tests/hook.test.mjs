@@ -77,6 +77,7 @@ test('what the kit\'s scripts write is denied to every agent, the orchestrator t
   assert.match(edit(dir, 'migration/kit.json'), /person's settings/);
   assert.match(edit(dir, 'Migration/Approvals.json'.toLowerCase()), /bdd\.mjs approve/);
   assert.match(edit(dir, 'migration/runs/old/ORD.json'), /bdd\.mjs run/);
+  assert.match(edit(dir, 'migration/review/ORD/resolutions.json'), /resolution/);
   assert.match(edit(dir, 'migration/review/ORD/agreed.json'), /review, import, agree/);
   for (const command of [
     'Set-Content -Path migration/approvals.json -Value "{}"',
@@ -99,7 +100,7 @@ test('a cd into the repository is followed', () => {
 
 test('only the orchestrator records the person\'s decisions', () => {
   const dir = on();
-  for (const command of ['approve survey', 'import answers.json', 'agree ORD', 'reopen ORD']) {
+  for (const command of ['approve survey', 'import answers.json', 'resolution import file.json', 'agree ORD', 'reopen ORD']) {
     const line = `node "C:/kit/scripts/bdd.mjs" ${command}`;
     assert.match(shell(dir, line, sub), /only the orchestrator/, command);
     assert.equal(shell(dir, line), null, command);

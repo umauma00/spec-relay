@@ -61,7 +61,7 @@ export const writesQuestions = (command) => QUESTION_WRITES.some((pattern) => pa
 // The bdd.mjs commands that record the person's decisions.
 // Options may come before the command (bdd.mjs --root . approve survey).
 const OPTION = String.raw`--[\w-]+(?:=\S+|\s+(?!--)(?:"[^"]*"|'[^']*'|\S+))?`;
-const DECISION = new RegExp(String.raw`bdd\.mjs["']?(?:\s+${OPTION})*\s+["']?(?:approve|import|agree|reopen)\b`, 'i');
+const DECISION = new RegExp(String.raw`bdd\.mjs["']?(?:\s+${OPTION})*\s+["']?(?:approve|import|resolution|agree|reopen)\b`, 'i');
 export const recordsDecision = (command) => DECISION.test(command);
 
 export const enforced = (root) => hooksOn(readConfig(root));
@@ -124,7 +124,7 @@ export function protectedPath(root, file, { pluginRoot = KIT_ROOT, subagent = fa
   if (fold(rel) === 'migration/approvals.json') return 'only bdd.mjs approve writes approvals.json, after the person approved in the chat';
   if (subagent && (fold(rel) === 'migration/questions.json' || fold(rel) === 'migration/questions.md')) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
   if (under(rel, 'migration/runs')) return 'only bdd.mjs run writes the run records; run the scenarios again instead';
-  if (under(rel, 'migration/review')) return 'only bdd.mjs writes the review pages, the answers and the agreements (review, import, agree)';
+  if (under(rel, 'migration/review')) return 'only bdd.mjs writes the review pages, answers, agreements and resolutions (review, import, agree, resolution)';
   for (const dir of agreedFolders(root)) {
     if (under(rel, dir)) return `${dir} is agreed: the reviewers said yes to these scenarios as they are. If they must change, the person decides, then bdd.mjs reopen sets the agreement aside and the reviewers are asked again`;
   }
@@ -168,7 +168,7 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
       if (!root || !enforced(root)) continue;
       if (writesRecord(command)) return 'migration/kit.json, approvals.json, runs/ and review/ are written only by the kit\'s scripts (setup.mjs and bdd.mjs); run the script instead';
       if (subagent && writesQuestions(command)) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
-      if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, agree and reopen: they record the person\'s decisions';
+      if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, resolution, agree and reopen: they record the person\'s decisions';
     }
     return null;
   }
