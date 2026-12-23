@@ -93,7 +93,9 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 | `project-rule` | high | 設定の `rules` に一致した呼び出し（カテゴリはルール指定） |
 | `api-name` | high | `fetch`、`http.Post`、`Files.writeString`、`file_put_contents`、`mb_send_mail`、`SaveChangesAsync` など既知の API 名 |
 | `http-context` | medium | `file_get_contents` で HTTP 用の文脈（URL 文字列、`stream_context_create` の `http`）が確認できた場合のみ。通常のローカル読取は候補にしません |
-| `method-name` | medium / low | `repository.save` は medium。語尾だけの `save`・`send` は low |
+| `sql-literal` | high | `mysql_query`・`->query`・`->prepare`・`ExecuteSqlCommand` などに、`INSERT`・`UPDATE`・`DELETE` などで始まる SQL の文字列を直接渡している場合。`SELECT` などの読み取りは候補にしません |
+| `sql-unresolved` | low | `mysql_query($sql)`・`$st->execute()` のように、SQL が別の場所で作られている PHP の呼び出し。読み取りのこともあるので、元のコードで確かめます |
+| `method-name` | medium / low | `repository.save`・`ExecuteNonQuery`・`executeUpdate`・`PostAsync` は medium。語尾だけの `save`・`send` は low |
 | `ambiguous-name` | low | `cache.save` などメモリ内だけの可能性があるもの。DB 更新に確定しません |
 
 カテゴリは `http.request`・`mail.send`・`file.write`・`db.write`・`process.exec`・`external.call` と、案件ルールのカテゴリです。名前だけで断定せず、理由付きの除外や案件ルールの追加で育てます。
