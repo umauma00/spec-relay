@@ -254,27 +254,33 @@ const ready = (q) => { const c = choice(q); return c && (c !== 'other' || q.quer
 // Changed from what the page started with and not sent yet.
 const changed = (q) => !q.dataset.sent && (choice(q) !== q.dataset.default || q.querySelector('textarea').value.trim() !== '');
 const dirty = () => cards().some(changed);
-const showText = (q) => { q.querySelector('textarea').hidden = choice(q) === 'recommended' || choice(q) === ''; };
+const showText = (q) => { const t = q.querySelector('textarea'); t.hidden = choice(q) === 'recommended' || (choice(q) === '' && !t.value.trim()); };
 // What the person chose and wrote and has not sent, kept over a reload. One whose question changed
-// meanwhile keeps only the words: the choice was about another text.
-const draftKey = 'spec-relay-drafts-' + token; const noteKey = 'spec-relay-note-' + token;
-const keepDrafts = (note = '') => { try { sessionStorage.setItem(draftKey, JSON.stringify(cards().filter(changed).map((q) => ({ key: q.dataset.key, heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value })))); sessionStorage.setItem(noteKey, note); return true; } catch { return false; } };
+// meanwhile keeps only the words, and nothing is chosen: the choice was about another text.
+// Words whose question is gone or answered stay in a note until the person closes it.
+const draftKey = 'spec-relay-drafts-' + token; const noteKey = 'spec-relay-note-' + token; const lostKey = 'spec-relay-lost-' + token;
+const keepDrafts = (note = '') => { try { sessionStorage.setItem(draftKey, JSON.stringify(cards().filter(changed).map((q) => ({ key: q.dataset.key, heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value, moved: q.dataset.moved === '1' })))); sessionStorage.setItem(noteKey, note); return true; } catch { return false; } };
 try {
-  const drafts = JSON.parse(sessionStorage.getItem(draftKey) ?? '[]'); const lost = [];
+  const drafts = JSON.parse(sessionStorage.getItem(draftKey) ?? '[]'); const lost = JSON.parse(sessionStorage.getItem(lostKey) ?? '[]'); const lostBefore = lost.length;
   for (const d of drafts) {
     const same = cards().find((q) => q.dataset.key === d.key); const q = same ?? cards().find((c) => c.dataset.heading === d.heading);
     if (!q) { if (d.text.trim()) lost.push(d.heading + '：' + d.text); continue; }
-    if (!same && !d.text.trim()) continue;
-    const radio = q.querySelector('input[value="' + (same ? d.choice : 'other') + '"]'); if (radio) radio.checked = true;
+    const moved = !same || d.moved;
+    q.querySelectorAll('input[type=radio]').forEach((x) => { x.checked = !moved && x.value === d.choice; });
     q.querySelector('textarea').value = d.text; showText(q);
-    if (!same) { const p = document.createElement('p'); p.className = 'warn'; p.textContent = '書いている間に、この質問か推奨が変わりました。読み直してから送ってください。'; q.querySelector('dl').before(p); }
+    if (moved) { q.dataset.moved = '1'; const p = document.createElement('p'); p.className = 'warn'; p.textContent = '答えている間に、この質問か推奨が変わりました。読み直して、選び直してください。'; q.querySelector('dl').before(p); }
   }
-  const notes = [sessionStorage.getItem(noteKey) ?? '', lost.length ? '質問がなくなったか、答えが書かれたため、送らなかった文：' + lost.join(' ／ ') : ''].filter(Boolean);
-  if (notes.length) { const p = document.createElement('p'); p.className = 'note'; p.setAttribute('role', 'status'); p.textContent = notes.join(' '); document.querySelector('main').prepend(p); }
-  sessionStorage.removeItem(noteKey); if (lost.length) keepDrafts();
+  const show = (text) => { const p = document.createElement('p'); p.className = 'note'; p.setAttribute('role', 'status'); p.textContent = text; document.querySelector('main').prepend(p); return p; };
+  if (lost.length) {
+    if (lost.length > lostBefore) sessionStorage.setItem(lostKey, JSON.stringify(lost));
+    const p = show('質問がなくなったか、答えが書かれたため、送らなかった文：' + lost.join(' ／ ') + ' ');
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = '閉じる'; close.addEventListener('click', () => { sessionStorage.removeItem(lostKey); p.remove(); }); p.append(close);
+  }
+  const note = sessionStorage.getItem(noteKey); if (note) show(note);
+  keepDrafts();
 } catch { /* no storage */ }
 const update = () => { if (!send) return; const going = cards().filter((q) => !q.dataset.sent && ready(q)); const n = going.length; const r = going.filter((q) => choice(q) === 'recommended').length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n).replace('{r}', r) : send.dataset.none; };
-document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') showText(q); keepDrafts(); update(); });
+document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') { delete q.dataset.moved; showText(q); } keepDrafts(); update(); });
 document.addEventListener('input', () => { keepDrafts(); update(); }); update();
 let busy = false;
 if (send) send.addEventListener('click', async () => {

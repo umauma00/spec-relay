@@ -304,9 +304,25 @@ test('in a browser: what the person wrote stays when the questions change, and a
     assert.equal(await q('Q2 ').locator('input:checked').count(), 0);
     assert.equal(await q('Q1 ').locator('textarea').inputValue(), '検証環境がある');
     await q('Q1 ').getByText('この質問か推奨が変わりました').waitFor();
+    // Nothing is chosen for the changed question, also after another reload.
+    await page.reload();
+    await q('Q1 ').getByText('この質問か推奨が変わりました').waitFor();
+    assert.equal(await q('Q1 ').locator('input:checked').count(), 0);
+    assert.equal(await page.locator('#send').isDisabled(), true);
+    await q('Q1 ').getByLabel('違う答え').check();
     await page.click('#send');
     await q('Q1 ').getByText('送信済み：検証環境がある').waitFor();
     assert.match(sent[1], /Q1（[^：]+）：本人のことば：検証環境がある$/m);
     assert.equal(await page.locator('#send').isDisabled(), true);
+    // Words for a question answered meanwhile stay until the person closes them.
+    await q('Q1 ').getByLabel('分からない').check();
+    await q('Q1 ').locator('textarea').fill('やはり佐藤さん');
+    edit((t) => t.replace(/(### Q1[\s\S]*?\*\*答え\*\*：)（未回答）/, '$1検証環境がある'));
+    await page.reload();
+    await page.reload();
+    await page.getByText('送らなかった文：').getByText('やはり佐藤さん').or(page.getByText('やはり佐藤さん')).first().waitFor();
+    await page.getByRole('button', { name: '閉じる' }).click();
+    await page.reload();
+    assert.equal(await page.getByText('やはり佐藤さん').count(), 0);
   } finally { await browser.close(); await server.close(); }
 });

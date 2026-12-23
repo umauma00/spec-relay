@@ -332,6 +332,26 @@ test('keys, tokens and passwords never reach a run record or a recording; anothe
   assert.match(maskBody('grant_type=password&password=hunter2', 'application/x-www-form-urlencoded'), /^grant_type=password&/);
   assert.match(maskBody('<a:Password x="1">hunter2</a:Password><Name>n</Name>', 'text/xml'), /^<a:Password x="1">\*{3}[0-9a-f]{6}<\/a:Password><Name>n<\/Name>$/);
   assert.doesNotMatch(maskBody('--b\r\nContent-Disposition: form-data; name="token"\r\n\r\nhunter2\r\n--b--', 'multipart/form-data; boundary=b'), /hunter2/);
+  // Names as frameworks write them, and bodies whose type says something else.
+  for (const name of ['user[password]', 'data[User][password]', 'password_confirmation', 'password2', 'pass', 'passwordConfirm', 'ctl00$Password', 'XApiKey', 'PassWord', 'パスワード']) assert.doesNotMatch(maskQuery(`?${encodeURIComponent(name)}=hunter2`), /hunter2/, name);
+  for (const name of ['compass', 'passed', 'tokens', 'signal', 'monkey', 'pass_count']) assert.match(maskQuery(`?${name}=v1`), /=v1$/, name);
+  for (const [body, type] of [
+    ['<r><Password><![CDATA[hunter2<]]></Password></r>', 'application/x-www-form-urlencoded'],
+    ['<login user="a" password="hunter2"/>', 'text/xml'],
+    ['{"password":["hunter2","hunter2"]}', 'application/json'],
+    ['--b\r\nContent-Disposition: form-data; name="token"\r\n\r\none\r\nhunter2\r\n--b--', 'multipart/form-data; boundary=b'],
+    ['user=a&password=hunter2', ''], ['password=hunter2', 'text/plain'],
+  ]) assert.doesNotMatch(maskBody(body, type), /hunter2/, body);
+  assert.equal(maskBody('--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--', 'multipart/form-data; boundary=b'), '--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--');
+  assert.equal(maskBody('<r><Name>n</Name><Token></Token></r>', 'text/xml'), '<r><Name>n</Name><Token></Token></r>');
+  assert.equal(maskQuery('?sig=a%2fb+c'), maskQuery('?sig=a%2Fb%20c'), 'one value written in two ways is one');
+  // Where the record cuts the body, the cut value is masked too; a big body takes no time.
+  const pad = 'x'.repeat(7960);
+  for (const [body, type] of [[`{"a":"${pad}","password":"hunter2hunter2`, 'application/json'], [`<r><a>${pad}</a><password>hunter2`, 'text/xml'], [`a=${pad}&password=hunter2`, 'application/x-www-form-urlencoded']]) assert.doesNotMatch(maskBody(`${body}${'hunter2'.repeat(200)}`, type), /hunter/, type);
+  const began = Date.now();
+  for (const [unit, type] of [['a', 'application/x-www-form-urlencoded'], ['name="a" ', 'text/xml'], ['\\"', 'application/json'], ['<a>', 'text/xml'], ['"a":[', 'application/json'], ['--', 'multipart/form-data']]) maskBody(`"${unit.repeat(3e6)}`.slice(unit === '\\"' ? 0 : 1), type);
+  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+
   const call = { method: 'GET', path: '/a', status: 200, answeredBy: 'target' };
   assert.equal(outsideKey({ ...call, query: '?key=abc' }), outsideKey({ ...call, query: maskQuery('?key=abc') }));
 
@@ -354,7 +374,7 @@ test('keys, tokens and passwords never reach a run record or a recording; anothe
         assert.match(step.calls.pay[0].body, /SECRETB/);
         const end = await post(o.control, '/end');
         assert.doesNotMatch(JSON.stringify(end), /SECRET/);
-        assert.equal(end.calls.pay[0].body.length, 8001);
+        assert.match(end.calls.pay[0].body, /^.{8000,8100}…$/);
         assert.equal(end.calls.pay[0].answeredBy, record ? 'target' : 'recording');
         if (record) {
           const [file] = o.writeRecordings(['ORD']);

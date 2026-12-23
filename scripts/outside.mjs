@@ -199,17 +199,41 @@ export function bodyText(bytes, contentType = '') {
 
 // Values a run record must not hold: the record is committed, and the review and
 // compare pages show it. A key, token or password becomes *** and the start of
-// its hash, so that another value still shows as a difference.
-const SECRET = /(?:^|[_.-])(?:(?:api|access|private|secret|subscription|auth|client|app)[_.-]?key|token|secret|password|passwd|pwd|passphrase|signature|sig|authorization|credentials?)$/;
-const isSecret = (name) => SECRET.test(String(name).replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase());
-const masked = (value) => (value === '' || /^\*{3}[0-9a-f]{6}$/.test(value) ? value : `***${crypto.createHash('sha256').update(value).digest('hex').slice(0, 6)}`);
-export const maskQuery = (search) => String(search ?? '').replace(/([^?&=]+)=([^&]*)/g, (all, name, value) => (isSecret(formPart(name)) || /^key$/i.test(name) ? `${name}=${masked(value)}` : all));
-export function maskBody(text, contentType = '') {
-  if (/x-www-form-urlencoded/i.test(contentType) && !/^\s*[[{]/.test(text)) return maskQuery(text);
+// its hash, so that another value still shows as a difference. Both sides of a
+// name count: user[password], ctl00$Password, passwordConfirm.
+const SECRET = /(?:^|_)(?:(?:api|access|private|secret|subscription|auth|client|app|shared|encryption|signing)_?key|token|secret|pass_?word|passwd|pwd|pass|passphrase|signature|sig|authorization|credentials?)(?:_?(?:\d+|confirm(?:ation)?|current|new|old))*$/;
+const isSecret = (name) => /パスワード|暗証番号/.test(name) || SECRET.test(String(name)
+  .replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').toLowerCase()
+  .replace(/[^a-z0-9]+/g, '_').replace(/_$/, ''));
+// The same value written in another way (%2F and %2f) has the same hash.
+const masked = (value, plain = value) => (value === '' || /^\*{3}[0-9a-f]{6}$/.test(value) ? value : `***${crypto.createHash('sha256').update(plain).digest('hex').slice(0, 6)}`);
+export const maskQuery = (search) => String(search ?? '').split('&').map((part, i) => {
+  const at = part.indexOf('=');
+  if (at < 0) return part;
+  const name = formPart(part.slice(i === 0 && part[0] === '?' ? 1 : 0, at));
+  const value = part.slice(at + 1);
+  return isSecret(name) || /^key$/i.test(name) ? `${part.slice(0, at)}=${masked(value, formPart(value))}` : part;
+}).join('&');
+// The start of a body, masked. It may stop in the middle of a value, so each
+// kind of value also ends where the text ends. Only the start: these patterns
+// are slow on a long text.
+export function maskBody(whole, contentType = '') {
+  const text = clip(whole);
+  const start = /^\s*([[{<"]|--)/.exec(text)?.[1];
+  if (/x-www-form-urlencoded/i.test(contentType) ? !start || start === '--' : !start && /^[^\s=&]+=/.test(text)) return maskQuery(text);
+  if (/multipart\//i.test(contentType) || start === '--') {
+    return text.split(/(\r?\n?--[^\r\n]+\r?\n)/).map((part) => {
+      const name = /\bname="([^"\r\n]*)"/i.exec(part)?.[1];
+      const head = /\r?\n\r?\n/.exec(part);
+      if (!head) return part;
+      const from = head.index + head[0].length;
+      return part.slice(0, from) + (name !== undefined && isSecret(name) ? masked(part.slice(from)) : part.slice(from));
+    }).join('');
+  }
   return text
-    .replace(/"((?:[^"\\]|\\.)*)"(\s*:\s*)(?:"((?:[^"\\]|\\.)*)"|(-?\d[\d.eE+-]*))/g, (all, name, colon, value, number) => (isSecret(name) ? `"${name}"${colon}"${masked(value ?? number)}"` : all))
-    .replace(/<((?:[\w.-]+:)?([\w.-]+))((?:\s[^<>]*)?)>([^<>]+)<\/\1>/g, (all, tag, name, rest, value) => (isSecret(name) ? `<${tag}${rest}>${masked(value)}</${tag}>` : all))
-    .replace(/(name="([^"\r\n]*)"[^\r\n]*(?:\r?\n[^\r\n]+)*\r?\n\r?\n)([^\r\n]*)/g, (all, head, name, value) => (isSecret(name) ? `${head}${masked(value)}` : all));
+    .replace(/"((?:[^"\\]|\\.)*)"(\s*:\s*)(?:"((?:[^"\\]|\\.)*)(?:"|\\?$)|(-?\d[\d.eE+-]*)|(\[[^\]]*(?:\]|$)))/g, (all, name, colon, value, number, list) => (isSecret(name) ? `"${name}"${colon}"${masked(value ?? number ?? list)}"` : all))
+    .replace(/<((?:[\w.-]+:)?([\w.-]+))((?:\s[^<>]*)?)>(?!\s*<(?!!\[CDATA\[))((?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<])+)/g, (all, tag, name, rest, value) => (isSecret(name) ? `<${tag}${rest}>${masked(value)}` : all))
+    .replace(/(\s)([\w.:-]+)=(["'])((?:(?!\3)[^<>])*)(?:\3|$)/g, (all, space, name, quote, value) => (isSecret(name) ? `${space}${name}=${quote}${masked(value)}${quote}` : all));
 }
 
 export function ruleFits(rule, call, scenario) {
@@ -326,7 +350,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
           const feature = scn?.feature ?? null;
           const text = bytes.length ? bodyText(bytes, contentType) : '';
           const item = { method: call.method, path: call.path, ...(call.query ? { query: call.query } : {}), ...(bytes.length ? { body: clip(text), contentType, bodyHash: call.bodyHash } : {}), status: 0, answeredBy: '' };
-          if (text) maskedBodies.set(item, clip(maskBody(text, contentType)));
+          if (text) maskedBodies.set(item, maskBody(text, contentType));
           keep(scn, 'calls', dep.name, item, `${call.method} ${call.path}${maskQuery(call.query)}`);
           const seqKey = `${dep.name} ${call.method} ${call.path} ${sortedQuery(call.query)} ${call.bodyHash}`;
           // biome-ignore lint/suspicious/noAssignInExpressions: increments and returns the per-request sequence counter.
