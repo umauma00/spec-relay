@@ -282,7 +282,7 @@ export function importResolutions(root, file, { buildId } = {}) {
     const record = sealRecord({ kind: 'spec-relay-decisions', feature: feature.id, decisions });
     fs.mkdirSync(reviewDir(root, feature.id), { recursive: true });
     fs.writeFileSync(resolutionFile(root, feature.id), `${JSON.stringify(record, null, 2)}\n`);
-    return { code: 0, problems: [] };
+    return { code: 0, problems: [], feature: feature.id, added: decisions.length - input.decisions.length };
   } catch (error) { return { code: 1, problems: [`${file}: ${error.message}`] }; }
 }
 
@@ -548,7 +548,7 @@ const LEVELS = { 1: '1 検証環境', 2: '2 記録と再生', 3: '3 契約から
 
 const ACCEPTANCE = 'migration/runs/acceptance.json';
 const labels = {
-  blocked: '要修正', failed: '手動確認で不一致・要修正', pending: '自動検査完了・手動確認待ち',
+  working: '仕上げ前', blocked: '要修正', failed: '手動確認で不一致・要修正', pending: '自動検査完了・手動確認待ち',
   ready: '最終受入待ち', accepted: '受入済み', stale: '受入の再確認が必要',
 };
 
@@ -663,8 +663,11 @@ function evaluateProject(root, options) {
 export function status(root) {
   const { st, summary, record } = evaluateProject(root);
   for (const row of st.rows) {
-    if (row.done && (row.unapprovedDifferences || row.manualPending.length)) row.next = summary.acceptance.label;
+    if (!row.done || !(row.unapprovedDifferences || row.manualPending.length)) continue;
+    row.next = row.manualPending.some(r => r.failed) ? labels.failed : row.unapprovedDifferences ? '新旧の差の判断待ち' : '手動確認・タグ別の判断の記録待ち';
   }
+  // While features are still being written or run, nothing is wrong yet.
+  if (summary.acceptance.code === 'blocked' && !(st.rows.length && st.rows.every(r => r.done))) summary.acceptance = { code: 'working', label: labels.working };
   const { acceptance } = summary;
   if (st.nextReason && !st.next?.startsWith('survey:') && st.next === st.nextReason.reason) st.next = `${acceptance.label}（${st.next}）`;
   if (st.next?.startsWith('finished:') || st.next?.startsWith('finish:') || acceptance.code === 'stale') {

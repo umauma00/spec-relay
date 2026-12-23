@@ -3030,6 +3030,29 @@ test('PR09 手動のみの機能の状態が status --json・Canvas・完了報�
   assert.match(recordState(root).problems.join(), /acceptance.json/);
 });
 
+test('status shows what holds the finish only once the features are done, and import says what it recorded', async t => {
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const output = [];
+  t.mock.method(console, 'log', line => output.push(line));
+  const root = manualOrder();
+  finish(root, { buildId: 'b27' });
+  const text = async () => { output.length = 0; await main(['status', '--root', root]); return output.join('\n'); };
+  assert.equal(status(root).rows[0].next, '手動確認・タグ別の判断の記録待ち');
+  assert.match(await text(), /受入: 自動検査完了・手動確認待ち\nORD-001 @手動/);
+  write(root, 'decision.json', JSON.stringify({ feature: 'ORD', ...observation }));
+  for (const expected of ['判断を 1件記録しました', '判断を 0件記録しました（同じ内容が記録済み）']) {
+    output.length = 0;
+    assert.equal(await main(['decision', 'import', path.join(root, 'decision.json'), '--build-id', 'b27', '--root', root]), 0);
+    assert.equal(output.join(), `ORD: ${expected}`);
+  }
+  // Another feature still to write: nothing is wrong yet, so no list and no 要修正.
+  const plan = path.join(root, 'migration/plan.md');
+  fs.writeFileSync(plan, fs.readFileSync(plan, 'utf8').replace(/^\|.*\bORD\b.*$/m, (l) => `${l}\n${l.replace('ORD', 'EXP')}`));
+  assert.equal(status(root).acceptance.label, '仕上げ前');
+  assert.match(await text(), /受入: 仕上げ前/);
+  assert.doesNotMatch(output.join('\n'), /要修正|no scenarios are written/);
+});
+
 test('PR09 手動確認のビルド・証拠・入力の検証', async () => {
   const root = manualOrder();
   assert.match(submit(root, observation).problems.join(), /未確定.*--build-id/);
