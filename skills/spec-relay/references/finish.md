@@ -36,5 +36,5 @@ confirm.
 
 `finish` の成功後も `manualPending` を確認する。人が最終受入を決めたときだけ
 `bdd.mjs accept --reviewer NAME --reason TEXT` を実行する。
-元に DDL があれば再び `--new` を渡す。`status --json` で `accepted` が true になったことを確認する。
+元に DDL があれば再び `--new` を渡す。`bdd.mjs status` の「受入」が受入済みになったことを確認する。
 Suggest a commit.
