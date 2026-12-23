@@ -37,8 +37,8 @@ database server to be installed).
 - How far this goes depends on the hearing (kit.json `oldSystem`). With
   `partly`, the scenarios of what design.md lists as not runnable are
   `@元で未確認` from the start, without three rounds. With `none`, `run old`
-  refuses, every scenario is `@元で未確認` with its reason, `gaps` checks
-  only that, and the review page and finish.md say that everything was read
+  refuses, every scenario is `@元で未確認` with its reason, `gaps` still checks
+  for a ならば, and the review page and finish.md say that everything was read
   from the code; the checker task matters most then, so give its findings
   full rounds. If a copy runs later, the person says so, record it with
   `setup.mjs --old-system runs --apply`, and run the features on it.
@@ -52,9 +52,16 @@ Recording is never done after the review.
 When every scenario passes, run `node "<kit>/scripts/bdd.mjs" gaps <ID>`. The
 kit records on every run, without the steps asking, the screens and requests
 each scenario went through and the checks (`expect`) each step made. `gaps`
-lists the feature's entry points from plan.md that no scenario reached on the
-old system (by address and method), 結果 steps that checked nothing (they
-pass on any system), calls to an outside system nothing answered, and
+reports `NO_OUTCOME` for any scenario without a ならば, even one marked
+`@手動`. At this stage it checks counts only for examples run on the old
+system. No run on the new system is needed yet. Missing or invalid `checks`
+or a count of steps that does not match (including the background) give
+`CHECKS_UNKNOWN`. A 結果 step (including each かつ after a ならば) with no
+`expect` call gives `NO_ASSERTION`.
+
+`gaps` also lists the feature's own entry points from plan.md that no scenario
+reached on the old system (by address and method), calls to an outside
+system nothing answered, and
 scenarios without `@推定` that got answers not from the real system (level 3
 replies, or a reply file, a step or another call's recording for a level 1
 or 2 one). Give them to one analyst fix task, run old again, and run

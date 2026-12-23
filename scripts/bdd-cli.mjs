@@ -40,11 +40,11 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     if (r.file) console.log(`Wrote ${posix(path.relative(root, r.file))} (${Math.round(r.bytes / 1024)} KB). Send it to the reviewers (a shared folder or Teams; mail often drops .html files), then take their answers in with \`bdd.mjs import\`.`);
     for (const w of r.warnings ?? []) console.log(`Note: ${w}`);
-    if (r.file) {
+    if (r.code !== 2) {
       const { features } = readFeatures(root);
       const f = features.find((x) => x.id === rest[0]);
-      const g = f ? gaps(root, f) : { problems: [] };
-      for (const p of g.problems) console.log(`Note: ${p} (bdd.mjs gaps ${rest[0]})`);
+      const g = f ? gaps(root, f) : { problems: [], notes: [] };
+      for (const p of [...g.problems, ...g.notes]) console.log(`Note: ${p} (bdd.mjs gaps ${rest[0]})`);
     }
     return r.code;
   }
@@ -91,7 +91,7 @@ export async function main(argv) {
       if (!g.entries.length) console.log(`  (plan.md lists no entry point for ${f.id})`);
       for (const n of g.notes) console.log(`Note: ${n}`);
       if (g.problems.length) { say([`${f.id} leaves out:`, ...g.problems.map((p) => `  ${p}`)]); return 1; }
-      console.log(`${f.id}: every entry point that is an address was reached on the old system, and every 結果 step checks something.`);
+      console.log(`${f.id}: 入口と結果の検査で問題は見つかりませんでした（旧側で期待値を検証した自動例 ${g.outcomes.verified}/${g.outcomes.total}）。`);
       return 0;
     }
     const { renderCompare } = await import('./bdd-compare.mjs');
@@ -116,6 +116,7 @@ export async function main(argv) {
   }
   if (command === 'finish') {
     const r = finish(root, opts);
+    for (const n of r.notices) console.log(`Note: ${n}`);
     if (r.problems.length) {
       say(['Not finished yet:', ...r.problems.map((x) => `  ${x}`)]);
       console.log(`Wrote ${FINISH_REPORT} with what is left; the migration is not finished.`);

@@ -16,7 +16,7 @@ import { tempDir, write } from './helpers.mjs';
 import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
-import { rowKey, summarizeRows, issueText, summarizeComparison, compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
+import { rowKey, summarizeRows, issueText, summarizeComparison, compareRuns, differenceLines, entryPattern, stepKinds, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
@@ -48,6 +48,9 @@ const edit = (root, from, to) => {
   fs.writeFileSync(file, text.replace(from, to));
 };
 
+// 成功記録には背景を含む全ステップの回数が必要。欠落を試すときだけ上書きする。
+const passingChecks = s => stepKinds(s).map(k => Number(k.kind === 'Outcome'));
+
 // A run record as `bdd.mjs run` writes it, every scenario with the given status.
 function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsLock(root), run: runId = null, pickle = {}, feature: f = ord(root) } = {}) {
   const images = runImages(root, side, f.id);
@@ -55,7 +58,7 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
   if (shot) fs.writeFileSync(path.join(images, 'aaaa.jpg'), Buffer.from('fake jpeg'));
   const scenarios = Object.fromEntries(f.scenarios.map((s) => [s.id, {
     name: s.name, hash: s.hash, status: st,
-    pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
+    pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, checks: passingChecks(s), status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
   fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios }));
@@ -684,6 +687,58 @@ function documents(root) {
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'runs' }));
 }
 
+// gaps も一覧全体の未割当を報告するため、正常系では EXP にも主担当を置く。
+function assignExport(root) {
+  const file = 'migration/plan.md';
+  write(root, file, fs.readFileSync(path.join(root, file), 'utf8').replace('（まだ）', '`/export.php`'));
+}
+
+test('PR06 主担当の重複と参照先の欠落を区別し、主担当だけに到達を求める', () => {
+  const root = repo();
+  documents(root);
+  assert.match(approve(root, 'survey', quietly).problems.join(), /ENTRY_UNASSIGNED.*export/);
+  const plan = (extra, ref) => write(root, 'migration/plan.md', [
+    '## 機能', '| 順番 | ID | 機能 | コンテキスト | 入口 | 参照入口 |', '|---|---|---|---|---|---|',
+    '| 1 | ORD | 注文 | 受注 | `/cart.php`、`/confirm.php` | |',
+    `| 2 | EXP | 出力 | 受注 | \`/export.php\`${extra} | ${ref} |`,
+  ].join('\n'));
+  plan('、`/cart.php`', '');
+  const duplicate = approve(root, 'survey', quietly);
+  assert.equal(duplicate.code, 1);
+  assert.match(duplicate.problems.join(), /ENTRY_MULTIPLE_OWNERS.*cart\.php.*ORD.*EXP/);
+  assert.ok(gaps(root, ord(root)).issues.some(i => i.code === 'ENTRY_MULTIPLE_OWNERS'));
+  assert.ok(finish(root).reasons.some(i => i.code === 'ENTRY_MULTIPLE_OWNERS'));
+  plan('', '`/missing`');
+  assert.match(approve(root, 'survey', quietly).problems.join(), /ENTRY_REFERENCE_UNOWNED.*EXP.*missing/);
+  plan('', '`/cart.php`');
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  assert.deepEqual(readPlan(root)[1].references, ['/cart.php']);
+  assert.deepEqual(gaps(root, { id: 'EXP', scenarios: [] }).entries.map(e => e.entry), ['/export.php']);
+  fakeRun(root, 'old', { pickle: { visits: [{ path: '/confirm.php' }] } });
+  assert.deepEqual(gaps(root, ord(root)).issues.map(i => [i.code, i.entry]), [['ENTRY_UNREACHED', '/cart.php']]);
+  plan('', '`/confirm.php`');
+  assert.deepEqual(status(root).steps.survey.changed, ['migration/plan.md']);
+});
+
+test('PR06 メソッドだけ大文字化し、指定なしとの重なりは注意に留める', () => {
+  const root = repo();
+  documents(root);
+  assignExport(root);
+  const file = 'migration/plan.md';
+  const plan = fs.readFileSync(path.join(root, file), 'utf8').replace('`/cart.php`', '`/cart.php`、`get /Orders?q=A`');
+  const set = entry => write(root, file, plan.replace('`/export.php`', `$&、\`${entry}\``));
+  for (const entry of ['POST /Orders?q=A', 'GET /orders?q=A', 'GET /Orders?q=a']) {
+    set(entry);
+    assert.equal(approve(root, 'survey', quietly).code, 0);
+  }
+  set('GET /Orders?q=A');
+  assert.match(approve(root, 'survey', quietly).problems.join(), /ENTRY_MULTIPLE_OWNERS/);
+  set('/Orders?q=A');
+  const result = approve(root, 'survey', quietly);
+  assert.equal(result.code, 0);
+  assert.match(result.notices.join(), /ENTRY_METHOD_OVERLAP.*要確認/);
+});
+
 test('the survey is approved only when every entry point is in a feature, and a change after it shows', () => {
   const root = repo();
   // The templates as setup left them: nothing to approve yet.
@@ -925,7 +980,7 @@ test('finish: every feature done in one run of the new system, the names of the 
   fakeRun(root, 'old', { pickle: { requests: sent } });
   take(root, answers(root, '佐藤', allKeep));
   assert.equal(agree(root, 'ORD', quietly).code, 0);
-  assert.match(finish(root).problems.join('\n'), /gaps: entry \/export\.php: no scenario reached it/);
+  assert.match(finish(root).problems.join('\n'), /gaps: \[ENTRY_UNREACHED\] entry \/export\.php: no scenario reached it/);
   fakeRun(root, 'old', { pickle: { requests: [...sent, { method: 'GET', path: '/export.php' }] } });
   // Runs of one feature at a time do not show that a later feature left an earlier one working.
   fakeRun(root, 'new');
@@ -948,7 +1003,7 @@ test('finish: every feature done in one run of the new system, the names of the 
   assert.deepEqual(r.problems, []);
   assert.equal(r.code, 0);
   const report = fs.readFileSync(r.file, 'utf8');
-  for (const t of ['**完了**', '| ORD | 注文を確定する | 5/5 | 比較対象 10例・比較済み 10例・未比較 0例・差あり 0例・対象外 0例 | 0 | 0 | 0 | 0 | 0 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
+  for (const t of ['**完了**', '| 入口到達（元） | 期待値の検証（自動例） |', '| ORD | 注文を確定する | 5/5 | 比較対象 10例・比較済み 10例・未比較 0例・差あり 0例・対象外 0例 | 0 | 0 | 0 | 0 | 0 | 3/3 | 10/10 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
   assert.equal(status(root).next, 'finished: migration/finish.md');
 });
 
@@ -983,6 +1038,55 @@ test('the screen flow: rows by first reach, a move back dashed, the same every t
   assert.equal(featureFlow({ ...feature, scenarios: [{ ...a, hash: 'other' }] }, run).nodes.length, 0);
 });
 
+test('PR06 ORD-002 の唯一の結果を削ると以前の成功記録があっても完了できない', () => {
+  const root = completedOrder();
+  edit(root, '      ならば 「在庫が不足しています（ボールペン 黒：残り 10）」と表示される', '');
+  const f = ord(root);
+  assert.ok(gaps(root, f).issues.some(i => i.code === 'NO_OUTCOME' && i.scenario === 'ORD-002'));
+  assert.ok(finish(root).reasons.some(i => i.code === 'NO_OUTCOME'));
+  const review = spawnSync(process.execPath, [path.join(KIT, 'scripts/bdd.mjs'), 'review', 'ORD', '--draft', '--root', root], { encoding: 'utf8' });
+  assert.equal(review.status, 0, review.stderr);
+  assert.match(review.stdout, /Note: .*NO_OUTCOME.*ORD-002/);
+});
+
+test('PR06 結果の確認は展開例ごとに判定し、入口に到達しても検査漏れを残す', () => {
+  const root = completedOrder();
+  const file = runFile(root, 'old', 'ORD');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const example = record.scenarios['ORD-002'].pickles[1];
+  example.checks[example.checks.length - 1] = 0;
+  for (const code of ['NO_ASSERTION', 'CHECKS_UNKNOWN']) {
+    if (code === 'CHECKS_UNKNOWN') delete example.checks;
+    write(root, 'migration/runs/old/ORD.json', JSON.stringify(record));
+    const g = gaps(root, ord(root));
+    assert.deepEqual(g.issues.map(i => [i.code, i.exampleKey]), [[code, example.exampleKey]]);
+    if (code === 'NO_ASSERTION') {
+      assert.ok(g.problems[0].includes(`${example.line}行目`));
+      assert.match(g.problems[0], /個数=12.*在庫が不足/);
+    }
+    const result = finish(root, { 'accept-differences': true });
+    assert.equal(result.code, 1);
+    assert.ok(result.reasons.some(i => i.code === code));
+    assert.ok(fs.readFileSync(result.file, 'utf8').includes('| 2/2 | 9/10 |'));
+  }
+});
+
+test('PR06 旧側対象外の自動例は新側で検査し、手動も結果を必須とする', () => {
+  for (const tag of ['@変更', '@元で未確認', '@手動']) {
+    const s = sc('A-1', [['Outcome', '結果が残る']], { tags: [tag] });
+    s.description = '元では実行できない';
+    const f = { id: 'A', scenarios: [s] };
+    assert.deepEqual(findGaps(f, null).problems, []);
+    for (const [checks, code] of [[undefined, 'CHECKS_UNKNOWN'], [[0], 'NO_ASSERTION'], [[1], null]]) {
+      const newRun = trailRun('new', [[s, { checks }]]);
+      const g = findGaps(f, null, [], [], { phase: 'new', newRun });
+      assert.deepEqual(g.issues.map(i => i.code), tag === '@手動' || !code ? [] : [code]);
+    }
+    s.steps = [];
+    assert.deepEqual(findGaps(f, null).issues.map(i => i.code), ['NO_OUTCOME']);
+  }
+});
+
 test('gaps: entry points by address and method, and 結果 steps that check nothing', () => {
   assert.equal(entryPattern('夜間バッチ'), null);
   assert.ok(entryPattern('/orders/*').re.test('/orders/12'));
@@ -990,11 +1094,12 @@ test('gaps: entry points by address and method, and 結果 steps that check noth
   assert.ok(entryPattern('/admin/**').re.test('/admin/a/b'));
   assert.equal(entryPattern('post /orders?x=1').method, 'POST');
   for (const entry of ['/orders/{id}', '/orders/:id', '/orders/<id>']) assert.ok(entryPattern(entry).test({ path: '/orders/12', method: 'GET' }), entry);
+  assert.ok(entryPattern('get /link?to=/cart?x=1').test({ method: 'GET', path: '/link', query: '?to=/cart?x=1' }));
   const confirm = entryPattern('/order.do?action=confirm');
   assert.equal(confirm.test({ path: '/order.do', query: '?action=list', method: 'GET' }), false);
   assert.equal(confirm.test({ path: '/order.do', query: '?id=3&action=confirm', method: 'GET' }), true);
   const a = sc('A-1', [['Context', 'カートに入っている'], ['Action', '確定する'], ['Outcome', '注文が残る'], ['Outcome', '画面に出る']]);
-  const b = sc('A-2', [['Action', '見る']], { tags: ['@元で未確認'] });
+  const b = sc('A-2', [['Action', '見る'], ['Outcome', '帳票が出る']], { tags: ['@元で未確認'] });
   const feature = { id: 'A', scenarios: [a, b] };
   const run = trailRun('old', [[a, { visits: [{ path: '/cart' }, { path: '/orders' }], requests: [{ method: 'GET', path: '/cart' }, { method: 'POST', path: '/orders' }], checks: [0, 0, 2, 0] }]]);
   // A scenario read from the code only says why under its name.
@@ -1006,16 +1111,20 @@ test('gaps: entry points by address and method, and 結果 steps that check noth
   assert.deepEqual(g.unchecked, [{ id: 'A-1', step: '画面に出る' }]);
   assert.equal(g.problems.length, 3);
   assert.match(g.problems[0], /entry GET \/orders: no scenario reached it on the old system \(A-2 do not run there\)/);
-  assert.match(g.problems[2], /A-1: the 結果 step 「画面に出る」 checked nothing/);
-  // A failed run, or one recorded before the checks were counted, says nothing about checks.
-  assert.deepEqual(findGaps(feature, trailRun('old', [[a, { checks: [] }]])).unchecked, []);
-  assert.match(findGaps(feature, trailRun('old', [[a, { checks: [1] }]])).notes[0], /A-1: 1 step\(s\) counted, 4 in the scenario/);
+  assert.match(g.problems[2], /NO_ASSERTION.*A-1.*10行目.*画面に出る/);
+  // 不完全な回数は「確認なし」と断定せず、再実行まで完了を保留する。
+  for (const checks of [undefined, [], [1], [0, 0, -1, 1], [0, 0, 1, null]]) {
+    const unknown = findGaps(feature, trailRun('old', [[a, { checks }]]));
+    assert.deepEqual(unknown.unchecked, []);
+    assert.deepEqual(unknown.issues.map(i => i.code), ['CHECKS_UNKNOWN']);
+    assert.match(unknown.problems[0], /support\.mjs.*更新.*run old.*再実行/);
+  }
   assert.match(findGaps(feature, trailRun('old', [[a, { last: 'x.jpg', visits: [] }]])).notes[0], /A-1: used a browser but recorded no screen/);
   // An entry the old system cannot run is named by the scenario that covers it, and a person checks it.
   b.description = '`/admin` は IE モードでしか開けないので、元のシステムでは動かせない。';
   const named = findGaps(feature, run, ['/cart', '/admin']);
   assert.deepEqual(named.entries[1], { entry: '/admin', reached: false, manual: true, by: ['A-2'] });
-  assert.equal(named.problems.filter((p) => p.startsWith('entry ')).length, 0);
+  assert.equal(named.issues.some(i => i.code === 'ENTRY_UNREACHED'), false);
   // Only the exact entry counts (not /a inside /admin, never /), and only a scenario that cannot run there.
   assert.deepEqual(findGaps(feature, run, ['/', '/a', '/adm']).entries.map((e) => e.manual), [false, false, false]);
   b.tags = ['@変更'];
@@ -1559,6 +1668,7 @@ test('a draft page made before the old run carries no tests lock, so its answers
 test('the old system cannot run: asked at setup, every scenario read from the code, no old run, and the page and report say so', async () => {
   const root = repo();
   documents(root);
+  assignExport(root);
   // Not asked yet: the survey cannot be approved.
   write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'unknown' }));
   assert.match(approve(root, 'survey', quietly).problems.join('\n'), /does not say yet whether the old system can run/);
@@ -1581,6 +1691,10 @@ test('the old system cannot run: asked at setup, every scenario read from the co
     .replace(/@id:(ORD-\d+)/g, '@id:$1 @元で未確認')
     .replace(/^(\s*)(シナリオ(?:テンプレート)?: .+)$/gm, '$1$2\n$1  元のシステムを動かせないため、プログラムを読んで書いた。'));
   const f = ord(root);
+  assert.deepEqual(gaps(root, f).problems, []);
+  fakeRun(root, 'new', { pickle: { checks: [] } });
+  assert.ok(check(root, f).reasons.some(i => i.code === 'CHECKS_UNKNOWN' && i.side === 'new'));
+  assert.ok(finish(root).reasons.some(i => i.code === 'CHECKS_UNKNOWN'));
   assert.deepEqual(gaps(root, f).problems, []);
   // The page is made without an old run, and says the whole page is read from the code.
   const page = renderReview(root, 'ORD', { out: 'none.html' });
@@ -1855,6 +1969,7 @@ test('bdd.mjs CLI dispatches init, review, gaps, agree, check, compare and rejec
   // Full dispatch on a repo with fake old/new runs.
   const root = repo();
   documents(root);
+  assignExport(root);
   const draft = cli(['review', 'ORD', '--draft', '--out', 'draft-cli.html', '--root', root], root);
   assert.equal(draft.status, 0, `${draft.stdout}\n${draft.stderr}`);
   assert.match(draft.stdout, /Wrote draft-cli\.html/);
@@ -1869,7 +1984,7 @@ test('bdd.mjs CLI dispatches init, review, gaps, agree, check, compare and rejec
   });
   const g = cli(['gaps', 'ORD', '--root', root], root);
   assert.equal(g.status, 0, `${g.stdout}\n${g.stderr}`);
-  assert.match(g.stdout, /every entry point that is an address was reached/);
+  assert.match(g.stdout, /旧側で期待値を検証した自動例 10\/10/);
 
   take(root, answers(root, '佐藤', allKeep));
   const agreed = cli(['agree', 'ORD', '--root', root], root);
@@ -1913,7 +2028,7 @@ test('record binds one result per source location and fails on missing, duplicat
   const saved = save(records.map(r => ({ ...r, trailCut: true, writeCounts: null })));
   assert.equal(saved.trailCut, true);
   assert.equal(saved.writeCounts, null);
-  const s = sc('A-1', []);
+  const s = sc('A-1', [['Outcome', '完了する']]);
   assert.equal(findGaps({ id: 'A', scenarios: [s] }, trailRun('old', [[s, saved]])).issues[0].code, 'trail-cut');
   assert.match(save(records.slice(1)).error, /0件/);
   assert.match(save([...records, records[0]]).error, /2件/);
@@ -2123,7 +2238,7 @@ test('runNode は起動失敗とタイムアウトを区別する', async () => 
 function writeEvidence(root, env) {
   const [uri] = JSON.parse(env.SPEC_RELAY_BDD_FEATURES);
   for (const s of ord(root).scenarios) for (const p of s.pickles) {
-    write(env.SPEC_RELAY_BDD_OUT, `${p.line}.json`, JSON.stringify({ uri, line: p.line, status: 'passed', evidence: [] }));
+    write(env.SPEC_RELAY_BDD_OUT, `${p.line}.json`, JSON.stringify({ uri, line: p.line, status: 'passed', checks: passingChecks(s), evidence: [] }));
   }
 }
 
@@ -2444,7 +2559,7 @@ test('PR03 同時刻の競合と古い文面を区別し、テスト差の承認
 
 test('PR03 機能別ステップは所有機能だけ、共通ステップは両機能を差し戻す', () => {
   const root = repo();
-  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品\n  @id:RET-001\n  シナリオ: 返品\n    もし 返品する\n');
+  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品\n  @id:RET-001\n  シナリオ: 返品\n    もし 返品する\n    ならば 返品が記録される\n');
   const { features, problems } = readFeatures(root);
   assert.deepEqual(problems, []);
   for (const f of features) {
