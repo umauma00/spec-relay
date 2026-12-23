@@ -128,6 +128,9 @@ function plain(value) {
   if (value == null) return null;
   if (Array.isArray(value)) return value.map(plain);
   if (typeof value !== 'object') return String(value);
+  // A Date (what database drivers give for a datetime column) or a Buffer has
+  // no keys that tell its value: count it as the JSON the record keeps.
+  if (typeof value.toJSON === 'function') return plain(value.toJSON());
   return Object.fromEntries(Object.keys(value).sort().map(k => [k, plain(value[k])]));
 }
 export function rowKey(row) {
