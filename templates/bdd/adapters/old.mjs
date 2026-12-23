@@ -9,8 +9,11 @@
 // the old run and the review; a change there only its own feature.
 //
 // The kit's steps call two of them when the scenarios use those steps:
-// signIn({ page, context, user }) for 「…」としてログインしている, and
+// signIn({ page, context, user, secret }) for 「…」としてログインしている, and
 // setNow(date) for 今日は … である (setNow(null) puts the date back).
+//
+// An adapter never imports ../support.mjs, which loads it: signIn gets secret()
+// as an argument, other functions read process.env.NAME.
 //
 // Written with the first feature, before its business review, and part of the
 // agreed tests of every feature afterwards.

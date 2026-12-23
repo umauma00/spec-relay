@@ -29,7 +29,9 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    `tests/bdd/adapters/old.mjs` and `tests/bdd/steps/common.mjs`: that task
    settles there what every feature will need (`signIn`, `setNow`, and
    `snapshot()` when design.md says how to read the data), since a change
-   after the first review sends every feature back
+   after the first review sends every feature back; a later feature that is
+   the first to need `signIn` or `setNow` writes it in its own
+   `adapters/old/<ID>.mjs`
    ([Working in parallel](parallel.md)). It reads the code behind every entry point and writes:
    - the feature in Japanese Gherkin, first tag `@id:<ID>`, one `ルール` per
      business rule, scenarios with their own `@id:<ID>-NNN`, boundary values

@@ -394,6 +394,22 @@ export function testsLock(root, feature = null, context) {
   return { hash: sha(JSON.stringify(files)), files, problems };
 }
 
+// What the code of a file in steps/ or adapters/ must not do, or undefined.
+function codeProblem(rel, code, owner, stepOwners) {
+  const adapter = rel.startsWith('adapters/');
+  if (adapter && usesOutside(code)) return `${BDD_DIR}/${rel} uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step`;
+  if (!adapter && asksSide(code)) return `${BDD_DIR}/${rel} uses \`side\` or SPEC_RELAY_SIDE: a step must do the same on both systems; put what differs in adapters/old.mjs and adapters/new.mjs`;
+  for (const [, spec] of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"](\.[^'"]*)['"]/g)) {
+    const target = path.posix.join(path.posix.dirname(rel), spec);
+    // support.mjs waits for the adapter it loads: neither would ever finish.
+    if (adapter && target === 'support.mjs') return `${BDD_DIR}/${rel} imports support.mjs, which loads the adapters itself: no test would start. Read a login value with process.env.NAME (signIn gets secret() as an argument)`;
+    const other = stepOwner(target, stepOwners);
+    if (other && ownerKey(other) !== owner) return `${BDD_DIR}/${rel} imports ${spec}, a file of feature ${other} alone: a change there would not send ${owner ? 'this feature' : 'the other features'} back; put what both need in a shared file, or write it in both`;
+    if (!isOpen(rel) && isOpen(target)) return `${BDD_DIR}/${rel} imports ${spec}, which may change after the review; the steps and the old adapter must not depend on it`;
+  }
+  return undefined;
+}
+
 function scanTests(root, id, context) {
   const dir = path.join(root, BDD_DIR);
   const entriesInOrder = [];
@@ -423,13 +439,7 @@ function scanTests(root, id, context) {
       const bytes = stubs?.bytes ?? fs.readFileSync(full);
       if (stubs) stubs.bytes = bytes;
       const hash = sha(bytes.toString('latin1').replace(/\r\n/g, '\n'));
-      let problem;
-      if (/^adapters\/.+\.(m|c)?[jt]s$/.test(rel) && usesOutside(bytes.toString('utf8'))) {
-        problem = `${BDD_DIR}/${rel} uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step`;
-      }
-      if (/^steps\//.test(rel) && /\.(m|c)?[jt]s$/.test(rel) && asksSide(bytes.toString('utf8'))) {
-        problem = `${BDD_DIR}/${rel} uses \`side\` or SPEC_RELAY_SIDE: a step must do the same on both systems; put what differs in adapters/old.mjs and adapters/new.mjs`;
-      }
+      const problem = /^(?:adapters|steps)\/.+\.(?:m|c)?[jt]s$/.test(rel) ? codeProblem(rel, bytes.toString('utf8'), owner, stepOwners) : undefined;
       entriesInOrder.push({ rel, owner, ...(isOpen(rel) ? { open: hash } : { hash }), problem });
     }
   };

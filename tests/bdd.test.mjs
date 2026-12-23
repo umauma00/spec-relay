@@ -613,7 +613,14 @@ test('a mail with the blocks of two people brings both in; a broken one is named
   assert.equal(broken.answers.length, 1);
   assert.match(broken.problems.join(), /one of the 2 copied blocks: .*checksum/);
   // A quoted block cut before its end does not swallow the next one.
-  assert.equal(parseAllAnswers([...sato.slice(0, 3), ...tanaka].join('\n')).answers[0].reviewer, '田中');
+  const cut = parseAllAnswers([...sato.slice(0, 3), ...tanaka].join('\n'));
+  assert.equal(cut.answers[0].reviewer, '田中');
+  // Whoever's block was cut, its answers do not go missing silently.
+  const wrapped = [...tanaka.slice(0, -1), ...tanaka.at(-1).split(' ')];
+  for (const lost of [cut, ...[tanaka.slice(0, -1), tanaka.slice(1), wrapped].map((own) => parseAllAnswers([...own, ...sato.map((l) => `> ${l}`)].join('\n')))]) {
+    assert.equal(lost.answers.length, 1);
+    assert.match(lost.problems.join(), /another copied block in it is cut or broken/);
+  }
 });
 
 test('import takes a folder of answers', () => {
@@ -973,6 +980,24 @@ test('a feature keeps what only it needs of the adapters in its own files, and t
   assert.match(testsLock(root, 'ORD').problems.join(), /adapters\/old\/rows\.mjs uses outside/);
 });
 
+test('a file that depends on what the lock does not see, or an adapter that waits for itself, stops the run', () => {
+  const root = repo();
+  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品を受け付ける\n\n  @id:RET-001\n  シナリオ: 返品を受け付ける\n    もし 返品する\n');
+  const problem = (rel, text, id = 'ORD') => {
+    write(root, `tests/bdd/${rel}`, text);
+    const found = [testsLock(root, id).problems.join(), testsLock(root, null, createProjectContext(root)).problems.join()];
+    fs.rmSync(path.join(root, 'tests/bdd', rel));
+    assert.equal(found[0], found[1], 'the same alone and with every feature');
+    return found[0];
+  };
+  assert.match(problem('adapters/old/ORD.mjs', "export { default } from './RET.mjs';\n"), /adapters\/old\/ORD\.mjs imports \.\/RET\.mjs, a file of feature RET alone/);
+  assert.match(problem('steps/shared.mjs', "import { a } from './RET.mjs';\n"), /steps\/shared\.mjs imports .* send the other features back/);
+  assert.match(problem('steps/ORD.mjs', "const m = await import('../adapters/new.mjs');\n"), /may change after the review/);
+  assert.match(problem('adapters/old/ORD.mjs', "import { secret } from '../../support.mjs';\n"), /imports support\.mjs, which loads the adapters itself/);
+  assert.equal(problem('steps/ORD.mjs', "import { Given, adapter } from '../support.mjs';\nimport { x } from './ORD/parts.mjs';\nimport { y } from './helpers/y.mjs';\n"), '');
+  assert.equal(problem('adapters/new/ORD.mjs', "import { db } from '../new.mjs';\nimport { x } from './db.mjs';\n"), '');
+});
+
 test('the shared adapter and the feature\'s own are one: both snapshots together, never the same name twice', async () => {
   const { joinAdapters } = await recordingTemplate();
   const joined = joinAdapters({ signIn: () => 'shared', rows: () => ['r'], snapshot: async () => ({ orders: [{ no: 1 }] }) }, { returns() { return this.rows(); }, async snapshot() { return { returns: this.rows() }; } }, 'adapters/old/RET.mjs');
@@ -985,6 +1010,9 @@ test('the shared adapter and the feature\'s own are one: both snapshots together
 
 test('every mail the business has not seen is evidence: one shown mail stands for one sent mail', async () => {
   const { unshownMails } = await recordingTemplate();
+  // An address that ends with another is not that other one.
+  const two = ['info@x.jp', 'admin-info@x.jp'].map((a) => ({ to: [a], subject: 'S', body: a }));
+  assert.deepEqual(unshownMails([{ kind: 'mail', to: '管理者 <admin-info@x.jp>', subject: 'S', body: '' }], two).map((m) => m.to), ['info@x.jp']);
   const mail = (to, more = {}) => ({ to: [to], cc: [], subject: 'ご注文', body: `${to} 様`, ...more });
   const customer = mail('c@example.com'); const admin = mail('admin@example.com');
   assert.deepEqual(unshownMails([], [customer, admin]).map((m) => m.to), ['c@example.com', 'admin@example.com']);
@@ -1192,6 +1220,16 @@ test('旧側対象外の自動例は新側で検査し、手動も結果を必�
     s.steps = [];
     assert.deepEqual(findGaps(f, null).issues.map(i => i.code), ['NO_OUTCOME']);
   }
+});
+
+test('gaps names a snapshot() that could not read, while the adapter can still change', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  const file = runFile(root, 'old', 'ORD');
+  const run1 = JSON.parse(fs.readFileSync(file, 'utf8'));
+  run1.scenarios['ORD-001'].pickles[0].data = { error: '実行前の snapshot()：no such column: totl' };
+  fs.writeFileSync(file, JSON.stringify(run1));
+  assert.match(gaps(root, ord(root)).problems.join('\n'), /ORD-001: the data was not read \(.*totl\); fix snapshot\(\)/);
 });
 
 test('gaps: entry points by address and method, and 結果 steps that check nothing', () => {
@@ -1473,6 +1511,16 @@ test('ddl: the same name in two schemas is two tables, and a column may be calle
   assert.deepEqual(cols('a int, key nvarchar(max), INDEX ix NONCLUSTERED (a), INDEX ix2 (a)'), ['a', 'key']);
   assert.deepEqual(cols('a int, KEY (a), KEY `ix` (`a`), KEY ix3 USING BTREE (a), UNIQUE KEY u (a), FULLTEXT KEY f (a)'), ['a']);
   assert.deepEqual(cols('key int primary key references other(id), a int'), ['key', 'a']);
+  assert.deepEqual(cols('a int, INDEX cci CLUSTERED COLUMNSTORE, INDEX ih NONCLUSTERED HASH (a) WITH (BUCKET_COUNT=1024)'), ['a']);
+  // One of the two written without a schema is still another table.
+  const audit = parseDdl('CREATE TABLE orders (id int, secret int); CREATE TABLE audit.orders (id int);');
+  assert.deepEqual(compareDdl(audit, parseDdl('CREATE TABLE audit.orders (id int); CREATE TABLE dbo.orders (id int);')).problems, ['orders.secret: not in the new schema', 'orders: 2 column(s) on the old system, 1 on the new']);
+  assert.deepEqual(compareDdl(audit, parseDdl('CREATE TABLE orders (id int, secret int);'), { gone: new Set(['orders']), added: new Set() }).problems, ['table audit.orders: not in the new schema']);
+  assert.deepEqual(compareDdl(audit, parseDdl('CREATE TABLE audit.orders (id int);'), { gone: new Set(['audit.orders']), added: new Set() }).problems, ['table orders: not in the new schema']);
+  assert.deepEqual(parseDdl('CREATE TABLE history.orders (id int); CREATE TABLE public.orders (id int); ALTER TABLE orders ADD total int;').get('orders').columns, ['id']);
+  assert.equal(parseDdl('CREATE TABLE dbo.orders (id int); DROP TABLE staging.orders;').size, 1);
+  assert.deepEqual(parseDdl('CREATE TABLE orders (id int); ALTER TABLE shop.orders ADD total int;').get('orders').columns, ['id', 'total']);
+  assert.deepEqual(parseDdl('CREATE TABLE sales.orders (id int); ALTER TABLE orders ADD total int;').get('orders').columns, ['id', 'total']);
 });
 
 test('--start: a launcher that returns 0 is waited for; a redirect is one command', async () => {

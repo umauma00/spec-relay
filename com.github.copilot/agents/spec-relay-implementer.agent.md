@@ -67,7 +67,9 @@ without changing it (with why).
   `adapters/old.mjs` and `adapters/old/<ID>.mjs` does on the old one (put test
   data in, read a stored row). Keep a function in the file its twin is in: the
   same name in both files stops the run (only `snapshot()` may be in both, each
-  returning other tables). It never decides an outcome, never
+  returning other tables). An adapter never imports `support.mjs` (it loads the
+  adapter; no test would start): `signIn` gets `secret` as an argument, other
+  functions read `process.env.NAME`. It never decides an outcome, never
   returns a fixed value, never skips a check. `snapshot()`, when the old
   adapter has it, returns the same tables and columns, by the same names, read
   from the new database. `paths.json` lists the paths the design changed on
@@ -80,7 +82,7 @@ without changing it (with why).
   `adapters/new.mjs` gets the twin of `setNow(date)`. The calls and mails it
   sends must match the old system's: `check` and `compare` show any that differ.
 - **Signing in.** `adapters/new.mjs` gets the twin of `signIn({ page,
-  context, user })`, the way design.md ログインの扱い says. With SSO, an
+  context, user, secret })`, the way design.md ログインの扱い says. With SSO, an
   outside IdP or Windows sign-in, build the test-only way in (a test profile
   or setting that signs in a fixed user with the same roles) so that it is
   off unless the test settings turn it on (the setting is in no production

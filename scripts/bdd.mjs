@@ -224,14 +224,18 @@ export function parseAnswers(text) {
 // its text and its HTML holds the same block twice: one that reads is enough.
 export function parseAllAnswers(text) {
   const blocks = [...text.matchAll(new RegExp(BLOCK.source, 'g'))];
-  if (blocks.length < 2) { const r = parseAnswers(text); return r.problem ? { answers: [], problems: [r.problem] } : { answers: [r.answers], problems: [] }; }
+  // A block cut on the way beside a whole one: someone's answers are missing.
+  const marks = (word) => (text.match(new RegExp(`-----${word}[\\s>]+SPEC-RELAY[\\s>]+ANSWERS`, 'g')) ?? []).length;
+  const cut = blocks.length && Math.max(marks('BEGIN'), marks('END')) > blocks.length
+    ? ['another copied block in it is cut or broken, so the answers in that block were not taken in; compare the names below with who answered, and ask the one missing for the file 「回答を書き出す」 writes'] : [];
+  if (blocks.length < 2) { const r = parseAnswers(blocks[0]?.[0] ?? text); return r.problem ? { answers: [], problems: [r.problem, ...cut] } : { answers: [r.answers], problems: cut }; }
   const good = new Map();
   const bad = new Map();
   for (const b of blocks) {
     const r = parseAnswers(b[0]);
     if (r.problem) bad.set(b[2], r.problem); else good.set(b[2], r.answers);
   }
-  return { answers: [...good.values()], problems: [...bad].filter(([sum]) => !good.has(sum)).map(([, problem]) => `one of the ${blocks.length} copied blocks: ${problem}`) };
+  return { answers: [...good.values()], problems: [...[...bad].filter(([sum]) => !good.has(sum)).map(([, problem]) => `one of the ${blocks.length} copied blocks: ${problem}`), ...cut] };
 }
 
 // A folder stands for the .json, .txt and .eml files in it (PowerShell does

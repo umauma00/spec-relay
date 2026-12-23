@@ -34,7 +34,7 @@
 //
 // Two steps come with the kit. For signing in:
 //   前提 「営業担当」としてログインしている      (or 「営業担当」でログインしている)
-// It calls signIn({ page, context, user: '営業担当' }) of the adapter, which
+// It calls signIn({ page, context, user: '営業担当', secret }) of the adapter, which
 // signs in its own way (design.md ログインの扱い): through the login screen with
 // a test account whose values come from secret(), or through a switch only a
 // test copy has (never a real IdP or AD of production). The step is the same
@@ -291,8 +291,8 @@ export function unshownMails(items, mails) {
     const people = [...(m.to ?? []), ...(m.cc ?? []), ...(m.bcc ?? [])];
     const i = shown.findIndex((e) => {
       if (e.subject !== m.subject) return false;
-      const named = [e.to, e.cc, e.bcc].filter(Boolean).join(', ').toLowerCase();
-      return named ? people.every((a) => named.includes(a.toLowerCase())) : Boolean(e.body.trim()) && m.body.includes(e.body.trim()) && !m.cc?.length && !m.bcc?.length;
+      const named = [e.to, e.cc, e.bcc].filter(Boolean).join(' ').toLowerCase().split(/[\s,;:、；<>()（）"]+/).filter(Boolean);
+      return named.length ? people.every((a) => named.includes(a.toLowerCase())) : Boolean(e.body.trim()) && m.body.includes(e.body.trim()) && !m.cc?.length && !m.bcc?.length;
     });
     if (i >= 0) { shown.splice(i, 1); continue; }
     const list = (who) => (who ?? []).join(', ');
@@ -466,9 +466,9 @@ export const { Given, When, Then } = createBdd(test);
 // The kit's step for signing in: how is the adapter's (design.md ログインの扱い).
 Given(/^「([^」]+)」(?:として|で)ログインしている$/, async ({ page, context }, user) => {
   if (typeof adapter.signIn !== 'function') {
-    throw new Error(`adapters/${side}.mjs has no signIn({ page, context, user }): write how this system signs in 「${user}」 during the tests (docs/BDD.md ログイン)`);
+    throw new Error(`adapters/${side}.mjs has no signIn({ page, context, user, secret }): write how this system signs in 「${user}」 during the tests (docs/BDD.md ログイン)`);
   }
-  await adapter.signIn({ page, context, user });
+  await adapter.signIn({ page, context, user, secret });
 });
 
 // The kit's step for the date: the browser and the system under test.

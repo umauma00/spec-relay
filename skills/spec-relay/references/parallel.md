@@ -28,7 +28,8 @@ read the code and write the files.
   task at a time. The first feature settles the shared steps and the shared
   old adapter, alone; once a review page exists, a later feature writes what
   it needs in its own files, even a step or a function another feature has
-  too, and never asks for a change to a shared one.
+  too. It asks for a change to a shared one only when it cannot work without
+  it, and that change is the person's decision.
 - **Run after the wave.** Run `bdd.mjs` only when no task is writing a
   feature file or a shared file: a half-written feature file stops every run.
 - **What every task names.** The settings (`migration/kit.json`), the survey

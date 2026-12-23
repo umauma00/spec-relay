@@ -190,13 +190,18 @@ task gives them to you (the first feature's does).
   where a row is read) is a named function in `adapters/old/<ID>.mjs`
   (`export default { addOrder, ... }`), and the step calls
   `adapter.<name>(...)`. Never give it a name the shared adapter has: the run
-  stops (only `snapshot()` may be in both). Read login values with `secret('NAME')`,
-  never from a file.
+  stops (only `snapshot()` may be in both). An adapter never imports
+  `support.mjs` (it loads the adapter; no test would start) nor another
+  feature's file: it reads environment variables with `process.env.NAME`.
+  Steps read login values with `secret('NAME')`, never from a file.
 - Signing in: use the kit's step 「前提 「営業担当」としてログインしている」
   with the role names of design.md ログインの扱い, never your own login
-  step, and write `signIn({ page, context, user })` in `adapters/old.mjs`
+  step, and write `signIn({ page, context, user, secret })` in `adapters/old.mjs`
   the way that section says (the login screen with a test account from
-  `secret()`, or a switch only the test copy has). Never point a test at a
+  the `secret` it is given, or a switch only the test copy has). When the
+  shared adapter has no `signIn` or `setNow` and the task did not give you that
+  file, write it in your own `adapters/old/<ID>.mjs`; the kit's steps find it
+  there. Never point a test at a
   real IdP, SSO or AD of production. A scenario about the IdP's own screens
   is `@手動`.
 - When the task says the test database can be read, the shared
