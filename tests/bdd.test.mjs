@@ -21,7 +21,7 @@ import { rowKey, summarizeRows, issueText, summarizeComparison, compareRuns, dif
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
-import { recordState, openFiles, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
+import { createProjectContext, recordState, openFiles, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
 import { renderReview } from '../scripts/bdd-review.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -3123,6 +3123,123 @@ test('PR10 詳細比較だけでも受入後に記録したファイルの内容
   assert.equal(status(root).accepted, true);
   write(root, options.schemaNew, JSON.stringify({ ...snap, database: 'other_spec_relay' }));
   assert.equal(status(root).acceptance.code, 'stale');
+});
+
+test('進捗と仕上げは200機能のテストと画像を機能ごとに再読しない', t => {
+  const root = tempDir();
+  write(root, 'tests/bdd/package.json', '{}');
+  fs.symlinkSync(MODULES, path.join(root, 'tests/bdd/node_modules'), 'junction');
+  for (const file of ['adapters/old.mjs', 'adapters/new.mjs', 'steps/common.mjs', 'paths.json', 'stubs.json']) write(root, `tests/bdd/${file}`, '{}');
+  for (let i = 0; i < 200; i++) {
+    const id = `F${i}`;
+    write(root, `${FEATURES_DIR}/${id}/a.feature`, `@id:${id}\n機能: 機能${i}\n  @id:S${i}\n  シナリオ: 例\n    ならば 結果が見える\n`);
+    write(root, `tests/bdd/steps/${id}.mjs`, id);
+    write(root, `migration/runs/old/${id}/a.jpg`, id);
+    write(root, `migration/runs/old/${id}.json`, JSON.stringify(sealRecord({ images: { 'a.jpg': shaBytes(id) } })));
+  }
+  assert.equal(features(root).features.length, 200);
+  function checkAll(dir) {
+    const context = createProjectContext(dir);
+    return context.parsed.features.map(f => check(dir, f, undefined, undefined, context));
+  }
+  for (const command of [status, checkAll, finish]) {
+    const reads = new Map();
+    const read = fs.readFileSync;
+    let result;
+    try {
+      fs.readFileSync = (file, ...args) => {
+        if (typeof file === 'string') {
+          const rel = path.relative(root, file).split(path.sep).join('/');
+          reads.set(rel, (reads.get(rel) ?? 0) + 1);
+        }
+        return read(file, ...args);
+      };
+      result = command(root);
+    } finally { fs.readFileSync = read; }
+    const counts = pattern => [...reads].filter(([file]) => pattern.test(file)).map(([, n]) => n);
+    const total = ns => ns.reduce((a, b) => a + b, 0);
+    const sources = counts(/\.feature$/);
+    const images = counts(/\.jpg$/);
+    const tests = counts(/^tests\/bdd\/(?!node_modules\/)/);
+    t.diagnostic(`${command.name} .feature=${total(sources)} images=${total(images)} tests/bdd=${total(tests)}`);
+    assert.equal(sources.length, 200);
+    assert.ok(total(sources) <= 400);
+    assert.equal(images.length, 200);
+    assert.equal(tests.length, 206);
+    assert.equal(Math.max(...images, ...tests), 1);
+    assert.equal(total(counts(/^migration\/runs\/old\/F\d+\.json$/)), 200);
+    if (command === status) {
+      assert.deepEqual(result.records, { sealed: 200, legacy: [] });
+      assert.deepEqual(result.problems, []);
+      assert.equal(result.rows.length, 200);
+      assert.ok(result.rows.every(row => !row.done && row.new === '-' && row.next === 'rerun old'));
+    }
+  }
+  assert.equal(status(root).records.sealed, 201);
+});
+
+test('機能別ロックは走査順を維持し、専用ステップと共通ステップの影響範囲を分ける', () => {
+  const root = tempDir();
+  for (const id of ['A', 'B']) write(root, `${FEATURES_DIR}/${id}/a.feature`, `@id:${id}\n機能: ${id}\n`);
+  const put = (file, text) => write(root, `tests/bdd/${file}`, text);
+  put('adapters/old.mjs', 'SPEC_RELAY_OUTSIDE\r\n');
+  put('adapters/new.mjs', 'open');
+  put('paths.json', '{}');
+  put('steps/A.mjs', 'SPEC_RELAY_SIDE\r\n');
+  put('steps/B/index.mjs', 'SPEC_RELAY_SIDE');
+  put('steps/common.mjs', 'shared\r\n');
+  put('stubs/api/A.recorded.json', '{}');
+  put('stubs/api/B.json', '{}');
+  const locks = () => {
+    const context = createProjectContext(root);
+    return ['A', 'B', null].map(id => {
+      const lock = testsLock(root, id, context);
+      assert.deepEqual(lock, testsLock(root, id));
+      return lock;
+    });
+  };
+  const before = locks();
+  assert.deepEqual(before[0], {
+    hash: 'b9259131223de96d',
+    files: {
+      'adapters/old.mjs': '3a50bdee6b5ff58f', 'steps/A.mjs': 'b4bf2b0053223329',
+      'steps/common.mjs': 'cf99975aa7995fad', 'stubs/api/A.recorded.json': '44136fa355b3678a',
+    },
+    problems: [
+      'tests/bdd/adapters/old.mjs uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step',
+      'tests/bdd/steps/A.mjs uses `side` or SPEC_RELAY_SIDE: a step must do the same on both systems; put what differs in adapters/old.mjs and adapters/new.mjs',
+    ],
+  });
+  put('steps/A.mjs', 'changed');
+  const own = locks();
+  assert.notEqual(own[0].hash, before[0].hash);
+  assert.deepEqual(own[1], before[1]);
+  put('steps/common.mjs', 'changed');
+  const shared = locks();
+  for (const i of [0, 1]) assert.notEqual(shared[i].hash, own[i].hash);
+});
+
+test('記録の索引は全体と機能別の問題の順序、封印数、旧形式を維持する', () => {
+  const root = tempDir();
+  write(root, 'migration/analysis/manifest.json', '{}');
+  write(root, 'migration/runs/old/A.json', JSON.stringify(sealRecord({ images: { 'a.jpg': shaBytes('ok') } })));
+  write(root, 'migration/runs/new/B.json', '{');
+  write(root, 'migration/review/A/agreed.json', '{}');
+  write(root, 'migration/review/A/resolutions.json', JSON.stringify(sealRecord({ kind: 'spec-relay-decisions', feature: 'A', decisions: [] })));
+  write(root, 'migration/review/A/answers/1.json', 'null');
+  const context = createProjectContext(root);
+  const missing = 'migration/runs/old/A/a.jpg is missing: the run record migration/runs/old/A.json kept it as evidence; put it back (git) or run the scenarios again';
+  const invalid = 'migration/review/A/answers/1.json is not a record the kit wrote: put it back as it was (git) or make it again with the command that wrote it';
+  assert.deepEqual(recordState(root, 'A', true, context), {
+    problems: [missing, invalid], legacy: ['migration/review/A/agreed.json'], sealed: 2,
+  });
+  assert.deepEqual(recordState(root, 'a', true, context).problems, [missing, 'migration/review/A/resolutions.json: invalid resolution record or missing seal', invalid]);
+  for (const id of [null, 'A', 'a', 'B', 'C']) {
+    for (const manifest of [true, false]) assert.deepEqual(recordState(root, id, manifest, context), recordState(root, id, manifest));
+  }
+  assert.equal(recordState(root, null, true, context).problems[0], 'migration/analysis/manifest.json has no seal: rerun bdd.mjs inventory scan');
+  write(root, 'migration/runs/old/A/a.jpg', 'ok');
+  assert.deepEqual(recordState(root, 'A', true, createProjectContext(root)).problems, [invalid]);
 });
 
 test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {

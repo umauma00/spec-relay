@@ -210,7 +210,7 @@ test('the skill is hidden and the kit files it names exist', () => {
   assert.match(read('README.md'), /inventory check/);
   assert.ok(text.includes('bdd.mjs inventory check <ID> [--json]'));
   assert.ok(read('scripts/bdd-cli.mjs').includes('inventory check ID [--json]'));
-  for (const name of ['bdd-state', 'bdd-decisions', 'inventory/coverage']) {
+  for (const name of ['bdd-state', 'bdd-context', 'bdd-decisions', 'inventory/coverage']) {
     assert.ok(read('scripts/doctor.mjs').includes(`'${path.basename(name)}'`));
     assert.ok(read('tsconfig.json').includes(`scripts/${name}.mjs`));
     assert.ok(read(`scripts/${name}.mjs`).startsWith('// @ts-check'));

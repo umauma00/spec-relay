@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CHOICES, RUNS_DIR, TAG, answerState, excludedOn, executionProblem, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, recordState, reviewDir, runImages, safeName, sealRecord, sha, testsLock,
+  CHOICES, RUNS_DIR, TAG, answerState, excludedOn, executionProblem, gherkinLib, pageLockFile, readAnswers, createProjectContext, readRun, recordState, reviewDir, runImages, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
 import { featureFlow, flowSvg, resolveExample, scenarioFlows } from './bdd-trail.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
@@ -193,16 +193,17 @@ function howTo() {
 export function renderReview(root, id, { out, dev = false, draft = false } = {}) {
   const lib = gherkinLib(root);
   if (lib.problem) return { code: 2, problems: [lib.problem] };
-  const { features, problems } = readFeatures(root, lib);
+  const context = createProjectContext(root, { lib, featureId: id, keepImages: true });
+  const { features, problems } = context.parsed;
   if (problems.length) return { code: 2, problems };
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
-  let run = readRun(root, 'old', id);
   // Evidence from a record changed after the kit wrote it (its seal, or a
   // screenshot's hash, no longer matches) is not shown to the reviewers.
-  const recordProblems = recordState(root, id).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.includes('/answers/'));
+  const recordProblems = recordState(root, id, true, context).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.includes('/answers/'));
   if (recordProblems.length) return { code: 1, problems: recordProblems };
-  const lock = testsLock(root, feature);
+  let run = readRun(root, 'old', id, context);
+  const lock = testsLock(root, feature, context);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
   const issue = executionProblem(run);
   if (issue && !draft) return { code: 1, problems: [issue] };
@@ -226,7 +227,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   if (notReady.length && !draft) {
     return { code: 1, problems: [`${id}: these scenarios have not passed on the old system as they are now, so the page would show behaviour nobody has seen the old system do:`, ...notReady.map((s) => `  ${s.id} ${s.name}`), 'Run `bdd.mjs run old` until they pass (or write a draft page with --draft).'] };
   }
-  const state = answerState(feature, readAnswers(root, id));
+  const state = answerState(feature, readAnswers(root, id, context));
   const images = runImages(root, 'old', id);
   const shotMap = new Map();
   const shots = {
@@ -234,7 +235,8 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
       if (!file) return null;
       if (!shotMap.has(file)) {
         let bytes;
-        try { bytes = fs.readFileSync(path.join(images, path.basename(file))); } catch { return null; }
+        const image = path.join(images, path.basename(file));
+        try { bytes = context.images.get(image) ?? fs.readFileSync(image); } catch { return null; }
         shotMap.set(file, { key: `s${shotMap.size + 1}`, uri: `data:image/jpeg;base64,${bytes.toString('base64')}` });
       }
       return shotMap.get(file).key;

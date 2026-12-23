@@ -9,7 +9,7 @@
 // Every current example is shown, including exclusions and missing evidence.
 import fs from 'node:fs';
 import path from 'node:path';
-import { RUNS_DIR, openFiles, readFeatures, readRun, recordState, runImages, safeName, testsLock } from './bdd-model.mjs';
+import { RUNS_DIR, openFiles, createProjectContext, readRun, recordState, runImages, safeName, testsLock } from './bdd-model.mjs';
 import { comparisonText, issueText, noticeText, summarizeComparison } from './bdd-trail.mjs';
 import { esc } from './util.mjs';
 
@@ -83,25 +83,29 @@ const rowsTable = (rows) => {
 
 // Writes the comparison page: { code, file, lines, problems }.
 export function renderCompare(root, id, { out } = {}) {
-  const { features, problems } = readFeatures(root);
+  const context = createProjectContext(root, { featureId: id, keepImages: true });
+  const { features, problems } = context.parsed;
   if (problems.length) return { code: 2, problems };
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
-  const oldRun = readRun(root, 'old', id); const newRun = readRun(root, 'new', id);
   // A run record (or a screenshot it kept) changed after the kit wrote it is
   // not compared: the page would judge the new system by evidence nobody saw.
-  const recordProblems = recordState(root, id).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.startsWith(`${RUNS_DIR}/new/`));
+  const recordProblems = recordState(root, id, true, context).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.startsWith(`${RUNS_DIR}/new/`));
   if (recordProblems.length) return { code: 1, problems: recordProblems };
-  const lock = testsLock(root, feature);
+  const oldRun = readRun(root, 'old', id, context); const newRun = readRun(root, 'new', id, context);
+  const lock = testsLock(root, feature, context);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
-  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash, openFiles(root));
+  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash, openFiles(root, context));
   const images = { old: runImages(root, 'old', id), new: runImages(root, 'new', id) };
   const shotKeys = new Map();
   const img = (side, file) => {
     if (!file) return null;
     const id = `${side}/${path.basename(file)}`;
     if (!shotKeys.has(id)) {
-      try { shotKeys.set(id, { key: `s${shotKeys.size + 1}`, uri: `data:image/jpeg;base64,${fs.readFileSync(path.join(images[side], path.basename(file))).toString('base64')}` }); } catch { return null; }
+      const image = path.join(images[side], path.basename(file));
+      let bytes;
+      try { bytes = context.images.get(image) ?? fs.readFileSync(image); } catch { return null; }
+      shotKeys.set(id, { key: `s${shotKeys.size + 1}`, uri: `data:image/jpeg;base64,${bytes.toString('base64')}` });
     }
     return shotKeys.get(id).key;
   };

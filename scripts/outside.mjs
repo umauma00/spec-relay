@@ -53,11 +53,15 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // be a test environment the person named, never production by a typo (and a
 // target on level 3 or 4 would be a trap if the level later changed).
 const shownTarget = (url) => (url.host ? `${url.protocol}//${url.host}${url.pathname}` : url.protocol);
-export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd'), allow = []) {
+export function readOutside(root, bddDir = path.join(root, 'tests', 'bdd'), allow = [], cache) {
   const file = path.join(bddDir, STUBS_FILE);
   if (!fs.existsSync(file)) return { deps: [], problems: [] };
   let data;
-  try { data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (error) { return { deps: [], problems: [`tests/bdd/${STUBS_FILE} is not JSON: ${error.message}`] }; }
+  try {
+    const bytes = cache?.bytes ?? fs.readFileSync(file);
+    if (cache) cache.bytes = bytes;
+    data = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+  } catch (error) { return { deps: [], problems: [`tests/bdd/${STUBS_FILE} is not JSON: ${error.message}`] }; }
   if (!data || typeof data !== 'object' || Array.isArray(data)) return { deps: [], problems: [`tests/bdd/${STUBS_FILE} must be an object: { "name": { "kind": "http", "port": 9101, "level": 4 } }`] };
   const deps = [];
   const problems = [];

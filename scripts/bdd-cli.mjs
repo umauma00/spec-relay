@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { stopAllOnSignal } from './run.mjs';
 import { comparisonText, differenceLines, issueText, noticeText } from './bdd-trail.mjs';
-import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
+import { BDD_DIR, FEATURES_DIR, createProjectContext, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
   FINISH_REPORT, QUESTIONS, accept, listDecisions, differenceText, requirementText, agree, approve, check, ddl, finish, gaps, inventoryCheck, importAnswers, importResolutions, init,
@@ -105,11 +105,12 @@ export async function main(argv) {
   }
   if (command === 'check') {
     if (!rest[0]) { say(['check needs the id of a feature']); return 2; }
-    const { features, problems } = readFeatures(root);
+    const context = createProjectContext(root, { featureId: rest[0] });
+    const { features, problems } = context.parsed;
     if (problems.length) { say(problems); return 2; }
     const f = features.find((x) => x.id === rest[0]);
     if (!f) { say([`no feature has the id ${rest[0]}`]); return 2; }
-    const r = check(root, f, undefined, opts.buildId);
+    const r = check(root, f, undefined, opts.buildId, context);
     console.log(`${f.scenarios.length}シナリオ・${comparisonText(r.comparison)}`);
     for (const n of r.notices) console.log(`Note: ${n}`);
     if (r.done && r.noAutomatic) return 0;
