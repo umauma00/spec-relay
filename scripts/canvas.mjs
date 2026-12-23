@@ -46,12 +46,20 @@ const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), 'utf8'); } catch { return null; } };
 
 // The questions as the page shows them, numbered by position (the heading names them in the answers).
-// Each carries its file and its place there, counted without the （例） questions.
+// Each carries its file and its place there, counted without the （例） questions, and a key: a hash of
+// everything the person reads before answering. An answer names the key, so that it never lands on
+// another question or on a recommendation the person has not seen.
 export function questions(root, running = runningQuestionsFrom(root)) {
   // The running questions come from questions.json when it is there (its
   // structured fields are the record; questions.md is its view).
   const all = SOURCES.flatMap((src) => ((src.read ? src.read(readText(root, src.file)) : running.questions) ?? []).filter((q) => !q.example).map((q, n) => ({ ...q, source: src.read ? src : { ...src, json: running.source === 'json' }, n })));
-  return all.map((q, i) => ({ ...q, index: i, open: isOpenQuestion(q) }));
+  const same = new Map();
+  return all.map((q, i) => {
+    const text = JSON.stringify([q.source.file, q.id, q.heading, q.category, q.question, q.evidence, q.recommendation, q.recommendationKind, q.reason, q.searched]);
+    const n = same.get(text) ?? 0;
+    same.set(text, n + 1);
+    return { ...q, index: i, open: isOpenQuestion(q), key: crypto.createHash('sha256').update(`${n}\n${text}`).digest('hex').slice(0, 16) };
+  });
 }
 
 const STEP_JA = { survey: '調査', design: '移行先の設計' };
@@ -106,6 +114,10 @@ const OLD_JA = { runs: '動かせる', partly: '一部だけ動かせる', none:
 // Kept for a moment per repository, so several panels polling cost one status(); a change to the
 // files people and the orchestrator write (the questions, the plan, the approvals) shows at once.
 const cache = new Map();
+// What the person sent and no file holds yet, per repository: question key -> what the page says of it.
+// Kept beside the servers, so that a page (or a canvas) opened again does not ask as if nothing was sent.
+const sentAnswers = new Map();
+const sentOf = (root) => { if (!sentAnswers.has(root)) sentAnswers.set(root, new Map()); return sentAnswers.get(root); };
 const WATCHED = [HEARING, DESIGN, RUNNING, QUESTIONS_JSON, 'migration/plan.md', 'migration/approvals.json', 'migration/kit.json'];
 const fingerprint = (root) => WATCHED.map((rel) => { try { const s = fs.statSync(path.join(root, rel)); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } }).join('|');
 export function state(root, { fresh = false } = {}) {
@@ -122,12 +134,17 @@ function computeState(root) {
   try { st = status(root); } catch (error) { problem = String(error?.message ?? error); }
   const running = runningQuestionsFrom(root);
   const qs = questions(root, running);
+  // Its answer is in the file now: opened again later, the question asks anew.
+  const sent = sentOf(root);
+  for (const q of qs) if (!q.open) sent.delete(q.key);
   const allProblems = [...new Set([...(st?.problems ?? []), ...running.problems, ...(problem ? [problem] : [])])];
   const data = {
     hasKit: fs.existsSync(path.join(root, 'migration', 'kit.json')),
     hasQuestionsJson: running.source === 'json',
-    questions: qs.map(({ index, id, heading, category, question, evidence, recommendation, recommendationKind, reason, rule, searched, answer, answerState, open, source }) => ({
+    questions: qs.map(({ index, key, id, heading, category, question, evidence, recommendation, recommendationKind, reason, rule, searched, answer, answerState, open, source }) => ({
       index,
+      key,
+      ...(sent.has(key) ? { sent: sent.get(key) } : {}),
       ...(id !== undefined ? { id } : {}),
       heading,
       category,
@@ -159,34 +176,35 @@ function computeState(root) {
 // else the leading Q/D/R number (any digit count) in its heading.
 const label = (q) => (typeof q.id === 'string' && q.id ? q.id : null) ?? q.heading.match(/^[QDR]\d+(?!\d)/)?.[0] ?? '番号のない質問';
 
-// The chat message for the answers the person sent: [{ index, heading, choice: 'recommended'|'other'|'unknown', text }].
-// Only questions still open are passed on, matched by place and heading. The message carries no text from
+// The chat message for the answers the person sent: [{ key, choice: 'recommended'|'other'|'unknown', text }].
+// Only questions still open and still as the person read them are passed on, matched by key; one of `sent`
+// (key -> what was sent before) is marked as answered again. The message carries no text from
 // the file (the analysts wrote it from code nobody vouches for): only the question's short name and the
 // person's own words; the orchestrator reads the recommendation from the file itself.
-export function answersPrompt(root, answers) {
+export function answersPrompt(root, answers, sent = new Map()) {
   if (!Array.isArray(answers) || !answers.length) return { ok: false, problem: 'no answers' };
-  const all = questions(root);
+  const all = new Map(questions(root).map((q) => [q.key, q]));
   const lines = [];
   const accepted = [];
-  const seen = new Set();
   for (const a of answers.slice(0, 200)) {
-    const q = all[Number.isInteger(a?.index) ? a.index : -1];
-    if (!q?.open || q.heading !== String(a?.heading ?? '') || seen.has(q.index)) continue;
+    const q = all.get(String(a?.key ?? ''));
+    if (!q?.open || accepted.some((x) => x.key === q.key)) continue;
     const text = String(a?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER);
     let line = null;
+    let shown = text;
     const sourceName = q.source.json ? 'questions.json' : q.source.name;
-    if (a.choice === 'recommended' && hasRecommendation(q)) line = `推奨どおり（推奨の中身は ${sourceName} から写す）`;
-    else if (a.choice === 'unknown') line = `分からない${text ? `（本人のことば：${text}）` : ''}`;
+    if (a.choice === 'recommended' && hasRecommendation(q)) { line = `推奨どおり（推奨の中身は ${sourceName} から写す）`; shown = '推奨どおり'; }
+    else if (a.choice === 'unknown') { line = `分からない${text ? `（本人のことば：${text}）` : ''}`; shown = `分からない${text ? `（${text}）` : ''}`; }
     else if (a.choice === 'other' && text) line = `本人のことば：${text}`;
     if (!line) continue;
-    seen.add(q.index);
-    accepted.push(q.index);
+    accepted.push({ key: q.key, shown, json: Boolean(q.source.json) });
+    if (sent.has(q.key)) line += '（答え直し。前に canvas から送った答えではなく、こちらを使う）';
     lines.push(q.source.json
       ? `- ${label(q)}（questions.json の id "${q.id}"）：${line}`
       : `- ${label(q)}（${q.source.name}「${q.source.section}」の、（例）を除いて ${q.n + 1} 番目）：${line}`);
   }
-  if (!lines.length) return { ok: false, problem: 'none of these questions is open any more; the page reloads' };
-  const anyJson = accepted.some((i) => all[i].source.json);
+  if (!lines.length) return { ok: false, problem: 'none of these questions is open and as it was shown; the page reloads' };
+  const anyJson = accepted.some((x) => x.json);
   const where = anyJson ? 'hearing.md は migration/survey/、design.md と questions.json は migration/' : 'hearing.md は migration/survey/、design.md と questions.md は migration/';
   const prompt = [
     `[canvas] 質問に、本人が canvas で答えました。各行の質問（ファイルと節は行に書いてあります。${where}）の「答え」に書いてください。「推奨どおり」は、その質問の推奨をファイルから写して「推奨どおり：」の後に書きます。「分からない」は、キットがどう扱うかを書き添えてください。${anyJson ? '進行中の質問（R）は migration/questions.json が正です：答えはその answer（state: "answered"、text に答え）に書き、bdd.mjs questions sync で questions.md を作り直してください。' : ''}`,
@@ -219,7 +237,7 @@ textarea{width:100%;min-height:3.2em;font:15px var(--sans);margin-top:6px;paddin
 button{font:600 15px var(--sans);padding:8px 16px;border-radius:6px;border:1px solid var(--ai);background:var(--ai);color:#fff;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}#msg{color:var(--ink2)}
 table{border-collapse:collapse;background:var(--paper);width:100%;font-size:14px}th,td{border:1px solid var(--hair);padding:4px 8px;text-align:left}th{background:var(--desk)}tbody th{white-space:nowrap;width:1%}
-.ok{color:var(--ai)}.warn{color:var(--shu)}.gone{background:var(--shu-bg);color:var(--shu);padding:8px 20px;display:none}`;
+.note{background:var(--ai-bg);border-radius:4px;padding:4px 10px;margin:8px 0}.ok{color:var(--ai)}.warn{color:var(--shu)}.gone{background:var(--shu-bg);color:var(--shu);padding:8px 20px;display:none}`;
 
 // Runs in the page: choices, sending the answers, reloading when the files change (never over what
 // the person changed and has not sent), and moving to the page the agent asked for.
@@ -231,26 +249,52 @@ const cards = () => [...document.querySelectorAll('.q[data-open]')];
 const folded = document.querySelector('details.answered');
 const foldKey = 'spec-relay-answered-' + token;
 if (folded && cards().length) { try { const kept = sessionStorage.getItem(foldKey); if (kept) folded.open = kept === '1'; folded.addEventListener('toggle', () => { try { sessionStorage.setItem(foldKey, folded.open ? '1' : '0'); } catch { /* no storage */ } }); } catch { /* no storage */ } }
-const choice = (q) => q.querySelector('input[type=radio]:checked')?.value;
+const choice = (q) => q.querySelector('input[type=radio]:checked')?.value ?? '';
 const ready = (q) => { const c = choice(q); return c && (c !== 'other' || q.querySelector('textarea').value.trim()); };
 // Changed from what the page started with and not sent yet.
-const dirty = () => cards().some((q) => !q.dataset.sent && (choice(q) !== q.dataset.default || q.querySelector('textarea').value.trim()));
+const changed = (q) => !q.dataset.sent && (choice(q) !== q.dataset.default || q.querySelector('textarea').value.trim() !== '');
+const dirty = () => cards().some(changed);
+const showText = (q) => { q.querySelector('textarea').hidden = choice(q) === 'recommended' || choice(q) === ''; };
+// What the person chose and wrote and has not sent, kept over a reload. One whose question changed
+// meanwhile keeps only the words: the choice was about another text.
+const draftKey = 'spec-relay-drafts-' + token; const noteKey = 'spec-relay-note-' + token;
+const keepDrafts = (note = '') => { try { sessionStorage.setItem(draftKey, JSON.stringify(cards().filter(changed).map((q) => ({ key: q.dataset.key, heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value })))); sessionStorage.setItem(noteKey, note); return true; } catch { return false; } };
+try {
+  const drafts = JSON.parse(sessionStorage.getItem(draftKey) ?? '[]'); const lost = [];
+  for (const d of drafts) {
+    const same = cards().find((q) => q.dataset.key === d.key); const q = same ?? cards().find((c) => c.dataset.heading === d.heading);
+    if (!q) { if (d.text.trim()) lost.push(d.heading + '：' + d.text); continue; }
+    if (!same && !d.text.trim()) continue;
+    const radio = q.querySelector('input[value="' + (same ? d.choice : 'other') + '"]'); if (radio) radio.checked = true;
+    q.querySelector('textarea').value = d.text; showText(q);
+    if (!same) { const p = document.createElement('p'); p.className = 'warn'; p.textContent = '書いている間に、この質問か推奨が変わりました。読み直してから送ってください。'; q.querySelector('dl').before(p); }
+  }
+  const notes = [sessionStorage.getItem(noteKey) ?? '', lost.length ? '質問がなくなったか、答えが書かれたため、送らなかった文：' + lost.join(' ／ ') : ''].filter(Boolean);
+  if (notes.length) { const p = document.createElement('p'); p.className = 'note'; p.setAttribute('role', 'status'); p.textContent = notes.join(' '); document.querySelector('main').prepend(p); }
+  sessionStorage.removeItem(noteKey); if (lost.length) keepDrafts();
+} catch { /* no storage */ }
 const update = () => { if (!send) return; const going = cards().filter((q) => !q.dataset.sent && ready(q)); const n = going.length; const r = going.filter((q) => choice(q) === 'recommended').length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n).replace('{r}', r) : send.dataset.none; };
-document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') q.querySelector('textarea').hidden = e.target.value === 'recommended'; update(); });
-document.addEventListener('input', update); update();
+document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') showText(q); keepDrafts(); update(); });
+document.addEventListener('input', () => { keepDrafts(); update(); }); update();
 let busy = false;
 if (send) send.addEventListener('click', async () => {
   const picked = cards().filter((q) => !q.dataset.sent && ready(q));
   if (!picked.length) return; busy = true; send.disabled = true; msg.textContent = '送っています…';
   try {
-    const r = await fetch('/' + token + '/answers', { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: picked.map((q) => ({ index: Number(q.dataset.index), heading: q.dataset.heading, choice: choice(q), text: q.querySelector('textarea').value })) }) });
+    const r = await fetch('/' + token + '/answers', { method: 'POST', headers: { 'content-type': 'application/json', 'x-spec-relay': '1' }, body: JSON.stringify({ answers: picked.map((q) => ({ key: q.dataset.key, choice: choice(q), text: q.querySelector('textarea').value })) }) });
     const j = await r.json();
     if (j.ok) {
-      const took = new Set(j.accepted); const left = picked.filter((q) => !took.has(Number(q.dataset.index)));
-      for (const q of picked) if (took.has(Number(q.dataset.index))) { q.dataset.sent = '1'; q.querySelectorAll('input,textarea').forEach((x) => { x.disabled = true; }); }
-      msg.textContent = 'チャットに送りました（' + j.count + ' 件）。AI がファイルに書くと、この画面も変わります。' + (left.length ? ' ' + left.length + ' 件はその間に答えが書かれていたため送っていません（書いた文はそのまま残しています）。' : '');
+      const took = new Set(j.accepted); const left = picked.filter((q) => !took.has(q.dataset.key));
+      for (const q of picked) if (took.has(q.dataset.key)) { q.dataset.sent = '1'; q.querySelectorAll('input,textarea').forEach((x) => { x.disabled = true; }); }
+      const note = 'チャットに送りました（' + j.count + ' 件）。AI がファイルに書くと、この画面も変わります。' + (left.length ? ' ' + left.length + ' 件は、質問か推奨が変わったか、答えが書かれていたため送っていません。' : '');
+      if (keepDrafts(note)) { location.reload(); return; }
+      msg.textContent = note;
     }
-    else if (r.status === 409) { location.reload(); return; }
+    else if (r.status === 409) {
+      const note = '送っていません。画面を開いた後に、質問か推奨が変わったか、答えが書かれていました。読み直して、もう一度選んでください。';
+      if (keepDrafts(note)) { location.reload(); return; }
+      msg.textContent = note;
+    }
     else msg.textContent = '送れませんでした：' + j.problem;
   } catch { msg.textContent = '送れませんでした。'; }
   busy = false; update();
@@ -263,6 +307,7 @@ const poll = async () => {
     if (!r.ok) throw new Error(String(r.status));
     const j = await r.json(); failures = 0; document.querySelector('.gone').style.display = 'none';
     if (!busy && !dirty()) { if (j.go && j.go !== view) { location.href = '/' + token + '/' + j.go; return; } if (j.version !== version) { location.reload(); return; } }
+    else if (!busy && j.version !== version) msg.textContent = 'この間に質問か答えが変わりました。送ると、変わった質問だけが残ります。';
   } catch { failures += 1; if (failures >= 5) document.querySelector('.gone').style.display = 'block'; }
   setTimeout(poll, failures ? Math.min(30000, 3000 * 2 ** failures) : 3000);
 };
@@ -275,13 +320,18 @@ function questionsHtml(data) {
     : '';
   if (!data.questions.length) return `${problemsHtml}<p class="lead">まだ質問はありません。調査、移行先の設計、機能を作る間に、コードを探しても決まらなかったことが、根拠と推奨つきでここに出ます。</p>`;
   const open = data.questions.filter((q) => q.open).length;
-  const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-index="${q.index}" data-heading="${esc(q.heading)}" data-default="${hasRecommendation(q) ? 'recommended' : 'other'}"` : ''}>
+  const sent = data.questions.filter((q) => q.open && q.sent).length;
+  // Nothing is chosen beforehand for a question whose answer was sent: sending again takes a choice.
+  const first = (q) => (q.sent ? '' : hasRecommendation(q) ? 'recommended' : 'other');
+  const pick = (q, value, text) => `<label><input type="radio" name="a${q.index}" value="${value}"${first(q) === value ? ' checked' : ''}> ${text}</label>`;
+  const card = (q) => `<section class="q${q.open ? '' : ' done'}"${q.open ? ` data-open data-key="${q.key}" data-heading="${esc(q.heading)}" data-default="${first(q)}"` : ''}>
 <h2><span class="tag">${esc(q.step)}</span>${q.category ? `<span class="tag">${esc(q.category)}</span>` : ''}${inline(q.heading)}</h2>
 <dl>${q.question ? `<dt>質問</dt><dd>${inline(q.question)}</dd>` : ''}${q.evidence ? `<dt>根拠</dt><dd>${inline(q.evidence)}</dd>` : ''}${hasRecommendation(q) ? `<dt>推奨</dt><dd><span class="rec">${inline(q.recommendation)}</span></dd>` : (noAdvice(q) ? `<dt>推奨</dt><dd>${inline(q.recommendation)}</dd>` : `<dt>推奨</dt><dd>（未記入）</dd>`)}${q.reason ? `<dt>理由</dt><dd>${inline(q.reason)}</dd>` : ''}${q.searched ? `<dt>探したこと</dt><dd>${inline(q.searched)}</dd>` : ''}${q.open ? '' : `<dt>答え</dt><dd>${inline(q.answer)}</dd>`}</dl>
-${q.open ? `<fieldset><legend hidden>答え</legend>${hasRecommendation(q) ? `<label><input type="radio" name="a${q.index}" value="recommended" checked> 推奨どおり</label>` : ''}<label><input type="radio" name="a${q.index}" value="other"${hasRecommendation(q) ? '' : ' checked'}> 違う答え</label><label><input type="radio" name="a${q.index}" value="unknown"> 分からない</label></fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="違う答え、または分からないときは分かる人や時期（任意）"${hasRecommendation(q) ? ' hidden' : ''}></textarea>` : ''}
+${q.open && q.sent ? `<p class="note">送信済み：${esc(q.sent)}<br>AI がファイルに書くのを待っています。変えるときだけ、選び直して送ってください。</p>` : ''}
+${q.open ? `<fieldset><legend hidden>答え</legend>${hasRecommendation(q) ? pick(q, 'recommended', '推奨どおり') : ''}${pick(q, 'other', '違う答え')}${pick(q, 'unknown', '分からない')}</fieldset><textarea maxlength="${MAX_ANSWER}" placeholder="違う答え、または分からないときは分かる人や時期（任意）"${first(q) === 'other' ? '' : ' hidden'}></textarea>` : ''}
 </section>`;
   const targets = data.hasQuestionsJson ? 'hearing.md・design.md・questions.json（sync で questions.md に反映）' : 'hearing.md・design.md・questions.md';
-  return `${problemsHtml}<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が ${targets} に書きます（この画面はファイルを書きません）。</p>
+  return `${problemsHtml}<p class="lead">コードと設定を探しても決まらず、人にしか決められないことです。${open ? `未回答 ${open} 件${sent ? `（うち ${sent} 件は送信済み）` : ''}。推奨のままでよいものはそのまま、違うものだけ選び直して「チャットに送る」を押してください。` : 'すべて答えが書かれています。'}送った答えは AI が ${targets} に書きます（この画面はファイルを書きません）。</p>
 ${data.questions.filter((q) => q.open).map((q) => card(q)).join('\n')}
 ${open < data.questions.length ? `<details class="answered"${open ? '' : ' open'}><summary>答えたもの（${data.questions.length - open} 件）</summary>${data.questions.filter((q) => !q.open).map((q) => card(q)).join('\n')}</details>` : ''}
 ${open ? `<div class="bar"><button id="send" data-label="答えをチャットに送る（{n} 件。うち推奨どおり {r} 件）" data-none="送る答えがありません" disabled>答えをチャットに送る</button><span id="msg" role="status"></span></div>` : ''}`;
@@ -349,11 +399,18 @@ export function startServer({ root, ask, port = 0 }) {
       for await (const c of req) { size += c.length; if (size > MAX_BODY) return json(413, { ok: false, problem: 'too long' }); chunks.push(c); }
       let body;
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return json(400, { ok: false, problem: 'not JSON' }); }
-      const result = answersPrompt(root, body?.answers);
+      const sent = sentOf(root);
+      const result = answersPrompt(root, body?.answers, sent);
       if (!result.ok) return json(409, result);
+      // Marked before the chat has it: another panel sending at the same moment is answering again.
+      const before = result.accepted.map(({ key }) => [key, sent.get(key)]);
+      for (const { key, shown } of result.accepted) sent.set(key, shown);
+      try { await ask({ prompt: result.prompt, displayPrompt: result.displayPrompt }); } catch (error) {
+        for (const [key, was] of before) if (was === undefined) sent.delete(key); else sent.set(key, was);
+        return json(502, { ok: false, problem: String(error?.message ?? error) });
+      }
       state(root, { fresh: true });
-      try { await ask({ prompt: result.prompt, displayPrompt: result.displayPrompt }); } catch (error) { return json(502, { ok: false, problem: String(error?.message ?? error) }); }
-      return json(200, { ok: true, count: result.count, accepted: result.accepted });
+      return json(200, { ok: true, count: result.count, accepted: result.accepted.map((x) => x.key) });
     }
     return send(404, 'text/plain', 'not found');
   };

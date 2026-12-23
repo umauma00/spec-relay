@@ -8,7 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { tempDir, write } from './helpers.mjs';
 import { parseMail, decodeWords } from '../scripts/mail.mjs';
-import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys, bodyHash, bodyText, sortedQuery } from '../scripts/outside.mjs';
+import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys, bodyHash, bodyText, sortedQuery, maskQuery, maskBody } from '../scripts/outside.mjs';
 import { outsideDifferences, findGaps, summarizeComparison, differenceLines } from '../scripts/bdd-trail.mjs';
 import { stepOwner } from '../scripts/bdd-model.mjs';
 
@@ -318,4 +318,50 @@ test('a Bcc counts however the mail came: a .NET pickup folder, a sendmail heade
   assert.equal(outsideKey(pickup), outsideKey(smtp));
   assert.equal(outsideKey(sendmail), outsideKey(smtp));
   assert.notEqual(outsideKey(none), outsideKey(smtp));
+});
+
+test('keys, tokens and passwords never reach a run record or a recording; another value is still a difference', async () => {
+  assert.equal(maskQuery('?key=abc&size=1&api_key=&accessToken=t%201'), `${maskQuery('?key=abc')}&size=1&api_key=&${maskQuery('accessToken=t%201')}`);
+  assert.match(maskQuery('?key=abc'), /^\?key=\*{3}[0-9a-f]{6}$/);
+  assert.equal(maskQuery(maskQuery('?key=abc')), maskQuery('?key=abc'), 'masking again changes nothing');
+  assert.notEqual(maskQuery('?token=a'), maskQuery('?token=b'));
+  assert.equal(maskQuery('?monkey=a&keyword=b&tokens=3'), '?monkey=a&keyword=b&tokens=3');
+  assert.doesNotMatch(maskBody('{"client_secret":"s3\\"x","password" : 12345,"key":"size","n":{"apiKey":"k9"}}', 'application/json'), /s3|x"|12345|k9/);
+  assert.match(maskBody('{"key":"size","password":"p"}', 'application/json'), /^\{"key":"size","password":"\*{3}[0-9a-f]{6}"\}$/);
+  assert.doesNotMatch(maskBody('grant_type=password&password=hunter2', 'application/x-www-form-urlencoded'), /hunter2/);
+  assert.match(maskBody('grant_type=password&password=hunter2', 'application/x-www-form-urlencoded'), /^grant_type=password&/);
+  assert.match(maskBody('<a:Password x="1">hunter2</a:Password><Name>n</Name>', 'text/xml'), /^<a:Password x="1">\*{3}[0-9a-f]{6}<\/a:Password><Name>n<\/Name>$/);
+  assert.doesNotMatch(maskBody('--b\r\nContent-Disposition: form-data; name="token"\r\n\r\nhunter2\r\n--b--', 'multipart/form-data; boundary=b'), /hunter2/);
+  const call = { method: 'GET', path: '/a', status: 200, answeredBy: 'target' };
+  assert.equal(outsideKey({ ...call, query: '?key=abc' }), outsideKey({ ...call, query: maskQuery('?key=abc') }));
+
+  const root = tempDir();
+  const bdd = path.join(root, 'tests', 'bdd');
+  const seenByTarget = [];
+  const target = http.createServer((req, res) => { seenByTarget.push(req.url); res.end('ok'); });
+  await new Promise((resolve) => { target.listen(0, '127.0.0.1', resolve); });
+  try {
+    const port = await freePort();
+    const deps = [{ name: 'pay', kind: 'http', port, level: 2, target: `http://127.0.0.1:${target.address().port}` }];
+    const send = () => fetch(`http://127.0.0.1:${port}/charge?api_key=SECRETQ&n=1`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"password":"SECRETB","pad":"${'x'.repeat(9000)}"}` });
+    for (const record of [true, false]) {
+      const o = await startOutside(root, deps, { bddDir: bdd, record });
+      try {
+        await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-001' });
+        assert.equal(await (await send()).text(), 'ok');
+        const step = await post(o.control, '/calls');
+        assert.equal(step.calls.pay[0].query, '?api_key=SECRETQ&n=1', 'a step sees the call as it came');
+        assert.match(step.calls.pay[0].body, /SECRETB/);
+        const end = await post(o.control, '/end');
+        assert.doesNotMatch(JSON.stringify(end), /SECRET/);
+        assert.equal(end.calls.pay[0].body.length, 8001);
+        assert.equal(end.calls.pay[0].answeredBy, record ? 'target' : 'recording');
+        if (record) {
+          const [file] = o.writeRecordings(['ORD']);
+          assert.doesNotMatch(fs.readFileSync(path.join(root, file), 'utf8'), /SECRET/);
+        }
+      } finally { await o.stop(); }
+    }
+    assert.deepEqual(seenByTarget, ['/charge?api_key=SECRETQ&n=1'], 'the target gets the real key');
+  } finally { target.close(); }
 });

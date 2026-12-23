@@ -359,6 +359,14 @@ export function checkSetup(ctx) {
       fix: ctx.t('途中の移行を続けるなら、0.x のキットのままにしてください。新しく始めるなら、仕様は元のコードを読む助けとして残しても、消してもかまいません（docs/UPGRADING.md）。', 'To finish a migration in progress, keep the 0.x kit. To start over, keep the old specs as reading help or delete them (docs/UPGRADING.md).'),
     });
   }
+  if (ctx.configProblem) {
+    results.push({
+      id: 'setup', level: 'fail',
+      message: ctx.t(`migration/kit.json（このリポジトリの設定）を読めません：${ctx.configProblem}`, `the settings of this repository cannot be read: ${ctx.configProblem}`),
+      fix: ctx.t('自分でファイルを直すか、git で前の中身に戻してください（フォルダーの区切りは `/` で書きます）。直すまで導入スクリプトは何も変えません。', 'Correct the file yourself, or restore it from git (write folders with `/`). Until then setup changes nothing.'),
+    });
+    return results;
+  }
   if (!ctx.setUp) {
     results.push({ id: 'setup', level: 'info', message: ctx.t('まだ導入していません。', 'spec-relay is not set up in this repository yet.'), fix: ctx.t('次は導入です（オーケストレーターが setup.mjs を実行します）。', 'Next: setup (the orchestrator runs setup.mjs).') });
     return results;
@@ -380,6 +388,20 @@ export function checkSetup(ctx) {
       id: 'bdd-support', level: 'warn',
       message: ctx.t('tests/bdd/support.mjs が、このキットの版のものと違います。', 'tests/bdd/support.mjs differs from the one of this kit version.'),
       fix: ctx.t(`差分を見てから、キットの templates/bdd/support.mjs で置き換えてください。テストが変わるので、どの機能も元のシステムで実行し直します（docs/UPGRADING.md）。`, 'Look at the difference, then replace it with the kit\'s templates/bdd/support.mjs. The tests change, so every feature runs on the old system again (docs/UPGRADING.md).'),
+    });
+  }
+  // Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page: Japanese in it breaks the quotes.
+  const scripts = path.join(ctx.target, 'migration', 'scripts');
+  const noBom = (ctx.listFiles?.(scripts) ?? []).filter((rel) => /\.ps1$/i.test(rel)).filter((rel) => {
+    const text = ctx.readFile?.(path.join(scripts, rel)) ?? '';
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: any character outside ASCII.
+    return !text.startsWith('\uFEFF') && /[^\u0000-\u007f]/.test(text);
+  }).map((rel) => `migration/scripts/${rel.replace(/\\/g, '/')}`);
+  if (noBom.length) {
+    results.push({
+      id: 'script-bom', level: 'warn',
+      message: ctx.t(`日本語を含む PowerShell のスクリプトに BOM がありません（${noBom.join('、')}）。Windows PowerShell 5.1 では文字化けし、動かないことがあります。`, `PowerShell scripts with Japanese and no BOM (${noBom.join(', ')}): Windows PowerShell 5.1 garbles them, and they may not run.`),
+      fix: ctx.t('「BOM 付き UTF-8」で保存し直してください。', 'Save them again as UTF-8 with BOM.'),
     });
   }
   // A mail folder in tests/bdd/stubs.json is filled by sendmail.cjs for PHP;
@@ -720,6 +742,7 @@ async function machineContext(opts, overrides = {}) {
     kitRoot: KIT_ROOT,
     kitVersion: readJson(readFileOrNull(path.join(KIT_ROOT, 'package.json')))?.version || '?',
     config: settings.readConfig(opts.target),
+    configProblem: settings.configProblem(opts.target),
     normalizeText: (text) => String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'),
     machine: machineId(),
     exists: (file) => fs.existsSync(file),

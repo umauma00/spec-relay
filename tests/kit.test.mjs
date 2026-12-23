@@ -377,6 +377,12 @@ test('the test database scripts are saved for Windows PowerShell 5.1 and check t
   const reset = read(`${dir}/reset-old.ps1`);
   assert.match(reset, /'spec_relay'\)/, 'the mark itself is never emptied');
   assert.match(reset, /'-1', '-c', \$Guard, '-c', \$empty/, 'the database checks its own name and mark in the transaction that empties it');
+  // Windows PowerShell 5.1 hands an argument to psql in the ANSI code page, and
+  // reads what psql prints in the console's.
+  for (const file of ['create-old-db.ps1', 'db-common.ps1', 'reset-old.ps1']) {
+    for (const [here] of read(`${dir}/${file}`).matchAll(/@(['"])\r?\n[\s\S]*?\n\1@/g)) assert.match(here, /^[\x20-\x7e\r\n\t]*$/, `${file}: SQL given with -c is ASCII`);
+  }
+  assert.match(common, /\[Console\]::OutputEncoding/);
   assert.match(common, /current_database\(\) !~ '\^\[a-z0-9\]/);
   // SQL Server: the guard is in the transaction that empties, and the seed
   // runs in the same session between emptying and the reseed.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { main, plan, settings, parseArgs, installed } from '../scripts/setup.mjs';
-import { DEFAULTS, KIT_ROOT, KIT_VERSION, readConfig, withRoles } from '../scripts/config.mjs';
+import { DEFAULTS, KIT_ROOT, KIT_VERSION, configProblem, readConfig, withRoles } from '../scripts/config.mjs';
 import { tempDir, write, quiet } from './helpers.mjs';
 
 const BASE = ['--source-language', 'PHP', '--target-language', 'Java', '--target-root', 'app', '--skip-install'];
@@ -228,4 +228,20 @@ test('a bad value from a hand-edited kit.json is named there, not as a flag', ()
   assert.throws(() => settings(parseArgs(['--target', dir])), /migration\/kit\.json efforts\.analyst must be one of/);
   assert.throws(() => settings(parseArgs(['--target', dir, '--analyst-effort', 'banana'])), /--analyst-effort must be one of/);
   assert.equal(settings(parseArgs(['--target', dir, '--subagent-effort', 'low'])).efforts.analyst, 'low');
+});
+
+test('a broken migration/kit.json stops setup and stays as it is', () => {
+  const dir = tempDir();
+  run(dir, [...BASE, '--apply']);
+  const broken = read(dir, 'migration/kit.json').replace('"PHP"', String.raw`"legacy\src"`);
+  write(dir, 'migration/kit.json', broken);
+  assert.match(configProblem(dir), /migration\/kit\.json is not valid JSON .* a backslash in a path is written as \/ or \\\\$/);
+  assert.equal(readConfig(dir), null);
+  const { code, text } = output(() => main(['--target', dir, ...BASE, '--apply']));
+  assert.notEqual(code, 0);
+  assert.match(text, /kit\.json is not valid JSON.*Nothing was changed/);
+  assert.equal(read(dir, 'migration/kit.json'), broken);
+  write(dir, 'migration/kit.json', '[]');
+  assert.match(configProblem(dir), /does not hold the settings/);
+  assert.equal(configProblem(tempDir()), null, 'not set up is not a problem');
 });
