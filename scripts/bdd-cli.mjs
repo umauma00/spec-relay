@@ -3,7 +3,7 @@
 // the scenarios); bdd.mjs loads this file only when it is run directly.
 import path from 'node:path';
 import { stopAllOnSignal } from './run.mjs';
-import { comparisonText, differenceLines, issueText } from './bdd-trail.mjs';
+import { comparisonText, differenceLines, issueText, noticeText } from './bdd-trail.mjs';
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
@@ -99,6 +99,7 @@ export async function main(argv) {
     if (r.problems?.length) { say(r.problems); return r.code; }
     console.log(comparisonText(r.comparison));
     for (const i of r.comparison.issues) console.log(issueText(i));
+    for (const n of r.comparison.notices) console.log(noticeText(n));
     const lines = differenceLines(r.compared);
     for (const l of lines) console.log(`  ${l}`);
     console.log(`Wrote ${posix(path.relative(root, r.file))}: ${r.differing} of ${r.compared.length} scenario(s) differ beyond what the steps check${r.differing ? '; open it and decide, with the person, whether each difference is meant' : ''}. Screens are compared pixel by pixel in the page itself.`);

@@ -8,8 +8,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { tempDir, write } from './helpers.mjs';
 import { parseMail, decodeWords } from '../scripts/mail.mjs';
-import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey } from '../scripts/outside.mjs';
-import { outsideDifferences, findGaps } from '../scripts/bdd-trail.mjs';
+import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys } from '../scripts/outside.mjs';
+import { outsideDifferences, findGaps, summarizeComparison, differenceLines } from '../scripts/bdd-trail.mjs';
 import { stepOwner } from '../scripts/bdd-model.mjs';
 
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -177,6 +177,8 @@ test('a run\'s outside systems: replies, calls, 501 for what nothing answers, SM
     // A pickup folder: only the files that came during the scenario.
     fs.writeFileSync(path.join(root, 'mailbox', 'b.eml'), 'To: x@example.com\r\nSubject: picked\r\n\r\nbody\r\n');
     const seen = await post(o.control, '/end');
+    assert.deepEqual(seen.totals.calls.pay, summarizeKeys(seen.calls.pay.map(outsideKey)));
+    assert.deepEqual(seen.totals.mails.mail, summarizeKeys(seen.mails.mail.map(outsideKey)));
     assert.deepEqual(seen.calls.pay.map((c) => [c.method, c.path, c.body ?? '', c.status, c.answeredBy]), [['POST', '/charges', '{"amount":3700}', 201, 'file'], ['POST', '/refunds', '', 501, 'none'], ['POST', '/charges', '{}', 402, 'step']]);
     assert.deepEqual(seen.mails.mail.map((m) => [m.to, m.subject, m.body]), [[['member@example.com'], 'あ', '.dot\nok'], [['x@example.com'], 'picked', 'body']]);
     assert.match(o.notes.join('\n'), /pay: nothing answers POST \/refunds \(ORD-001\); it got 501/);
@@ -192,6 +194,41 @@ test('a run\'s outside systems: replies, calls, 501 for what nothing answers, SM
   const busy = http.createServer().listen(payPort, '127.0.0.1');
   await new Promise((resolve) => { busy.on('listening', resolve); });
   try { assert.match((await startOutside(root, deps, { bddDir: bdd })).problem, new RegExp(`pay: port ${payPort} on 127.0.0.1 is in use`)); } finally { busy.close(); }
+});
+
+test('依存先ごとに外部送信の201件目を比較し、集計のない打ち切りは未比較にする', async () => {
+  const root = tempDir();
+  const port = await freePort();
+  write(root, 'tests/bdd/stubs/wh/ORD.json', JSON.stringify([{ method: 'POST', path: '/orders', status: 201 }]));
+  const server = await startOutside(root, [{ name: 'wh', kind: 'http', port, level: 4 }]);
+  const record = async last => {
+    await post(server.control, '/begin', { feature: 'ORD', scenario: 'ORD-001' });
+    for (let i = 0; i < 201; i++) {
+      const res = await fetch(`http://127.0.0.1:${port}/orders`, { method: 'POST', body: i === 200 ? last : 'same' });
+      assert.equal(res.status, 201);
+      await res.text();
+    }
+    return post(server.control, '/end');
+  };
+  const feature = { id: 'ORD', scenarios: [{ id: 'ORD-001', hash: 'h', tags: [], pickles: [{ line: 3, values: null }] }] };
+  const run = outside => ({ scenarios: { 'ORD-001': { hash: 'h', pickles: [{ line: 3, status: 'passed', outside, writeCounts: [] }] } } });
+  try {
+    const a = await record('same'); const b = await record('other');
+    assert.equal(a.cut, true);
+    assert.equal(a.calls.wh.length, 200);
+    assert.deepEqual(a.calls, b.calls);
+    assert.deepEqual(a.totals.calls.wh, summarizeKeys(Array(201).fill(outsideKey(a.calls.wh[0]))));
+    assert.equal(summarizeComparison(feature, run(a), run(a)).equal, 1);
+    const diff = summarizeComparison(feature, run(a), run(b));
+    assert.equal(diff.different, 1);
+    assert.equal(diff.notices[0].code, 'outside-cut');
+    assert.match(differenceLines(diff.scenarios).join(), /wh.*旧201件・新201件/);
+    delete b.totals;
+    const missing = summarizeComparison(feature, run(a), run(b));
+    assert.equal(missing.incomplete, 1);
+    assert.equal(missing.issues[0].code, 'outside-incomplete');
+    assert.deepEqual(differenceLines(missing.scenarios), []);
+  } finally { await server.stop(); }
 });
 
 test('level 1 sends every call on; level 2 records once with --record and plays the recording back', async () => {

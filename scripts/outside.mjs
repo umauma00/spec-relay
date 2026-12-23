@@ -240,6 +240,8 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
     if (scn !== current) note(`${name}: ${what} came after ${scn.scenario ?? 'its scenario'} ended; it is not in its record (the system sends it late: wait for it in a step)`);
     // biome-ignore lint/suspicious/noAssignInExpressions: initializes the record bucket list on first use.
     const list = (scn[kind][name] ??= []);
+    if (!scn.keys[kind].has(name)) scn.keys[kind].set(name, new Map());
+    if (kind === 'mails') addKey(scn.keys[kind].get(name), outsideKey(item));
     if (list.length < 200) list.push(item); else scn.cut = true;
   };
 
@@ -314,8 +316,11 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
             item.answeredBy = 'none';
           }
           item.status = Number(reply.status) || 200;
+          // The status and source of the reply are part of outsideKey.
+          if (scn) addKey(scn.keys.calls.get(dep.name), outsideKey(item));
           send(res, reply);
         } catch (error) {
+          if (scn) scn.error = error.message;
           note(`${dep.name}: ${error.message}`);
           if (!res.headersSent) send(res, { status: 500, body: 'spec-relay: the stub failed' });
         } finally { if (scn) scn.pending -= 1; touch(); }
@@ -338,7 +343,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
           mail: (raw, envelopeTo) => {
             touch();
             const owner = scn;
-            try { const m = parseMail(raw, { envelopeTo }); keep(owner, 'mails', dep.name, m, `the mail 「${m.subject}」`); } catch (error) { note(`${dep.name}: a mail could not be read (${error.message})`); }
+            try { const m = parseMail(raw, { envelopeTo }); keep(owner, 'mails', dep.name, m, `the mail 「${m.subject}」`); } catch (error) { if (owner) owner.error = error.message; note(`${dep.name}: a mail could not be read (${error.message})`); }
           },
         });
       });
@@ -358,7 +363,14 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
       for (const { n, t } of fresh) {
         if (!final && Date.now() - t < 100) { waiting += 1; continue; }
         let m;
-        try { m = parseMail(fs.readFileSync(path.join(f.dir, n))); } catch (error) { if (final) { f.seen.add(n); note(`${f.name}: ${n} could not be read (${error.message})`); } else waiting += 1; continue; }
+        try { m = parseMail(fs.readFileSync(path.join(f.dir, n))); } catch (error) {
+          if (final) {
+            if (scn) scn.error = error.message;
+            f.seen.add(n);
+            note(`${f.name}: ${n} could not be read (${error.message})`);
+          } else waiting += 1;
+          continue;
+        }
         f.seen.add(n);
         keep(scn, 'mails', f.name, m, `the mail 「${m.subject}」 (${n})`);
       }
@@ -371,7 +383,11 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
       const waiting = readFolders(scn);
       const busy = (scn?.pending ?? 0) > 0 || waiting > 0 || Date.now() - lastActivity < QUIET_MS;
       if (!busy) break;
-      if (Date.now() >= until) { note(`${scn?.scenario ?? 'a scenario'}: calls or mails were still on their way ${SETTLE_MS / 1000} s after the scenario's last step; its record may miss them`); break; }
+      if (Date.now() >= until) {
+        if (scn) scn.error = '外部送信の待機時間を超えました';
+        note(`${scn?.scenario ?? 'a scenario'}: calls or mails were still on their way ${SETTLE_MS / 1000} s after the scenario's last step; its record may miss them`);
+        break;
+      }
       await sleep(50);
     }
     readFolders(scn, { final: true });
@@ -387,7 +403,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
     if (u.pathname === '/begin') {
       // What came after the last scenario's end and before this one is named, not counted.
       readFolders(null, { final: true });
-      current = { feature: data.feature ?? null, scenario: data.scenario ?? null, line: data.line ?? null, calls: {}, mails: {}, replies: [], pending: 0, seq: {} };
+      current = { feature: data.feature ?? null, scenario: data.scenario ?? null, line: data.line ?? null, calls: {}, mails: {}, keys: { calls: new Map(), mails: new Map() }, replies: [], pending: 0, seq: {} };
       return answer({ ok: true });
     }
     if (u.pathname === '/reply') {
@@ -405,7 +421,16 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
       const scn = current;
       await settle(scn);
       current = null;
-      return answer({ calls: scn?.calls ?? {}, mails: scn?.mails ?? {}, ...(scn?.cut ? { cut: true } : {}) });
+      const totals = {};
+      for (const kind of ['calls', 'mails']) {
+        if (scn?.keys[kind].size) totals[kind] = Object.fromEntries([...scn.keys[kind]].map(([name, counts]) => [name, summarizeCounts(counts)]));
+      }
+      return answer({
+        calls: scn?.calls ?? {}, mails: scn?.mails ?? {},
+        ...(Object.keys(totals).length ? { totals } : {}),
+        ...(scn?.cut ? { cut: true } : {}),
+        ...(scn?.error ? { error: scn.error } : {}),
+      });
     }
     res.writeHead(404); res.end();
   });
@@ -509,4 +534,21 @@ export function outsideKey(item) {
   if ('subject' in item) return JSON.stringify([item.from ?? '', item.to ?? [], item.cc ?? [], item.bcc ?? [], item.subject, item.body, item.attachments ?? []]);
   const body = item.bodyHash ?? (item.body ? bodyHash(Buffer.from(item.body), item.contentType) : '');
   return JSON.stringify([item.method, item.path, sortedQuery(item.query), body, item.status ?? 0, item.answeredBy ?? '']);
+}
+
+// Keep one entry per distinct key, including calls beyond the display limit.
+function addKey(counts, key) {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+function summarizeCounts(counts) {
+  const sorted = [...counts.keys()].sort().map(key => [key, counts.get(key)]);
+  const count = sorted.reduce((sum, [, n]) => sum + n, 0);
+  return { count, digest: crypto.createHash('sha256').update(JSON.stringify(sorted)).digest('hex') };
+}
+
+export function summarizeKeys(keys) {
+  const counts = new Map();
+  for (const key of keys) addKey(counts, key);
+  return summarizeCounts(counts);
 }
