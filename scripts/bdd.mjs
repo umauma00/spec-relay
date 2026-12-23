@@ -99,6 +99,7 @@
 //        sync: render the view again after the JSON was edited. Without
 //        the JSON file, questions.md is read as before
 //   node bdd.mjs status [--json]
+//   (--json takes --out FILE under migration/.work/: the result goes into the file)
 //        the survey and the design, every feature of plan.md (and any other
 //        feature file) and how far it is, and what comes next
 //
@@ -975,8 +976,8 @@ const filled = (text) => { const t = plainCell(text); return Boolean(t) && !PLAC
 // Markdown is judged by its words (推奨 なし and its spellings).
 export const noAdvice = (q) => q?.recommendationKind ? q.recommendationKind === 'none' : filled(q?.recommendation) && NO_ADVICE.test(plainCell(q.recommendation));
 export const hasRecommendation = (q) => q?.recommendationKind ? q.recommendationKind === 'recommended' && filled(q.recommendation) : filled(q?.recommendation) && !noAdvice(q);
-// 根拠 of a question may also name a survey file (.md) or a scenario (.feature).
-const ADVICE_LOCATION = new RegExp(`${LOCATION.source}|[\\w-]+\\.(?:md|feature)\\b`);
+// 根拠 of a question may also name a survey file (.md), a feature file or a scenario by its id (ORD-001).
+const ADVICE_LOCATION = new RegExp(`${LOCATION.source}|[\\w-]+\\.(?:md|feature)\\b|(?<![\\w-])[A-Za-z][\\w-]*-\\d{3}(?![\\w-])`);
 const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // Balance-aware stripping of outer parentheses: （なし）（補足） is left alone
 // because the first （ closes before the end, whereas （なし（補足）） unwraps.
@@ -1030,7 +1031,7 @@ export function adviceProblems(questions, where, { json = false } = {}) {
   const why = questions.filter((q) => filled(q.recommendation) && !filled(q.reasonBody !== undefined ? q.reasonBody : q.reason));
   if (why.length) problems.push(`${where} without ${json ? '"reason"' : '「- **理由**：」'} for its ${json ? 'recommendation' : '推奨'}: ${name(why)}; say why, from what the survey found`);
   const source = questions.filter((q) => hasRecommendation(q) && !ADVICE_LOCATION.test(String(q.evidence ?? '')));
-  if (source.length) problems.push(`${where} whose ${json ? '"evidence"' : '「- **根拠**：」'} names no file (the survey file or the source path the recommendation comes from): ${name(source)}`);
+  if (source.length) problems.push(`${where} whose ${json ? '"evidence"' : '「- **根拠**：」'} names no file or scenario (the survey file, the source path or the scenario id the recommendation comes from): ${name(source)}`);
   const kind = questions.filter((q) => { const k = kindsOf(q.category); return !k.length || k.some((x) => !KINDS.includes(x)); });
   if (kind.length) problems.push(`${where} whose ${json ? '"category"' : '「- **分類**：」'} is empty or not one the template lists (${KINDS.join('、')}): ${name(kind)}`);
   return problems;

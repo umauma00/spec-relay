@@ -4,37 +4,65 @@
 
 ## 7. Finish
 
-解析を使う場合は `bdd.mjs status --json` の全体の未分類と機能別の不足を確認する。
-`required` の未解決は担当に戻し、`warn` の注意は完了報告で人に示す。範囲縮小・解除は人が理由を記録する。
-エージェントは設定や対応表を書き換えない。
+Start when `bdd.mjs status` shows every feature done. In this order:
 
-When `bdd.mjs status` shows every feature done: run every feature on the new
-system at once (`run new` without `--feature`), so that a feature built later
-did not break an earlier one. Then run `node "<kit>/scripts/bdd.mjs" finish`
-(with `--new <the new schema>` when the old system has DDL). It checks the
-approvals, every agreement, that one run passed them all, what `gaps` finds,
-the differences beyond what the steps check (`compare`) and the database
-names, and writes `migration/finish.md`. Give a failure to the task that
-holds it and run again.
+1. **Contradictions.** One checker task reads the `@変更` and `@元で未確認`
+   scenarios of all features together (two features deciding the same rule
+   differently) and writes `migration/.work/finish-check.md`. Put what it
+   finds to the person (R questions in migration/questions.md, at once,
+   [Asking the person](asking.md) item 6). An answer that changes a scenario
+   sends that feature back to step 3 before you go on.
+2. **With source analysis** (`migration/analysis/config.json` exists): read
+   the unclassified candidates and each feature's gaps in `bdd.mjs status
+   --json --out migration/.work/status.json`. What is open under `required`
+   goes back to the task that holds it; `warn` is told to the person with the
+   finish report. Only the person narrows the scope or lifts a rule, with the
+   reason written down.
+3. **Every feature in one run.** `run new` without `--feature`, so that a
+   feature built later did not break an earlier one. When the person's build
+   has a number, add `--build-id <ID>`, and the same one to every command
+   below; the checks of `@手動` scenarios need it.
+4. **The person's decisions.** For each feature run
+   `node "<kit>/scripts/bdd.mjs" decision list <ID>`. It names the differences
+   not approved and what the tags still need. Collect them over all features
+   and show them in one numbered list, with your recommendation and
+   the compare page (`bdd.mjs compare <ID>`); the person answers them in one
+   message, naming each number they do not agree with. Every item is still
+   its own decision: never write one for an item you did not show.
+   - A difference: meant (approve) or not (an implementer fixes it, back to 3).
+     One the person already called meant in step 6 is listed apart, as
+     「前に意図したものと答えた差」, when it shows as 未承認 again: an adapter or
+     paths.json changed after that answer. One yes covers that list.
+   - `@変更`, `@元で未確認`, `@推定`: the person confirms the change, that the
+     scenario rests on reading, or the guessed outside answer.
+   - `@手動`: what the person saw (`passed` or `failed`), and the file that
+     shows it, in the repository.
+   Write the answers into one JSON file per feature,
+   `migration/.work/<ID>/decisions.json`, and run
+   `node "<kit>/scripts/bdd.mjs" decision import <file>` (`--build-id` when
+   the run had one). `reviewer` is the person's name, `reason` their words and
+   `at` the time they answered. The kinds and their fields are in the kit's
+   docs/BDD.md 「差とタグ別の判断を記録する」:
 
-SQL Server 詳細比較を行うときは `finish` と `accept` の両方に `--schema-old FILE --schema-new FILE` を渡す（調査に「SQL Server詳細比較：必要」とあれば必須）。手順は docs/DATABASE.md を参照する。
+   ```json
+   {"schemaVersion": 1, "feature": "ORD", "decisions": [
+     {"kind": "difference-approval", "action": "approve", "differenceId": "<from decision list>",
+      "reviewer": "佐藤", "reason": "新しい画面では確認画面を省く", "at": "2027-01-15T10:00:00+09:00"},
+     {"kind": "unverified-approval", "action": "approve", "scenario": "ORD-007",
+      "unavailableReason": "元のバッチを動かせない", "basis": "legacy/batch/close.php:40",
+      "reviewer": "佐藤", "reason": "コードどおりでよい", "at": "2027-01-15T10:00:00+09:00"}
+   ]}
+   ```
+5. **`node "<kit>/scripts/bdd.mjs" finish`**, with `--new <the new schema>`
+   when the old system has DDL, and `--schema-old FILE --schema-new FILE` when
+   the survey says 「SQL Server詳細比較：必要」 (docs/DATABASE.md). It checks the
+   approvals, every agreement, that one run passed them all, what `gaps`
+   finds, the differences not approved and the database names, and writes
+   `migration/finish.md`. Give a failure to the task that holds it; after any
+   fix go back to 3, and after a missing decision to 4.
+6. **Acceptance.** Show the person finish.md. Only when they decide to accept,
+   run `node "<kit>/scripts/bdd.mjs" accept --reviewer NAME --reason TEXT` with
+   the same `--new`, `--schema-old`, `--schema-new` and `--build-id` as
+   `finish`, and see that 「受入」 of `bdd.mjs status` says 受入済み.
 
-差は人と `bdd.mjs compare <ID>` で確認し、意図しないものは直す。
-`bdd.mjs decision list <ID> --json` の differenceId を使い、人が認めた差だけを1件ずつ
-`bdd.mjs decision import <file>` で記録する。一括承認はできない。
-`@変更`・`@元で未確認`・`@推定` の判断と `@手動` の結果・証拠も取り込む。
-`run new` の `--build-id` がなければ取込・仕上げ・受入で明示する。
-サブエージェントは decision・accept を実行しない。
-
-One checker task then reads the `@変更` and
-`@元で未確認` scenarios of all features together for contradictions (two
-features deciding the same rule differently) and writes
-`migration/.work/finish-check.md`; ask the person
-about each one it finds (R questions in migration/questions.md, at once). Show the person finish.md: the `@手動` scenarios are
-theirs to check, and the differences left and the decisions are theirs to
-confirm.
-
-`finish` の成功後も `manualPending` を確認する。人が最終受入を決めたときだけ
-`bdd.mjs accept --reviewer NAME --reason TEXT` を実行する。
-元に DDL があれば再び `--new` を渡す。`bdd.mjs status` の「受入」が受入済みになったことを確認する。
 Suggest a commit.

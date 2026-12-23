@@ -12,14 +12,27 @@ the old system does is kept: the analyst writes it as the design, not as a
 choice. What only the person can decide (the day of the switch, a change
 they may want, a business intent) goes into design.md 「設計の質問」 in the
 same shape as the questions after the survey, each with its recommendation,
-evidence and 探したこと; you ask them all at once ([Asking the person](asking.md) item
-6) and write the answers in, and an analyst task writes what follows from
-them. One reviewer task then reviews the draft against the survey and the
-old code (design review) before the questions are shown, and the analyst
-fixes what it finds. Design questions are numbered D1, D2, ... (the survey's are Q1,
-Q2, ...). Before showing the questions, run the checker pass
-([Asking the person](asking.md) item 6). `approve design` refuses unanswered questions. The
-sections:
+evidence and 探したこと. Design questions are numbered D1, D2, ... (the
+survey's are Q1, Q2, ...). In this order:
+
+1. The analyst writes the draft and its questions.
+2. One reviewer task then reviews the draft against the survey and the old
+   code (design review), and the analyst fixes what it finds.
+3. The checker pass on the questions ([Asking the person](asking.md) item 6),
+   then you ask them all at once.
+4. You write the answers in, and an analyst task writes what follows from them.
+5. The person reads design.md and approves it (`approve design` refuses
+   unanswered questions).
+
+Give every analyst task here the absolute path of `<kit>/docs/DATABASE.md`.
+When the database is PostgreSQL, SQL Server or MySQL and the repository has no
+way of its own to build and reset it, copy the kit's example first, yourself,
+for the analyst to fill in (`migration/scripts/` must not have the files yet):
+`Copy-Item "<kit>/templates/test-db/<product>/*.ps1" migration/scripts/`.
+A copy keeps the BOM that Windows PowerShell 5.1 needs to read the Japanese in
+them; a file an agent writes anew has none.
+
+The sections:
 
 - **構成**: one module per context by default (Spring Modulith style), how
   modules call each other.
@@ -44,32 +57,18 @@ sections:
   table in this section, and the person reads each.
 - **テスト用のデータベース**: the scenarios run on databases the kit makes
   for them, never on a shared or existing one, so nobody is asked how to
-  reset data. For each system: where (the answer after the survey), a new
-  database whose name ends with `_spec_relay` (`approve design` refuses
-  another name), a create script run once (it creates the database, puts in
-  the kit's mark, a table `spec_relay_owner` or a schema `spec_relay`, makes
-  the tables from the survey's DDL or the migrations, and loads the initial
-  data: the repository's seed or demo data plus the least master data the
-  scenarios need, never personal data), a reset script that `--reset` calls
-  before each scenario (it checks the name and the mark, also inside the
-  transaction that empties, and stops when either is missing; then empties
-  the tables but the migration history and loads the initial data again), and how the system under test is pointed at it for the tests only
-  (a copied settings file or environment variables; passwords only in
-  environment variables). Use what the repository already has, and build
-  only what is missing: when it has its own way to build or reset a
-  database (a migration tool's fresh-and-seed command, a fixture loader, an
-  init script of its docker definition), the create and reset scripts call
-  that. Before the call, both checks (name and mark) and the tool's own
-  read-only command showing where it will go (it must be the `_spec_relay`
-  database), with the target passed as an argument or a process environment
-  variable; after the call, the mark is put back (a tool that drops every
-  table takes it). Never call a way that drops a database, a schema or a
-  volume, or that cannot be pointed elsewhere: reuse its SQL instead (see
-  docs/DATABASE.md リポジトリの仕組みを呼ぶとき). The old system's scripts are under
-  `migration/scripts/` and the design analyst writes them; the new system's
-  are under the target root and the skeleton implementer writes them. See
-  docs/DATABASE.md for the shape. Write なし（DB を使わない） when a system
-  has no database.
+  reset data. The rules are in docs/DATABASE.md テスト用のデータベース and
+  リポジトリの仕組みを呼ぶとき; this section says, for each system: where
+  (the answer after the survey), the database's name (it ends with
+  `_spec_relay`; `approve design` refuses another), the create script, the
+  reset script that `--reset` calls before each scenario, which of the
+  repository's own ways they call, what the initial data is made of (never
+  personal data), and how the system under test is pointed at the database
+  for the tests only (a copied settings file or environment variables;
+  passwords only in environment variables). The old system's scripts are
+  under `migration/scripts/` and the design analyst writes them; the new
+  system's are under the target root and the skeleton implementer writes
+  them. Write なし（DB を使わない） when a system has no database.
 - **横断的な動き**: one row per behaviour of survey/runtime.md that is not
   なし, named as there, saying how the new system keeps it (the same session
   store and lifetimes, remember-me days, locks, jobs, ...; a framework table

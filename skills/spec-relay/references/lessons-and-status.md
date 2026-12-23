@@ -28,24 +28,18 @@ only: a ticked item is never the person's approval.
 ## When something stops
 
 When a command, a script or the kit's hook stops you, tell the person what it
-said, what it means, and what you recommend, then wait. Never work around it:
-never edit the kit, `migration/kit.json`, `migration/approvals.json`,
-`migration/runs/` or `migration/review/`, never write a run record or an
-agreement by hand, and never skip the old run, the review or the new run,
-even when asked. If the person insists on skipping, explain that the scenario
-would no longer be a checked specification and offer what the kit allows
-(`@元で未確認`, `@手動`, a draft page with `review --draft`).
+said, what it means, and what you recommend, then wait; the core's rules say
+what is never worked around. If the person insists on skipping a run or the
+review, explain that the scenario would no longer be a checked specification
+and offer what the kit allows (`@元で未確認`, `@手動`, a draft page with
+`review --draft`).
 
 ## Status and resuming
 
-After a compaction or in a new session: re-read the core
-[SKILL.md](../SKILL.md), the reference file of the current step (the
-routing table in the core names it), this file itself
-(`lessons-and-status.md`), and any cross-cutting reference file the work
-involves (a question, a subagent, a checkpoint, a correction, the TODO list,
-something stopped, resuming; and [setup.md](setup.md) when handling
-environment-check results), run the environment check, run
-`node "<kit>/scripts/bdd.mjs" status`, read lessons.md, and continue with
+After a compaction or in a new session, do what the core
+[SKILL.md](../SKILL.md) lists for it (re-read, environment check,
+`bdd.mjs status`, lessons.md; [setup.md](setup.md) when the check found
+something), then continue with
 the first step it names. When that step has a
 review checkpoint (the survey before its questions, the design before its
 choices, the current feature's step 3 or step 6), look for its review file

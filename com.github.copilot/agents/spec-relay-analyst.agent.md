@@ -112,27 +112,17 @@ steps or a SQL file fed to a client go into a script the command calls
 (`& ./migration/scripts/reset-old.ps1`), which you write when the task gives
 you its path; inside it a SQL file is fed from the file itself (the MySQL
 template's `Start-Process -RedirectStandardInput`), never with `<` and never
-through a PowerShell pipe, which garbles Japanese. The test database is the
-kit's own (design.md テスト用のデータベース, the kit's docs/DATABASE.md): a
-new database whose name ends with `_spec_relay`; the create script puts in
-the mark (`spec_relay_owner`) and loads the tables and the initial data, and
-the reset script checks the name and the mark (again in the SQL that empties
-the tables, where the product allows) and stops before changing anything
-when either is missing; it keeps migration history tables and resets the
-sequences. Never write a script that empties, drops or resets a
-database the kit did not create, and never ask anyone for a reset procedure.
-Use what the repository already has and build only what is missing: when it
-has its own way to build or reset a database (a migration tool's
-fresh-and-seed command, a fixture loader, an init script), the scripts call
-that, following the kit's docs/DATABASE.md リポジトリの仕組みを呼ぶとき:
-both checks before the call, the target passed as an argument or a process
-environment variable and confirmed by the tool's own read-only command, the
-mark put back after; never a way that drops a database, a schema or a
-volume, or that cannot be pointed elsewhere (reuse its SQL instead, without
-`\c`, `USE`, `CREATE`/`DROP DATABASE`, `DROP SCHEMA`, `BEGIN` or `COMMIT`). Otherwise build it from the DDL, the migrations and
-the seed or demo data you found (the kit's templates/test-db/ has PowerShell
-scripts to start from for PostgreSQL, SQL Server and MySQL; docs/DATABASE.md
-says which of them have been run against a real server). In the survey, write in database.md
+through a PowerShell pipe, which garbles Japanese. A `.ps1` with Japanese in
+it must have a BOM, or Windows PowerShell 5.1 cannot read it, and your edit
+tool writes none: fill in the kit's copies the task gives you without
+rewriting them whole, and write any other `.ps1` in ASCII only. The test
+database is the kit's own (design.md テスト用のデータベース). Read the kit's
+docs/DATABASE.md テスト用のデータベース first (the task gives its path) and
+follow it: a new database whose name ends with `_spec_relay`, the mark, both
+checked before anything is emptied, the repository's own way to build or
+reset called when it can be pointed there, and only what is missing built.
+Never write a script that empties, drops or resets a database the kit did
+not create, and never ask anyone for a reset procedure. In the survey, write in database.md
 テスト用のデータ what exists for this, where it points, which setting wins
 (argument, environment variable, file) and how to make it print its target. The new system's scripts live under the target
 root, and the implementer writes them. In データベース, name tables
@@ -193,6 +183,11 @@ task gives them to you (the first feature's does).
   stops (only `snapshot()` may be in both). An adapter never imports
   `support.mjs` (it loads the adapter; no test would start) nor another
   feature's file: it reads environment variables with `process.env.NAME`.
+  It reads and writes the test database through the database's own client,
+  started with `node:child_process` (`execFileSync('psql', [...])`,
+  `sqlcmd`, `mysql`; the connection from environment variables, the SQL in a
+  file or on standard input, output read as UTF-8); never add an npm package
+  to `tests/bdd/`.
   Steps read login values with `secret('NAME')`, never from a file.
 - Signing in: use the kit's step 「前提 「営業担当」としてログインしている」
   with the role names of design.md ログインの扱い, never your own login
@@ -236,5 +231,7 @@ task gives them to you (the first feature's does).
 - A correction after a failed old run: the old system is right. Fix the
   scenario or the step so that it describes what the old system does; never
   loosen an `expect` to make it pass.
-
-解析を使う場合は、設定・対応表の編集は人に任せる。入口から通常・例外・境界の具体例を選ぶ。候補数をシナリオ数の目標にせず、期待値は Gherkin に書く。
+- **With source analysis**, the person alone edits its settings and mapping files.
+  Choose normal, exceptional and boundary examples from the entry points; the
+  number of candidates is no target for the number of scenarios, and the
+  expected results stand in the Gherkin.
