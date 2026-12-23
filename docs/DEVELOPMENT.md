@@ -37,6 +37,7 @@ scripts/canvas.mjs              canvas の中身（hearing.md・design.md・ques
 templates/migration/            移行するリポジトリの migration/ に置く文書のひな形（日本語）
 templates/bdd/                  移行するリポジトリの tests/bdd/ に置く、playwright-bdd と Playwright の版を固定したテンプレート（PHP のメールをフォルダーに置く sendmail.cjs も）
 tests/                          node:test のテスト。tests/fixtures/bdd-shop は PHP の見本の店（新旧）
+tests/evaluation/               比較実験の公開課題と採点器（非公開例はリポジトリ外）
 docs/                           利用者向けの説明
 ```
 

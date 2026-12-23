@@ -1,0 +1,103 @@
+{
+  "kind": "spec-relay-evaluation",
+  "schemaVersion": 1,
+  "condition": null,
+  "trial": null,
+  "startedAt": null,
+  "environment": {
+    "model": null,
+    "reasoning": null,
+    "kitRevision": null,
+    "os": null,
+    "copilot": null
+  },
+  "limits": {
+    "minutes": null,
+    "requests": null,
+    "elapsedMinutes": null,
+    "timeReached": null,
+    "usageReached": null
+  },
+  "resume": {
+    "switched": null,
+    "result": null
+  },
+  "tasks": [
+    {
+      "taskId": "order",
+      "falseCompletions": null,
+      "faults": {
+        "detected": null,
+        "total": null,
+        "details": {
+          "broken": null,
+          "short-holiday": null,
+          "hide-number": null,
+          "keep-cart": null,
+          "warehouse-plus-one": null
+        }
+      },
+      "independent": {
+        "passed": null,
+        "evaluable": null,
+        "needsCorrection": null
+      },
+      "analysis": {
+        "necessaryChecks": null,
+        "addedExamples": null,
+        "defects": null
+      },
+      "review": {
+        "falsePositives": null,
+        "needsReview": null,
+        "personMinutes": null,
+        "rerunMinutes": null,
+        "requests": null
+      },
+      "coverage": {
+        "read": null,
+        "unsupported": null,
+        "failed": null,
+        "excluded": null
+      },
+      "failureReasons": null
+    },
+    {
+      "taskId": "booking",
+      "falseCompletions": null,
+      "faults": {
+        "detected": null,
+        "total": null,
+        "details": {
+          "skip-owner": null,
+          "double-release": null,
+          "partial-write": null
+        }
+      },
+      "independent": {
+        "passed": null,
+        "evaluable": null,
+        "needsCorrection": null
+      },
+      "analysis": {
+        "necessaryChecks": null,
+        "addedExamples": null,
+        "defects": null
+      },
+      "review": {
+        "falsePositives": null,
+        "needsReview": null,
+        "personMinutes": null,
+        "rerunMinutes": null,
+        "requests": null
+      },
+      "coverage": {
+        "read": null,
+        "unsupported": null,
+        "failed": null,
+        "excluded": null
+      },
+      "failureReasons": null
+    }
+  ]
+}
