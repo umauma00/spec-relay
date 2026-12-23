@@ -486,7 +486,7 @@ export function inventoryCheck(root, id) {
   const { features, problems } = readFeatures(root);
   if (problems.length) throw new Error(problems.join('\n'));
   if (reservedName(id) || !features.some(f => f.id === id)) throw new Error(`Invalid inventory feature: ${id}`);
-  const { report } = inventoryReport(root, features, id, { every: true });
+  const { report } = inventoryReport(root, features, id, undefined, { every: true });
   replaceJson(root, `migration/.work/analysis/coverage/${safeName(id)}.json`, report);
   return report;
 }
