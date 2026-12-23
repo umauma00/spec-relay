@@ -6,13 +6,11 @@
 // the outside systems (calls and mails, tests/bdd/stubs.json), and the last
 // screen of each, with the pixels that differ marked in the browser.
 //
-// A scenario passing on both systems is what decides that a feature is done;
-// this page is where a person looks for what the steps missed. The page is
-// made from the run files only, the same way every time.
+// Every current example is shown, including exclusions and missing evidence.
 import fs from 'node:fs';
 import path from 'node:path';
-import { RUNS_DIR, readFeatures, readRun, recordState, runImages, safeName } from './bdd-model.mjs';
-import { compareRuns } from './bdd-trail.mjs';
+import { RUNS_DIR, readFeatures, readRun, recordState, runImages, safeName, testsLock } from './bdd-model.mjs';
+import { comparisonText, issueText, summarizeComparison } from './bdd-trail.mjs';
 import { esc } from './util.mjs';
 
 // The page loads nothing from elsewhere. Because script-src allows
@@ -90,12 +88,13 @@ export function renderCompare(root, id, { out } = {}) {
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
   const oldRun = readRun(root, 'old', id); const newRun = readRun(root, 'new', id);
-  if (!oldRun || !newRun) return { code: 1, problems: [`${id}: run it on ${!oldRun ? 'the old' : 'the new'} system first (bdd.mjs run ${!oldRun ? 'old' : 'new'} --feature ${id})`] };
   // A run record (or a screenshot it kept) changed after the kit wrote it is
   // not compared: the page would judge the new system by evidence nobody saw.
   const recordProblems = recordState(root, id).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.startsWith(`${RUNS_DIR}/new/`));
   if (recordProblems.length) return { code: 1, problems: recordProblems };
-  const compared = compareRuns(feature, oldRun, newRun);
+  const lock = testsLock(root, feature);
+  if (lock.problems.length) return { code: 2, problems: lock.problems };
+  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash);
   const images = { old: runImages(root, 'old', id), new: runImages(root, 'new', id) };
   const shotKeys = new Map();
   const img = (side, file) => {
@@ -112,6 +111,7 @@ export function renderCompare(root, id, { out } = {}) {
     const differs = c.pickles.some((p) => p.differs);
     if (differs) differing += 1;
     const pickles = c.pickles.map((p) => {
+      const note = p.excluded ? `比較対象外（${p.excluded}）` : p.issues.map(issueText).join('／');
       const vals = p.values ? `<div class="vals">${Object.entries(p.values).map(([k, v]) => `${esc(k)} ${esc(v)}`).join('・')}</div>` : '';
       const flowNote = p.flow.paths ? '<div class="diff">画面の流れが違います</div>' : p.flow.titles ? '<div class="diff">画面のタイトルが違います</div>' : '';
       const failed = !p.compared && p.old && p.new && (p.old.status !== 'passed' || p.new.status !== 'passed') ? '<div class="none">どちらかが通らなかったので、画面の流れ・書き込み・データ・外部への送信は比べていません。</div>' : '';
@@ -128,7 +128,7 @@ export function renderCompare(root, id, { out } = {}) {
       const a = img('old', p.old?.last); const b = img('new', p.new?.last);
       const shot = (key, caption) => (key ? `<figure><img data-shot="${key}" alt="${caption}"><figcaption>${caption}</figcaption></figure>` : `<figure><div class="none">${caption}はありません</div></figure>`);
       const shots = a || b ? `<div class="shots"${a && b ? ' data-pair' : ''}>${shot(a, '元の最後の画面')}${shot(b, '新の最後の画面')}${a && b ? '<figure><canvas></canvas><figcaption class="px">表示すると違う画素を計算します</figcaption></figure>' : ''}</div>` : '';
-      return `<div class="pk">${vals}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${data}${out}${shots}</div>`;
+      return `<div class="pk">${vals}${note ? `<div class="none">${esc(note)}</div>` : ''}<div class="two"><div class="side"><h3>元 ${status(p.old)}</h3>${flowLine(p.oldFlow)}</div><div class="side"><h3>新 ${status(p.new)}</h3>${flowLine(p.newFlow)}</div></div>${failed}${flowNote}${req}${data}${out}${shots}</div>`;
     }).join('');
     return `<section class="sc${differs ? ' differs' : ''}" id="sc-${esc(c.s.id)}"><h2><code>${esc(c.s.id)}</code> ${esc(c.s.name)}${differs ? '<span class="tag ng">差あり</span>' : ''}</h2>${pickles}</section>`;
   }).join('');
@@ -136,7 +136,7 @@ export function renderCompare(root, id, { out } = {}) {
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${CSP}<title>新旧の比較：${esc(feature.name)}</title><style>${CSS}</style></head>
 <body><h1>新旧の比較：${esc(feature.name)} <code>${esc(feature.id)}</code></h1>
 <p class="lead">同じシナリオを元と新のシステムで動かしたときの、ステップが確かめていない所の違いです。画面の流れ、ブラウザーが送った書き込みのリクエスト（GET 以外）、データの変化（アダプターに snapshot() があるとき）、最後の画面。違いがあっても、それだけでは誤りとは限りません。わざとの違いか、ステップの見落としかを人が判断します。</p>
-<div class="sum"><div><b>${compared.length}</b>シナリオ</div><div><b>${differing}</b>差あり</div><div>元 ${esc(stamp(oldRun.at))}<br>新 ${esc(stamp(newRun.at))}</div></div>
+<div class="sum"><div><b>${compared.length}</b>シナリオ</div><div>${esc(comparisonText(comparison))}</div><div>元 ${esc(stamp(oldRun?.at) || '未実行')}<br>新 ${esc(stamp(newRun?.at) || '未実行')}</div></div>
 ${cards}
 <script type="application/json" id="shots">${JSON.stringify(Object.fromEntries([...shotKeys.values()].map((v) => [v.key, v.uri]))).replace(/</g, '\\u003c')}</script>
 <script>${JS}</script></body></html>
@@ -144,5 +144,5 @@ ${cards}
   const file = out ? path.resolve(root, out) : compareFile(root, id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, html);
-  return { code: 0, file, compared, differing };
+  return { code: 0, file, compared, differing, comparison };
 }

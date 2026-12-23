@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CHOICES, RUNS_DIR, TAG, answerState, excludedOn, gherkinLib, pageLockFile, readAnswers, readFeatures, readRun, recordState, reviewDir, runImages, safeName, sealRecord, sha, testsLock,
 } from './bdd-model.mjs';
-import { featureFlow, flowSvg, scenarioFlows } from './bdd-trail.mjs';
+import { featureFlow, flowSvg, resolveExample, scenarioFlows } from './bdd-trail.mjs';
 import { OLD_SYSTEM, readConfig } from './config.mjs';
 import { esc } from './util.mjs';
 
@@ -99,13 +99,13 @@ function flowBlock(s, run) {
 // with what happened on the old system.
 function examplesBlock(s, run) {
   const r = run?.scenarios?.[s.id];
-  const ok = r && r.hash === s.hash;
+  const examples = new Map(s.pickles.map((sp) => [sp.exampleKey, resolveExample(s, sp, r).pickle]));
   return s.examples.map((ex) => {
     const outcome = (h) => s.steps.some((st) => st.kind === 'Outcome' && st.text.includes(`<${h}>`)) && !s.steps.some((st) => st.kind !== 'Outcome' && st.text.includes(`<${h}>`));
     const ins = ex.header.filter((h) => !outcome(h));
     const outs = ex.header.filter(outcome);
     const cell = (row, h) => esc(row.values[ex.header.indexOf(h)]);
-    const result = (row) => { const p = ok ? r.pickles.find((x) => x.line === row.line) : null; return p?.status === 'passed' ? '<span class="ok">確認</span>' : p ? '<span class="ng">失敗</span>' : '<span class="na">未実行</span>'; };
+    const result = (row) => { const p = examples.get(row.exampleKey); return p?.status === 'passed' ? '<span class="ok">確認</span>' : p ? '<span class="ng">失敗</span>' : '<span class="na">未実行</span>'; };
     return `<div class="dt"><div class="dt-h">${esc(ex.name || '条件と結果の表')} <small>${ex.rows.length} 通り</small></div><div class="scroll"><table class="decide"><thead><tr>${ins.map((h) => `<th class="in">${esc(h)}<small>条件</small></th>`).join('')}${outs.length ? '<th class="to" aria-hidden="true"></th>' : ''}${outs.map((h) => `<th class="out">${esc(h)}<small>結果</small></th>`).join('')}<th>いまのシステム</th></tr></thead><tbody>${ex.rows.map((row) => `<tr>${ins.map((h) => `<td class="in">${cell(row, h)}</td>`).join('')}${outs.length ? '<td class="to" aria-hidden="true">→</td>' : ''}${outs.map((h) => `<td class="out">${cell(row, h)}</td>`).join('')}<td>${result(row)}</td></tr>`).join('')}</tbody></table></div></div>`;
   }).join('');
 }
@@ -197,17 +197,29 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   if (problems.length) return { code: 2, problems };
   const feature = features.find((f) => f.id === id);
   if (!feature) return { code: 2, problems: [`no feature has the id ${id}`] };
-  const run = readRun(root, 'old', id);
+  let run = readRun(root, 'old', id);
   // Evidence from a record changed after the kit wrote it (its seal, or a
   // screenshot's hash, no longer matches) is not shown to the reviewers.
   const recordProblems = recordState(root, id).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.includes('/answers/'));
   if (recordProblems.length) return { code: 1, problems: recordProblems };
-  const notReady = feature.scenarios.filter((s) => !excludedOn(s, 'old') && !(run?.scenarios?.[s.id]?.hash === s.hash && run.scenarios[s.id].status === 'passed'));
   const lock = testsLock(root, feature);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
   if (run && run.lock !== lock.hash && !draft) {
     return { code: 1, problems: [`${id}: tests/bdd/ changed after the last run on the old system, so the page would show what other tests saw. Run \`bdd.mjs run old\` again (or write a draft page with --draft).`] };
   }
+  if (run && run.lock !== lock.hash) run = null;
+  // Hide ambiguous evidence in drafts as well as blocking a final review.
+  if (run) {
+    const scenarios = { ...run.scenarios };
+    for (const s of feature.scenarios) {
+      if (s.pickles.some((sp) => !resolveExample(s, sp, scenarios[s.id]).pickle)) delete scenarios[s.id];
+    }
+    run = { ...run, scenarios };
+  }
+  const notReady = feature.scenarios.filter((s) => {
+    const r = run?.scenarios?.[s.id];
+    return !excludedOn(s, 'old') && (r?.status !== 'passed' || s.pickles.some((sp) => resolveExample(s, sp, r).code));
+  });
   if (notReady.length && !draft) {
     return { code: 1, problems: [`${id}: these scenarios have not passed on the old system as they are now, so the page would show behaviour nobody has seen the old system do:`, ...notReady.map((s) => `  ${s.id} ${s.name}`), 'Run `bdd.mjs run old` until they pass (or write a draft page with --draft).'] };
   }
@@ -268,7 +280,7 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   ${readOnly ? '<p class="draft">いまのシステムを動かせないため、このページのシナリオはすべて、いまのプログラムを読んで書いたものです。実際の動きと違うことがあります。普段の業務で見ている動きと違う所がないか、特に注意してお読みください。</p>' : ''}
   <p class="lead">いまのシステムの動きを、新しいシステムに移します。「いまのシステムで確認」の印があるシナリオは、<b>いまのシステムを実際に動かして確かめた動き</b>です。新しいシステムでもその動きでよいかを、シナリオごとにお答えください。</p>
   ${feature.description ? `<p class="desc">${esc(feature.description).replace(/\n/g, '<br>')}</p>` : ''}
-  <dl class="facts"><div><dt>シナリオ</dt><dd>${counts.all} 件</dd></div><div><dt>いまのシステムで確認</dt><dd>${counts.seen} 件</dd></div><div><dt>今回お答えいただく</dt><dd>${toAsk.length} 件${counts.changed ? `<small>前回から変わったもの ${counts.changed}</small>` : ''}</dd></div>${counts.open ? `<div><dt>いまのシステムでは未確認</dt><dd class="warn">${counts.open} 件</dd></div>` : ''}</dl>
+  <dl class="facts"><div><dt>シナリオ</dt><dd>${counts.all} 件（展開例 ${feature.scenarios.reduce((n, s) => n + s.pickles.length, 0)}件）</dd></div><div><dt>いまのシステムで確認</dt><dd>${counts.seen} 件</dd></div><div><dt>今回お答えいただく</dt><dd>${toAsk.length} 件${counts.changed ? `<small>前回から変わったもの ${counts.changed}</small>` : ''}</dd></div>${counts.open ? `<div><dt>いまのシステムでは未確認</dt><dd class="warn">${counts.open} 件</dd></div>` : ''}</dl>
   <section class="howto" aria-labelledby="howto-h"><h2 id="howto-h">確認の仕方</h2>${howTo()}
     <ul class="howto-notes"><li>このファイルは、パソコンに保存してからブラウザー（Edge・Chrome）で開いてください。メールのプレビューでは動きません。</li><li>回答はこのブラウザーに自動で保存されます。途中で閉じても、同じパソコンで開けば続きから再開できます。</li><li>最後に下の「回答を書き出す」でファイルを保存し、返送してください。ファイルを送れないときは「回答をコピー」でメール本文に貼り付けてください。</li></ul>
     <label class="who"><span>お名前</span><input id="reviewer" autocomplete="name" placeholder="例：営業部 佐藤"></label>

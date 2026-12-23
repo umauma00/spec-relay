@@ -12,8 +12,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tempDir, write } from './helpers.mjs';
 import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
+import { record as recordRun } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
-import { compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
+import { summarizeComparison, compareRuns, differenceLines, entryPattern, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
@@ -53,7 +54,7 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
   if (shot) fs.writeFileSync(path.join(images, 'aaaa.jpg'), Buffer.from('fake jpeg'));
   const scenarios = Object.fromEntries(f.scenarios.map((s) => [s.id, {
     name: s.name, hash: s.hash, status: st,
-    pickles: s.pickles.map((p) => ({ line: p.line, values: p.values, status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
+    pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
   fs.writeFileSync(runFile(root, side, f.id), JSON.stringify({ kind: 'spec-relay-bdd-run', side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, scenarios }));
@@ -924,7 +925,7 @@ test('finish: every feature done in one run of the new system, the names of the 
   assert.deepEqual(r.problems, []);
   assert.equal(r.code, 0);
   const report = fs.readFileSync(r.file, 'utf8');
-  for (const t of ['**完了**', '| ORD | 注文を確定する | 4/4 | 0 | 0 | 0 | 0 | 0 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
+  for (const t of ['**完了**', '| ORD | 注文を確定する | 4/4 | 比較対象 6例・比較済み 6例・未比較 0例・差あり 0例・対象外 0例 | 0 | 0 | 0 | 0 | 0 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
   assert.equal(status(root).next, 'finished: migration/finish.md');
 });
 
@@ -1020,7 +1021,11 @@ test('old and new side by side: screens, requests and data beyond what the steps
   assert.equal(notCompared[0].pickles[0].compared, false);
   assert.deepEqual(differenceLines(notCompared), []);
   const noSnapshot = trailRun('new', [[a, { visits: oldRun.scenarios['A-1'].pickles[0].visits, requests: [{ method: 'POST', path: '/orders' }] }]]);
-  assert.match(differenceLines(compareRuns(feature, oldRun, noSnapshot))[0], /data: snapshot \(old: recorded; new: no snapshot\(\)\)/);
+  const missing = summarizeComparison(feature, oldRun, noSnapshot);
+  assert.equal(missing.incomplete, 1);
+  assert.equal(missing.different, 0);
+  assert.equal(missing.issues[0].code, 'data');
+  assert.deepEqual(differenceLines(missing.scenarios), []);
 });
 
 test('ddl: the old tables and columns by name in the new schema, with the exceptions design.md allows', () => {
@@ -1587,4 +1592,160 @@ test('review page marks slots containing apostrophes and runtimeUntouched return
   assert.equal(draft.code, 0, draft.problems?.join('\n'));
   const html = fs.readFileSync(draft.file, 'utf8');
   assert.ok(html.includes('<span class="slot">customer&#39;s送料</span>'));
+});
+
+test('record binds one result per source location and fails on missing, duplicate or moved evidence', () => {
+  const root = repo();
+  const f = ord(root);
+  const uri = path.relative('tests/bdd', f.file);
+  const records = f.scenarios.flatMap((s) => s.pickles.map((p) => ({ uri, line: p.line, status: 'passed', evidence: [] })));
+  const save = (rows) => recordRun(root, 'old', f, rows, { lock: testsLock(root), runId: 'old' }).scenarios['ORD-001'].pickles[0];
+  assert.equal(save(records).exampleKey, f.scenarios[0].pickles[0].exampleKey);
+  assert.equal(save(records).status, 'passed');
+  assert.match(save(records.slice(1)).error, /0件/);
+  assert.match(save([...records, records[0]]).error, /2件/);
+  edit(root, '# language: ja', '# language: ja\n# 移動');
+  assert.match(save(records).error, /実行中/);
+});
+
+test('all six examples remain comparable with the original difference after a comment shift', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  const old = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD')));
+  const nw = structuredClone(old);
+  nw.scenarios['ORD-003'].pickles[0].requests = [{ method: 'POST', path: '/orders' }];
+  edit(root, '# language: ja', '# language: ja\n# 受注\n# 配送\n# 金額\n# 注文');
+  const summary = summarizeComparison(ord(root), old, nw);
+  assert.deepEqual([summary.required, summary.compared, summary.incomplete, summary.different], [6, 6, 0, 1]);
+  assert.match(differenceLines(summary.scenarios).join(), /ORD-003: writes only on new: POST \/orders/);
+});
+
+test('example keys distinguish tables and identical rows, retain differences and respect versions', () => {
+  const root = repo();
+  const row = '        | 5,000 | 0円   |';
+  edit(root, row, [row, row, '      例: 別表', '        | 単価 | 送料 |', row].join('\n'));
+  const f = ord(root);
+  const examples = f.scenarios.flatMap((s) => s.pickles);
+  assert.equal(new Set(examples.map((p) => p.exampleKey)).size, 8);
+  assert.ok(examples.every((p) => /^[0-9a-f]{64}$/.test(p.exampleKey)));
+  assert.equal(examples[3].exampleTableIndex, 1);
+  assert.equal(examples[3].exampleTableName, '別表');
+  assert.equal(examples[4].values, null);
+  fakeRun(root, 'old');
+  const old = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD')));
+  const nw = structuredClone(old);
+  nw.scenarios['ORD-001'].pickles[2].requests = [{ method: 'POST', path: '/extra' }];
+  edit(root, '# language: ja', '# language: ja\n# 受注\n# 配送\n# 金額\n# 注文');
+  const moved = summarizeComparison(ord(root), old, nw);
+  assert.equal(moved.compared, 8);
+  assert.equal(moved.different, 1);
+  assert.equal(moved.scenarios[0].pickles[2].state, 'different');
+  assert.equal(renderReview(root, 'ORD').code, 0);
+  assert.equal(summarizeComparison(f, old, nw, 'other').compared, 0);
+  for (const s of Object.values(old.scenarios)) for (const p of s.pickles) delete p.exampleKey;
+  assert.equal(summarizeComparison(f, old, nw).compared, 8);
+  assert.equal(summarizeComparison(ord(root), old, nw).incomplete, 8);
+  old.scenarios['ORD-001'].pickles[0].values.送料 = '別の値';
+  assert.equal(summarizeComparison(f, old, nw).incomplete, 1);
+  const first = '        | 4,999 | 500円 |';
+  edit(root, `${first}\n${row}`, `${row}\n${first}`);
+  const reordered = summarizeComparison(ord(root), nw, nw);
+  assert.equal(reordered.incomplete, 4);
+  assert.equal(reordered.issues[0].code, 'scenario-version');
+  edit(root, '| 単価  | 送料   |', '| 単価 | 単価 |');
+  assert.match(readFeatures(root).problems.join(), /列名が重複/);
+});
+
+test('excluded examples retain their tags even without an old run', () => {
+  const f = ord(repo());
+  const tags = ['@変更', '@元で未確認', '@手動'];
+  f.scenarios.forEach((s, i) => { s.tags.push(tags[i % tags.length]); });
+  const summary = summarizeComparison(f, null, null);
+  assert.equal(summary.required, 0);
+  assert.equal(summary.incomplete, 0);
+  assert.equal(summary.excluded, 6);
+  assert.deepEqual(new Set(summary.exclusions.map((x) => x.reason)), new Set(tags));
+});
+
+test('incomplete examples block both finish modes and counts agree across outputs', async (t) => {
+  const root = repo();
+  documents(root);
+  for (const [file, drop] of [['migration/plan.md', '| EXP |'], ['migration/survey/inventory.md', '/export.php']]) {
+    write(root, file, fs.readFileSync(path.join(root, file), 'utf8').split('\n').filter((line) => !line.includes(drop)).join('\n'));
+  }
+  for (const step of ['survey', 'design']) assert.equal(approve(root, step, quietly).code, 0);
+  const requests = ['/cart.php', '/confirm.php'].map((path) => ({ method: 'GET', path }));
+  fakeRun(root, 'old', { run: 'old', pickle: { requests } });
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  fakeRun(root, 'new', { run: 'new', pickle: { requests } });
+  assert.equal(finish(root).code, 0);
+  const file = runFile(root, 'new', 'ORD');
+  const original = fs.readFileSync(file, 'utf8');
+  const blocked = (count) => {
+    const c = check(root, ord(root));
+    assert.equal(c.done, false);
+    assert.equal(c.comparison.incomplete, count);
+    for (const accept of [false, true]) assert.equal(finish(root, { 'accept-differences': accept }).code, 1);
+  };
+  fs.unlinkSync(file);
+  blocked(6);
+  for (const change of [
+    (ps) => ps.push(ps[0]),
+    (ps) => { ps[0].status = 'failed'; },
+    (ps) => { ps[0].data = { changes: {} }; },
+    (ps) => { ps[0].outside = { calls: {} }; },
+    (ps) => { ps[0].outside = { error: '失敗' }; },
+    (ps) => { ps[0].data = { error: '失敗' }; ps[0].requests.push({ method: 'POST', path: '/extra' }); },
+    (ps) => ps.pop(),
+  ]) {
+    const record = JSON.parse(original);
+    const ps = record.scenarios['ORD-001'].pickles;
+    change(ps);
+    fs.writeFileSync(file, JSON.stringify(sealRecord(record)));
+    blocked(1);
+    if (ps[0].data?.error) assert.match(check(root, ord(root)).differences.join(), /extra/);
+  }
+  const expected = /比較対象 6例・比較済み 5例・未比較 1例/;
+  assert.match(fs.readFileSync(renderCompare(root, 'ORD').file, 'utf8'), expected);
+  assert.match(fs.readFileSync(path.join(root, 'migration/finish.md'), 'utf8'), expected);
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const output = [];
+  t.mock.method(console, 'log', (line) => output.push(line));
+  t.mock.method(console, 'error', () => {});
+  assert.equal(await main(['check', 'ORD', '--root', root]), 1);
+  assert.match(output.join(), expected);
+  await main(['status', '--json', '--root', root]);
+  assert.deepEqual(JSON.parse(output.at(-1)).rows[0].comparison, check(root, ord(root)).comparison);
+});
+
+test('finish must not lose an order difference after comments move the examples', () => {
+  const root = repo();
+  documents(root);
+  for (const [file, drop] of [
+    ['migration/plan.md', '| EXP |'],
+    ['migration/survey/inventory.md', '/export.php'],
+  ]) {
+    const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+    write(root, file, lines.filter(line => !line.includes(drop)).join('\n'));
+  }
+  assert.equal(approve(root, 'survey', quietly).code, 0);
+  assert.equal(approve(root, 'design', quietly).code, 0);
+  const requests = ['/cart.php', '/confirm.php'].map(path => ({ method: 'GET', path }));
+  fakeRun(root, 'old', { run: 'r-old', pickle: { requests } });
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  fakeRun(root, 'new', { run: 'r-new', pickle: { requests } });
+  assert.deepEqual(finish(root).problems, []);
+
+  const file = runFile(root, 'new', 'ORD');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const example = record.scenarios['ORD-003'].pickles[0];
+  example.requests.push({ method: 'POST', path: '/orders' });
+  fs.writeFileSync(file, JSON.stringify(sealRecord(record)));
+  assert.equal(finish(root).code, 1);
+
+  const lang = '# language: ja';
+  edit(root, lang, lang + '\n# 受注\n# 配送\n# 金額\n# 注文');
+  assert.equal(finish(root).code, 1, '差分あり、または未比較のため停止する');
 });

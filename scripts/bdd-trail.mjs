@@ -11,6 +11,7 @@
 //   - the differences between the old and the new run of the same scenario
 //     beyond what the steps check: other screens, other requests, other data,
 //     other calls and mails to the outside systems.
+import { isDeepStrictEqual } from 'node:util';
 import { TAG, excludedOn } from './bdd-model.mjs';
 import { outsideKey } from './outside.mjs';
 import { esc } from './util.mjs';
@@ -289,37 +290,103 @@ export function outsideDifferences(po, pn) {
 // page becomes a single-page app with an API, so only the writes compare.
 const requestSet = (p) => [...new Set((p?.requests ?? []).filter((q) => !['GET', 'HEAD', 'OPTIONS'].includes(String(q.method).toUpperCase())).map((q) => `${q.method} ${q.path}`))];
 
-// Each scenario's runs on both systems side by side, with what differs beyond
-// the steps' own checks: [{ s, pickles: [{ values, old, new, flow, requests, data, differs }] }].
-export function compareRuns(feature, oldRun, newRun) {
+// Legacy records can only be trusted at the original line, with the same values.
+export function resolveExample(s, sp, record) {
+  if (!record) return { code: 'missing', reason: '実行記録がありません' };
+  if (record.hash !== s.hash) return { code: 'scenario-version', reason: 'シナリオの版が違います' };
+  const matches = (Array.isArray(record.pickles) ? record.pickles : []).filter((p) => p && (p.exampleKey !== undefined
+    ? p.exampleKey === sp.exampleKey
+    : p.line === sp.line && (sp.values === null || isDeepStrictEqual(p.values, sp.values))));
+  if (!matches.length) return { code: 'missing', reason: '対応する例の記録がありません' };
+  if (matches.length > 1) return { code: 'duplicate', reason: '対応する例の記録が重複しています' };
+  const pickle = matches[0];
+  // A shifted identical row can land on another table's former line.
+  if (pickle.exampleKey === undefined && sp.values !== null) {
+    const sameRows = (rows) => rows.filter((p) => p && isDeepStrictEqual(p.values, sp.values)).map((p) => p.line).sort((a, b) => a - b);
+    if (!isDeepStrictEqual(sameRows(s.pickles), sameRows(record.pickles))) {
+      return { code: 'ambiguous', reason: '同じ値の行の対応が分かりません' };
+    }
+  }
+  if (pickle.status !== 'passed') return { pickle, code: 'failed', reason: '例が通過していません' };
+  return { pickle };
+}
+
+export function compareRuns(feature, oldRun, newRun, lock = oldRun?.lock ?? newRun?.lock) {
   const out = [];
   for (const s of feature.scenarios) {
-    if (excludedOn(s, 'new')) continue;
-    const ro = oldRun?.scenarios?.[s.id]; const rn = newRun?.scenarios?.[s.id];
-    const o = ro?.hash === s.hash ? ro : null; const n = rn?.hash === s.hash ? rn : null;
+    const excluded = excludedOn(s, 'old') || excludedOn(s, 'new');
+    const current = (run) => run?.lock === lock && run?.scenarios?.[s.id]?.hash === s.hash ? run.scenarios[s.id] : null;
+    const o = current(oldRun); const n = current(newRun);
     const pickles = s.pickles.map((sp) => {
-      const po = o?.pickles?.find((p) => p.line === sp.line) ?? null;
-      const pn = n?.pickles?.find((p) => p.line === sp.line) ?? null;
+      const issues = [];
+      const issue = (side, code, reason) => issues.push({
+        code, feature: feature.id, scenario: s.id, exampleKey: sp.exampleKey, line: sp.line, side, reason,
+        nextAction: side === 'old' ? `bdd.mjs run old --feature ${feature.id} --base <URL>` : 'bdd.mjs run new --base <URL>',
+      });
+      const lookup = (run, side) => {
+        if (run && run.lock !== lock) {
+          if (!excluded) issue(side, 'test-version', 'テストの版が違います');
+          return null;
+        }
+        const result = resolveExample(s, sp, run?.scenarios?.[s.id]);
+        if (!excluded && result.code) issue(side, result.code, result.reason);
+        return result.pickle ?? null;
+      };
+      const po = lookup(oldRun, 'old'); const pn = lookup(newRun, 'new');
       const fo = screenFlow(po); const fn = screenFlow(pn);
-      // Only two runs that both passed: a failure stops the run early, and the run says why.
-      const both = Boolean(po && pn && po.status === 'passed' && pn.status === 'passed' && !excludedOn(s, 'old'));
+      const both = !excluded && !issues.length;
+      if (both) {
+        for (const [field, label] of [['data', 'データの変化'], ['outside', '外部への送信']]) {
+          if (!po[field] && !pn[field]) continue;
+          for (const [side, p] of [['old', po], ['new', pn]]) {
+            if (!p[field] || p[field].error) issue(side, field, `${label}を確認できません（${p[field]?.error || '記録なし'}）`);
+          }
+        }
+      }
       const flow = both ? {
         paths: fo.map((f) => f.path).join(' → ') !== fn.map((f) => f.path).join(' → '),
         titles: fo.length === fn.length && fo.some((f, i) => f.title && fn[i].title && f.title !== fn[i].title),
       } : { paths: false, titles: false };
       const ro2 = requestSet(po); const rn2 = requestSet(pn);
       const requests = both ? { onlyOld: ro2.filter((x) => !rn2.includes(x)), onlyNew: rn2.filter((x) => !ro2.includes(x)) } : { onlyOld: [], onlyNew: [] };
-      const data = both ? dataDifferences(po.data, pn.data) : [];
-      const outside = both ? outsideDifferences(po, pn) : [];
+      const data = both ? dataDifferences(po.data, pn.data).filter((d) => d.what !== 'snapshot') : [];
+      const outside = both ? outsideDifferences(po, pn).filter((d) => d.kind !== 'error') : [];
       const differs = flow.paths || flow.titles || requests.onlyOld.length > 0 || requests.onlyNew.length > 0 || data.length > 0 || outside.length > 0;
-      return { values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both, flow, requests, data, outside, differs };
+      const state = excluded ? 'excluded' : issues.length ? 'incomplete' : differs ? 'different' : 'equal';
+      return { state, excluded, issues, exampleKey: sp.exampleKey, values: sp.values, line: sp.line, old: po, new: pn, oldFlow: fo, newFlow: fn, compared: both && !issues.length, flow, requests, data, outside, differs };
     });
     out.push({ s, old: o, new: n, pickles });
   }
   return out;
 }
 
-// One line per scenario that differs, for check and the command line.
+export function summarizeComparison(feature, oldRun, newRun, lock) {
+  const scenarios = compareRuns(feature, oldRun, newRun, lock);
+  const counts = { required: 0, compared: 0, equal: 0, different: 0, incomplete: 0, excluded: 0 };
+  const issues = [];
+  const exclusions = [];
+  for (const { s, pickles } of scenarios) {
+    for (const p of pickles) {
+      counts[p.state]++;
+      issues.push(...p.issues);
+      if (p.excluded) exclusions.push({ scenario: s.id, exampleKey: p.exampleKey, reason: p.excluded });
+    }
+  }
+  counts.compared = counts.equal + counts.different;
+  counts.required = counts.compared + counts.incomplete;
+  return { ...counts, issues, exclusions, scenarios };
+}
+
+export function comparisonText(c) {
+  const tags = [...new Set(c.exclusions.map((e) => e.reason))];
+  return `比較対象${c.required ? ` ${c.required}例` : 'なし'}・比較済み ${c.compared}例・未比較 ${c.incomplete}例・差あり ${c.different}例・対象外 ${c.excluded}例${tags.length ? `（${tags.join('、')}）` : ''}`;
+}
+
+export function issueText(i) {
+  return `${i.scenario}（${i.line}行目）未比較：${i.side === 'old' ? '元' : '新'}のシステムで${i.reason}。再実行：${i.nextAction}`;
+}
+
+// One line per example that differs, for check and the command line.
 export function differenceLines(compared) {
   const lines = [];
   for (const c of compared) {
