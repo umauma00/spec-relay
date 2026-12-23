@@ -2,13 +2,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const file = () => path.join(process.env.SHOP_NEW_DATA, 'state.json');
-const read = () => { try { return JSON.parse(fs.readFileSync(file(), 'utf8')); } catch { return { cart: [], stock: {}, orders: [] }; } };
-const write = (change) => fs.writeFileSync(file(), JSON.stringify({ ...read(), ...change }));
+const read = (forWrite = false) => {
+  try {
+    const state = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    if (!forWrite && (!Array.isArray(state.cart) || !Array.isArray(state.orders))) throw new Error('state.json must contain cart and orders arrays');
+    return state;
+  } catch (error) {
+    if (forWrite || error.code === 'ENOENT') return { cart: [], stock: {}, orders: [] };
+    throw error;
+  }
+};
+const write = (change) => fs.writeFileSync(file(), JSON.stringify({ ...read(true), ...change }));
 export default {
   async setCart(cart) { write({ cart }); },
   async setStock(stock) { write({ stock }); },
   async orders() { return read().orders; },
-  async snapshot() { return { orders: read().orders }; },
+  async cart() { return read().cart; },
+  async snapshot() {
+    const { orders, cart } = read();
+    return { orders, cart };
+  },
   // The date the shop believes it is (it reads clock.txt in its data folder), or now again.
   async setNow(date) {
     const f = path.join(process.env.SHOP_NEW_DATA, 'clock.txt');

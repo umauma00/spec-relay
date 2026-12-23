@@ -75,7 +75,14 @@ function take(root, data) {
   fs.writeFileSync(file, JSON.stringify(data));
   return importAnswers(root, [file], quietly);
 }
-const allKeep = { 'ORD-001': 'keep', 'ORD-002': 'keep', 'ORD-003': 'keep', 'ORD-004': 'keep' };
+const orderIds = ['ORD-001', 'ORD-002', 'ORD-005', 'ORD-003', 'ORD-004'];
+const allKeep = Object.fromEntries(orderIds.map((id) => [id, 'keep']));
+const deliveries = [
+  ['2026年12月28日', 'お届けは3日後です'],
+  ['2026年12月29日', 'お届けは1月4日以降です'],
+  ['2027年1月3日', 'お届けは1月4日以降です'],
+  ['2027年1月4日', 'お届けは3日後です'],
+];
 
 // --- reading the features ---------------------------------------------------------------
 
@@ -106,14 +113,27 @@ test('a Japanese feature file: rules, scenario outlines, rows, notes', () => {
   assert.equal(f.name, '注文を確定する');
   assert.equal(f.context, '受注');
   assert.deepEqual(f.rules.map((r) => r.name), ['合計が 5,000 円以上なら送料は無料', '在庫が足りない商品があると注文確認に進めない', '確定すると注文番号が発行される', '年末年始（12月29日〜1月3日）に確定した注文は、お届けが 1月4日 以降になる']);
-  const [one, two, three] = f.scenarios;
+  assert.deepEqual(f.scenarios.map((s) => s.id), orderIds);
+  assert.deepEqual(f.scenarios.map((s) => s.pickles.length), [2, 2, 1, 1, 4]);
+  const [one, two, five, three, four] = f.scenarios;
+  assert.deepEqual(two.pickles.map((p) => Number(p.values.個数)), [11, 12]);
+  assert.equal(five.rule, two.rule);
+  assert.equal(five.steps[1].text, 'カートに単価 120 円の「ボールペン 黒」が 10 個入っている');
+  assert.equal(five.steps.at(-1).text, '送料は 500円 と表示される');
+  assert.deepEqual(three.steps.slice(3).map((s) => s.text), [
+    '「ご注文ありがとうございました。」と表示される', '「注文番号：A-000001」と表示される',
+    '注文が 1 件、合計 3,700 円で残る', '確定後のカートは空である',
+    '倉庫に注文番号「A-000001」、合計 3,700 円の出荷の依頼が 1 件送られる',
+    '会員に件名「ご注文ありがとうございます」のメールが届く',
+  ]);
+  assert.deepEqual(four.pickles.map((p) => [p.values.日付, p.values.案内]), deliveries);
   assert.equal(one.outline, true);
   assert.deepEqual(one.pickles.map((p) => p.values), [{ 単価: '4,999', 送料: '500円' }, { 単価: '5,000', 送料: '0円' }]);
   assert.deepEqual(one.pickles[1].steps.map((s) => s.text), ['カートに単価 5,000 円の「コピー用紙」が 1 個入っている', '注文確認へ進む', '送料は 0円 と表示される']);
   assert.deepEqual(one.notes, ['元: old/lib.php:shipping()']);
   assert.deepEqual(two.steps.map((s) => s.kind), ['Context', 'Context', 'Context', 'Action', 'Outcome']);
   assert.equal(three.rule, '確定すると注文番号が発行される');
-  assert.equal(new Set(f.scenarios.map((s) => s.hash)).size, 4);
+  assert.equal(new Set(f.scenarios.map((s) => s.hash)).size, 5);
 });
 
 test('the hash of a scenario follows what it checks, not its comments', () => {
@@ -232,7 +252,7 @@ test('agreement needs 「このままでよい」 for every scenario and every r
   assert.equal(r.code, 0, r.problems?.join('\n'));
   const agreed = readAgreed(root, 'ORD');
   assert.deepEqual(agreed.reviewers, ['佐藤']);
-  assert.deepEqual(Object.keys(agreed.scenarios), ['ORD-001', 'ORD-002', 'ORD-003', 'ORD-004']);
+  assert.deepEqual(Object.keys(agreed.scenarios), orderIds);
   // A scenario that does not run on the old system (@変更) is agreed on the answers alone.
   edit(root, '@id:ORD-003', '@id:ORD-003 @変更');
   assert.deepEqual(agreementProblems(root, ord(root), { answers: [answers(root, '佐藤', allKeep)] }), []);
@@ -245,7 +265,7 @@ test('import refuses answers for a feature nobody has and leaves out unknown sce
   data.answers.push({ id: 'ORD-999', hash: 'x', choice: 'keep' }, { id: 'ORD-001', hash: 'x', choice: 'maybe' });
   const lines = [];
   assert.equal(importAnswers(root, [(() => { const f = path.join(tempDir(), 'a.json'); fs.writeFileSync(f, JSON.stringify(data)); return f; })()], { out: (l) => lines.push(l) }).code, 0);
-  assert.match(lines[0], /^ORD: 佐藤 — 4 answer\(s\)$/);
+  assert.match(lines[0], /^ORD: 佐藤 — 5 answer\(s\)$/);
 });
 
 test('the new system runs only against agreed scenarios that passed on the old system with the tests as they are now', () => {
@@ -499,7 +519,7 @@ test('tags on the feature or the rule count for each scenario; tags on 例 and e
   assert.ok(ord(root).scenarios.every((s) => s.tags.includes('@手動')));
   edit(root, '@id:ORD @手動\n', '@id:ORD\n');
   edit(root, '  ルール: 確定すると', '  @変更\n  ルール: 確定すると');
-  assert.deepEqual(ord(root).scenarios.map((s) => s.tags), [[], [], ['@変更'], []]);
+  assert.deepEqual(ord(root).scenarios.map((s) => s.tags), [[], [], [], ['@変更'], []]);
   edit(root, '      例:\n', '      @元で未確認\n      例:\n');
   assert.match(features(root).problems.join(), /@元で未確認 on 例 \(Examples\) is not supported/);
   write(root, `${FEATURES_DIR}/受注/空/空.feature`, '# language: ja\n@id:EMPTY\n機能: 空\n');
@@ -602,7 +622,7 @@ test('the review page is one file: no outside resources, each picture once, scen
   assert.ok(!html.includes('old/lib.php:shipping()'));
   assert.ok(fs.readFileSync(renderReview(root, 'ORD', { out: 'dev.html', dev: true }).file, 'utf8').includes('old/lib.php:shipping()'));
   const meta = JSON.parse(html.match(/<script type="application\/json" id="meta">(.*?)<\/script>/)[1]);
-  assert.deepEqual(meta.scenarios.map((s) => [s.id, s.ask]), [['ORD-001', true], ['ORD-002', true], ['ORD-003', true], ['ORD-004', true]]);
+  assert.deepEqual(meta.scenarios.map((s) => [s.id, s.ask]), orderIds.map((id) => [id, true]));
 });
 
 test('scenarios already answered are folded; changed ones show what changed', () => {
@@ -623,7 +643,7 @@ test('scenarios already answered are folded; changed ones show what changed', ()
 
 test('text from the feature file cannot break out of the page', () => {
   const root = repo();
-  edit(root, 'シナリオ: 在庫が足りないと理由が表示されてカートに戻る', 'シナリオ: <img src=x onerror=alert(1)></script><script>alert(2)</script>');
+  edit(root, 'シナリオテンプレート: 在庫が足りないと理由が表示されてカートに戻る', 'シナリオテンプレート: <img src=x onerror=alert(1)></script><script>alert(2)</script>');
   fakeRun(root, 'old');
   const html = fs.readFileSync(renderReview(root, 'ORD', { out: 'page.html' }).file, 'utf8');
   assert.ok(!html.includes('<img src=x'));
@@ -831,7 +851,7 @@ test('after the tests changed, earlier 「このままでよい」 answers are a
   fakeRun(root, 'old');
   take(root, answers(root, '佐藤', allKeep));
   let html = fs.readFileSync(renderReview(root, 'ORD', { out: 'p1.html' }).file, 'utf8');
-  assert.equal((html.match(/data-settled="1"/g) ?? []).length, 4);
+  assert.equal((html.match(/data-settled="1"/g) ?? []).length, 5);
   fs.appendFileSync(path.join(root, 'tests/bdd/steps/order.mjs'), '// a step changed\n');
   fakeRun(root, 'old');
   html = fs.readFileSync(renderReview(root, 'ORD', { out: 'p2.html' }).file, 'utf8');
@@ -916,18 +936,18 @@ test('finish: every feature done in one run of the new system, the names of the 
   fakeRun(root, 'new', { run: 'r1', pickle: { requests: [{ method: 'GET', path: '/cart.php' }] } });
   write(root, 'db/new.sql', 'CREATE TABLE orders (no varchar(12), total numeric(10));\nCREATE TABLE SPRING_SESSION (PRIMARY_ID char(36));\n');
   r = finish(root, { new: ['db/new.sql'] });
-  assert.match(r.problems.join('\n'), /ORD: 6 difference\(s\) between the old and the new system/);
+  assert.match(r.problems.join('\n'), /ORD: 10 difference\(s\) between the old and the new system/);
   assert.match(fs.readFileSync(r.file, 'utf8'), /認めたら finish --accept-differences/);
   r = finish(root, { new: ['db/new.sql'], 'accept-differences': true });
   assert.deepEqual(r.problems, []);
   assert.match(fs.readFileSync(r.file, 'utf8'), /人が意図したものと判断して認めました/);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'migration/runs/finish.json'), 'utf8')).acceptedDifferences.ORD.length, 6);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'migration/runs/finish.json'), 'utf8')).acceptedDifferences.ORD.length, 10);
   fakeRun(root, 'new', { run: 'r1', pickle: { requests: [{ method: 'POST', path: '/confirm.php' }] } });
   r = finish(root, { new: ['db/new.sql'] });
   assert.deepEqual(r.problems, []);
   assert.equal(r.code, 0);
   const report = fs.readFileSync(r.file, 'utf8');
-  for (const t of ['**完了**', '| ORD | 注文を確定する | 4/4 | 比較対象 6例・比較済み 6例・未比較 0例・差あり 0例・対象外 0例 | 0 | 0 | 0 | 0 | 0 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
+  for (const t of ['**完了**', '| ORD | 注文を確定する | 5/5 | 比較対象 10例・比較済み 10例・未比較 0例・差あり 0例・対象外 0例 | 0 | 0 | 0 | 0 | 0 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
   assert.equal(status(root).next, 'finished: migration/finish.md');
 });
 
@@ -1097,6 +1117,142 @@ const REAL = process.env.SPEC_RELAY_E2E_REAL === '1';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 const until = async (url) => { for (let i = 0; i < 100; i += 1) { if (await fetch(url).then(() => true, () => false)) return; await new Promise((r) => { setTimeout(r, 100); }); } throw new Error(`nothing answers at ${url}`); };
 
+const stickyNotes = [{ name: '付箋', price: 3200, qty: 1 }];
+const savedOrder = { no: 'A-000001', total: 3700, status: '受付' };
+
+test('shop adapters expose the cart for the explicit checkout check and snapshots, and reject corrupt data', async () => {
+  for (const [side, name, file] of [['old', 'SHOP_OLD_DATA', 'cart.json'], ['new', 'SHOP_NEW_DATA', 'state.json']]) {
+    const dir = tempDir();
+    const previous = process.env[name];
+    process.env[name] = dir;
+    try {
+      const { default: adapter } = await import(`./fixtures/bdd-shop/target/tests/bdd/adapters/${side}.mjs`);
+      assert.deepEqual(await adapter.snapshot(), { orders: [], cart: [] });
+      assert.deepEqual(await adapter.cart(), []);
+      await adapter.setCart(stickyNotes);
+      await adapter.setStock({ 付箋: 1 });
+      assert.deepEqual(await adapter.cart(), stickyNotes);
+      assert.deepEqual(await adapter.snapshot(), { orders: [], cart: stickyNotes });
+      if (side === 'old') write(dir, 'orders.csv', 'A-000001,3700,受付\n');
+      else write(dir, file, JSON.stringify({ orders: [savedOrder], cart: stickyNotes }));
+      await adapter.setCart([]);
+      assert.equal((await adapter.cart()).length, 0);
+      assert.deepEqual(await adapter.snapshot(), { orders: [savedOrder], cart: [] });
+      write(dir, file, '{');
+      await assert.rejects(adapter.snapshot(), SyntaxError);
+      await assert.rejects(adapter.cart(), SyntaxError);
+    } finally {
+      if (previous === undefined) delete process.env[name]; else process.env[name] = previous;
+    }
+  }
+});
+
+test('cart comparison detects three retained carts independently of the explicit ORD-003 check', () => {
+  // A failed explicit check prevents normal comparison. Use passing records for
+  // the original six examples, before the cart check and the extra boundaries.
+  const root = repo();
+  edit(root, '      かつ 確定後のカートは空である\n', '');
+  const feature = ord(root);
+  feature.scenarios = feature.scenarios.filter((s) => s.id !== 'ORD-005');
+  for (const s of feature.scenarios) {
+    if (s.id === 'ORD-002') s.pickles = s.pickles.slice(-1);
+    if (s.id === 'ORD-004') s.pickles = s.pickles.slice(0, 2);
+  }
+  fakeRun(root, 'old', { feature });
+  const old = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD')));
+  for (const id of ['ORD-003', 'ORD-004']) {
+    for (const p of old.scenarios[id].pickles) p.data = { changes: { orders: { added: [savedOrder], removed: [] } } };
+  }
+  const nw = structuredClone(old);
+  assert.equal(summarizeComparison(feature, old, nw).equal, 6);
+  for (const id of ['ORD-003', 'ORD-004']) {
+    for (const p of nw.scenarios[id].pickles) p.data.changes.cart = { added: stickyNotes, removed: [] };
+  }
+  const summary = summarizeComparison(feature, old, nw);
+  assert.deepEqual([summary.compared, summary.incomplete, summary.different], [6, 0, 3]);
+  const differences = summary.scenarios.flatMap(({ s, pickles }) => pickles.filter((p) => p.differs).map((p) => [s.id, p.values?.日付, p.data]));
+  const cart = [{ table: 'cart', what: 'added', old: [], new: stickyNotes }];
+  assert.deepEqual(differences, [['ORD-003', undefined, cart], ['ORD-004', '2026年12月28日', cart], ['ORD-004', '2026年12月29日', cart]]);
+});
+
+test('shop over HTTP: each fault changes only its intended observation', async (t) => {
+  const calls = [];
+  const warehouse = http.createServer((req, res) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      calls.push({ method: req.method, path: req.url, body });
+      res.writeHead(201).end();
+    });
+  });
+  await new Promise((resolve, reject) => warehouse.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => warehouse.close(resolve)));
+  const env = { ...process.env, SHOP_WAREHOUSE_URL: `http://127.0.0.1:${warehouse.address().port}`, SHOP_SMTP_PORT: '' };
+  const normal = { shipping: ['500円', '0円'], notes: deliveries.map(([, note]) => note), number: 'A-000001', cart: [], total: 3700 };
+  for (const [flavor, change] of [
+    ['', {}],
+    ['broken', { shipping: ['500円', '500円'] }],
+    ['short-holiday', { notes: normal.notes.with(2, 'お届けは3日後です') }],
+    ['hide-number', { number: null }],
+    ['keep-cart', { cart: stickyNotes }],
+    ['warehouse-plus-one', { total: 3701 }],
+  ]) {
+    await t.test(flavor || 'normal', async (t) => {
+      const expected = { ...normal, ...change };
+      const dir = tempDir();
+      const port = await freePort();
+      const base = `http://127.0.0.1:${port}`;
+      const shop = spawn(process.execPath, [path.join(SHOP, 'new/server.cjs'), String(port), dir, flavor], { env });
+      t.after(() => new Promise((resolve) => {
+        if (shop.exitCode !== null || shop.signalCode !== null) return resolve();
+        shop.once('close', resolve);
+        shop.kill();
+      }));
+      await until(`${base}/cart`);
+      const confirm = async (cart, stock = {}) => {
+        write(dir, 'state.json', JSON.stringify({ cart, stock, orders: [] }));
+        const page = await fetch(`${base}/cart`);
+        assert.equal(page.status, 200);
+        assert.match(await page.text(), /action="\/orders\/confirm"/);
+        const response = await fetch(`${base}/orders/confirm`);
+        assert.equal(response.status, 200);
+        return response;
+      };
+      for (const [i, price] of [4999, 5000].entries()) {
+        const page = await confirm([{ name: 'コピー用紙', price, qty: 1 }]);
+        assert.ok((await page.text()).includes(`<dt>送料</dt><dd>${expected.shipping[i]}</dd>`));
+      }
+      for (const qty of [10, 11, 12]) {
+        const name = 'ボールペン 黒';
+        const page = await confirm([{ name, price: 120, qty }], { [name]: 10 });
+        assert.equal(page.redirected, qty > 10);
+        assert.equal(new URL(page.url).pathname, qty > 10 ? '/cart' : '/orders/confirm');
+        assert.match(await page.text(), qty > 10 ? /在庫が不足しています（ボールペン 黒：残り 10）/ : /<dt>送料<\/dt><dd>500円<\/dd>/);
+      }
+      assert.equal(calls.length, 0);
+      for (const [i, date] of ['2026-12-28', '2026-12-29', '2027-01-03', '2027-01-04'].entries()) {
+        write(dir, 'clock.txt', `${date}T00:00:00+09:00`);
+        assert.match(await (await confirm(stickyNotes)).text(), /method="post" action="\/orders"/);
+        const response = await fetch(`${base}/orders`, { method: 'POST' });
+        assert.equal(response.status, 200);
+        const html = await response.text();
+        assert.match(html, /ご注文ありがとうございました。/);
+        assert.match(html, /お支払い金額：3,700円/);
+        assert.equal(html.match(/注文番号：([^<]*)/)?.[1] ?? null, expected.number);
+        assert.equal(html.match(/<p>(お届け[^<]*)<\/p>/)?.[1], expected.notes[i]);
+        const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json')));
+        assert.deepEqual(state.orders, [savedOrder]);
+        assert.deepEqual(state.cart, expected.cart);
+        assert.equal(calls.length, 1);
+        const call = calls.shift();
+        assert.deepEqual([call.method, call.path], ['POST', '/shipments']);
+        assert.deepEqual(JSON.parse(call.body), { order: 'A-000001', total: expected.total });
+      }
+    });
+  }
+});
+
 test('scenarios run on the old system, go through the review page and then judge the new system', { skip: !REAL && 'set SPEC_RELAY_E2E_REAL=1 to run Playwright and PHP for real', timeout: 10 * 60 * 1000 }, async () => {
   assert.equal(spawnSync('php', ['-v']).status, 0, 'PHP is needed for the old shop');
   const root = repo();
@@ -1128,7 +1284,7 @@ test('scenarios run on the old system, go through the review page and then judge
     assert.equal(r.code, 0, [...(r.problems ?? []), ...lines].join('\n'));
   } finally { php.kill(); }
   const oldRun = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD'), 'utf8'));
-  assert.deepEqual(Object.values(oldRun.scenarios).map((s) => s.status), ['passed', 'passed', 'passed', 'passed']);
+  assert.deepEqual(Object.values(oldRun.scenarios).map((s) => s.status), ['passed', 'passed', 'passed', 'passed', 'passed']);
   const shots = oldRun.scenarios['ORD-001'].pickles[0].evidence.filter((e) => e.kind === 'shot');
   assert.equal(shots[0].caption, '注文確認の画面');
   assert.equal(fs.existsSync(path.join(runImages(root, 'old', 'ORD'), shots[0].file)), true);
@@ -1137,16 +1293,18 @@ test('scenarios run on the old system, go through the review page and then judge
   const ord3 = oldRun.scenarios['ORD-003'].pickles[0];
   assert.deepEqual(ord3.visits.map((v) => [v.path, v.title]), [['/cart.php', 'カート'], ['/confirm.php', '注文確認'], ['/complete.php', '注文完了']]);
   assert.ok(ord3.requests.some((q) => q.method === 'POST' && q.path === '/complete.php'), JSON.stringify(ord3.requests));
+  // Both snapshots see an empty cart: the Given fills it after reset, and checkout clears it.
+  assert.deepEqual(oldRun.scenarios['ORD-005'].pickles[0].data.changes.cart, { added: [{ name: 'ボールペン 黒', price: 120, qty: 10 }], removed: [] });
   assert.deepEqual(ord3.data, { changes: { orders: { added: [{ no: 'A-000001', total: 3700, status: '受付' }], removed: [] } } });
-  assert.equal(ord3.checks.length, 7);
-  assert.ok(ord3.checks[3] > 0 && ord3.checks[4] > 0 && ord3.checks[5] > 0 && ord3.checks[6] > 0, JSON.stringify(ord3.checks));
+  assert.equal(ord3.checks.length, 9);
+  assert.ok(ord3.checks.slice(3).every((n) => n > 0), JSON.stringify(ord3.checks));
   // What the old shop sent to the outside systems: the warehouse call and the mail (ISO-2022-JP through sendmail).
   assert.deepEqual(ord3.outside.calls.warehouse.map((c) => [c.method, c.path, JSON.parse(c.body), c.status, c.answeredBy]), [['POST', '/shipments', { order: 'A-000001', total: 3700 }, 201, 'file']]);
   assert.deepEqual(ord3.outside.mails.mail.map((m) => [m.to, m.subject, m.body]), [[['member@example.com'], 'ご注文ありがとうございます', '注文番号：A-000001\nお支払い金額：3,700円']]);
   assert.ok(ord3.evidence.some((e) => e.kind === 'mail' && e.auto && e.subject === 'ご注文ありがとうございます'));
-  // The date step: the old shop believed it was the 29th of December.
+  // The date step: both ends of the year-end holidays.
   const ord4 = oldRun.scenarios['ORD-004'];
-  assert.deepEqual(ord4.pickles.map((p) => [p.values.日付, p.status]), [['2026年12月28日', 'passed'], ['2026年12月29日', 'passed']]);
+  assert.deepEqual(ord4.pickles.map((p) => [p.values.日付, p.values.案内, p.status]), deliveries.map(([date, note]) => [date, note, 'passed']));
   assert.equal(fs.existsSync(path.join(oldData, 'clock.txt')), false, 'setNow(null) after the scenario');
   assert.equal(fs.existsSync(path.join(runImages(root, 'old', 'ORD'), ord3.last)), true);
   assert.deepEqual(screenFlow(oldRun.scenarios['ORD-002'].pickles[0]).map((f) => f.path), ['/cart.php']);
@@ -1186,9 +1344,10 @@ test('scenarios run on the old system, go through the review page and then judge
     await choose('ORD-001', 'keep');
     await choose('ORD-002', 'change');
     await tab.fill('[data-comment="ORD-002"]', '残り個数は出さなくてよい');
+    await choose('ORD-005', 'keep');
     await choose('ORD-003', 'keep');
     await choose('ORD-004', 'keep');
-    assert.equal(await tab.textContent('#done-n'), '4');
+    assert.equal(await tab.textContent('#done-n'), '5');
     await save();
     // The answers stay in the browser: reopening the page keeps them.
     await tab.reload();
@@ -1238,7 +1397,11 @@ test('scenarios run on the old system, go through the review page and then judge
     for (const pair of await tab.locator('[data-pair]').all()) await pair.scrollIntoViewIfNeeded();
     await tab.waitForFunction(() => [...document.querySelectorAll('.px')].every((x) => /違う画素 [\d.]+%/.test(x.textContent)));
     assert.equal(await tab.locator('img[data-shot]:not([src^="data:image/jpeg;base64,"])').count(), 0);
-    assert.equal(await tab.locator('.px').count(), 6);
+    assert.equal(await tab.locator('.px').count(), 10);
+    // Shipping 2, short stock 2, exact stock 1, delivery 4, checkout 1.
+    for (const [id, count] of [['ORD-001', 2], ['ORD-002', 2], ['ORD-005', 1], ['ORD-004', 4], ['ORD-003', 1]]) {
+      assert.equal(await tab.locator(`#sc-${id} [data-pair] .px`).count(), count);
+    }
     assert.deepEqual(errors, []);
   } finally { await viewer.close(); }
 });
@@ -1610,7 +1773,7 @@ test('record binds one result per source location and fails on missing, duplicat
   assert.match(save(records).error, /実行中/);
 });
 
-test('all six examples remain comparable with the original difference after a comment shift', () => {
+test('all ten examples remain comparable with the original difference after a comment shift', () => {
   const root = repo();
   fakeRun(root, 'old');
   const old = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD')));
@@ -1618,7 +1781,7 @@ test('all six examples remain comparable with the original difference after a co
   nw.scenarios['ORD-003'].pickles[0].requests = [{ method: 'POST', path: '/orders' }];
   edit(root, '# language: ja', '# language: ja\n# 受注\n# 配送\n# 金額\n# 注文');
   const summary = summarizeComparison(ord(root), old, nw);
-  assert.deepEqual([summary.required, summary.compared, summary.incomplete, summary.different], [6, 6, 0, 1]);
+  assert.deepEqual([summary.required, summary.compared, summary.incomplete, summary.different], [10, 10, 0, 1]);
   assert.match(differenceLines(summary.scenarios).join(), /ORD-003: writes only on new: POST \/orders/);
 });
 
@@ -1628,25 +1791,25 @@ test('example keys distinguish tables and identical rows, retain differences and
   edit(root, row, [row, row, '      例: 別表', '        | 単価 | 送料 |', row].join('\n'));
   const f = ord(root);
   const examples = f.scenarios.flatMap((s) => s.pickles);
-  assert.equal(new Set(examples.map((p) => p.exampleKey)).size, 8);
+  assert.equal(new Set(examples.map((p) => p.exampleKey)).size, 12);
   assert.ok(examples.every((p) => /^[0-9a-f]{64}$/.test(p.exampleKey)));
   assert.equal(examples[3].exampleTableIndex, 1);
   assert.equal(examples[3].exampleTableName, '別表');
-  assert.equal(examples[4].values, null);
+  assert.equal(examples[6].values, null);
   fakeRun(root, 'old');
   const old = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD')));
   const nw = structuredClone(old);
   nw.scenarios['ORD-001'].pickles[2].requests = [{ method: 'POST', path: '/extra' }];
   edit(root, '# language: ja', '# language: ja\n# 受注\n# 配送\n# 金額\n# 注文');
   const moved = summarizeComparison(ord(root), old, nw);
-  assert.equal(moved.compared, 8);
+  assert.equal(moved.compared, 12);
   assert.equal(moved.different, 1);
   assert.equal(moved.scenarios[0].pickles[2].state, 'different');
   assert.equal(renderReview(root, 'ORD').code, 0);
   assert.equal(summarizeComparison(f, old, nw, 'other').compared, 0);
   for (const s of Object.values(old.scenarios)) for (const p of s.pickles) delete p.exampleKey;
-  assert.equal(summarizeComparison(f, old, nw).compared, 8);
-  assert.equal(summarizeComparison(ord(root), old, nw).incomplete, 8);
+  assert.equal(summarizeComparison(f, old, nw).compared, 12);
+  assert.equal(summarizeComparison(ord(root), old, nw).incomplete, 12);
   old.scenarios['ORD-001'].pickles[0].values.送料 = '別の値';
   assert.equal(summarizeComparison(f, old, nw).incomplete, 1);
   const first = '        | 4,999 | 500円 |';
@@ -1665,7 +1828,7 @@ test('excluded examples retain their tags even without an old run', () => {
   const summary = summarizeComparison(f, null, null);
   assert.equal(summary.required, 0);
   assert.equal(summary.incomplete, 0);
-  assert.equal(summary.excluded, 6);
+  assert.equal(summary.excluded, 10);
   assert.deepEqual(new Set(summary.exclusions.map((x) => x.reason)), new Set(tags));
 });
 
@@ -1691,7 +1854,7 @@ test('incomplete examples block both finish modes and counts agree across output
     for (const accept of [false, true]) assert.equal(finish(root, { 'accept-differences': accept }).code, 1);
   };
   fs.unlinkSync(file);
-  blocked(6);
+  blocked(10);
   for (const change of [
     (ps) => ps.push(ps[0]),
     (ps) => { ps[0].status = 'failed'; },
@@ -1708,7 +1871,7 @@ test('incomplete examples block both finish modes and counts agree across output
     blocked(1);
     if (ps[0].data?.error) assert.match(check(root, ord(root)).differences.join(), /extra/);
   }
-  const expected = /比較対象 6例・比較済み 5例・未比較 1例/;
+  const expected = /比較対象 10例・比較済み 9例・未比較 1例/;
   assert.match(fs.readFileSync(renderCompare(root, 'ORD').file, 'utf8'), expected);
   assert.match(fs.readFileSync(path.join(root, 'migration/finish.md'), 'utf8'), expected);
   const { main } = await import('../scripts/bdd-cli.mjs');
@@ -2019,8 +2182,8 @@ test('PR03 変更の範囲と理由が各コマンドと Canvas で一致する'
     assert.equal(fin.code, code ? 1 : 0, name);
     for (const result of [c, st.rows[0], fin, state(root, { fresh: true }).rows[0]]) assert.equal(result.reasons[0]?.code, code, name);
     if (code === 'new-files-changed') {
-      assert.equal(c.comparison.incomplete, 6);
-      assert.equal(renderCompare(root, 'ORD').comparison.incomplete, 6);
+      assert.equal(c.comparison.incomplete, 10);
+      assert.equal(renderCompare(root, 'ORD').comparison.incomplete, 10);
     }
     const result = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1']), {
       ...quietly,
@@ -2124,7 +2287,7 @@ test('PR03 同時刻の競合と古い文面を区別し、テスト差の承認
   }
   edit(root, '500円 |', '501円 |');
   take(root, { ...other, exportedAt: new Date(clock + 10000).toISOString() });
-  assert.equal(status(root).rows[0].answered, '3/4');
+  assert.equal(status(root).rows[0].answered, '4/5');
   assert.equal(check(root, ord(root)).reasons.some(r => r.code === 'answer-objection'), false);
   edit(root, '@id:ORD\n', '@id:nUl.txt\n');
   assert.match(readFeatures(root).problems.join(), /Windows reserved/);
