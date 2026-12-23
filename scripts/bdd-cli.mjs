@@ -28,13 +28,19 @@ export async function main(argv) {
     if (opts.out === undefined) { console.log(text); return true; }
     const work = path.join(root, 'migration', '.work');
     const file = path.resolve(root, opts.out);
-    if (!file.startsWith(work + path.sep)) { say([`--out writes --json only under migration/.work/, not ${opts.out}`]); return false; }
+    // A link in the work folder must not lead out of it.
+    let there = file;
+    while (!fs.existsSync(there) && there !== path.dirname(there)) there = path.dirname(there);
+    const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
+    const outside = inside(work, there) && !inside(fs.realpathSync(work), fs.realpathSync(there));
+    if (!file.startsWith(work + path.sep) || outside) { say([`--out writes --json only under migration/.work/, not ${opts.out}`]); return false; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${text}\n`);
     console.log(`Wrote ${posix(path.relative(root, file))}`);
     return true;
   };
   const [command, ...rest] = opts.positional;
+  if (opts.out !== undefined && ['status', 'decision', 'inventory'].includes(command)) opts.json = true;
   if (command === 'inventory') {
     if (rest[0] === 'check' ? rest.length !== 2 : rest.length !== 1 || !['init', 'scan'].includes(rest[0])) {
       say(['usage: bdd.mjs inventory init | inventory scan [--json] | inventory check ID [--json]']);

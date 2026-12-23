@@ -2440,7 +2440,10 @@ test('incomplete examples block both finish modes and counts agree across output
   assert.equal(await main(['status', '--json', '--out', 'migration/.work/a/status.json', '--root', root]), code);
   assert.equal(output.at(-1), 'Wrote migration/.work/a/status.json');
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'migration/.work/a/status.json'), 'utf8')).rows[0].id, JSON.parse(printed).rows[0].id);
-  for (const out of ['migration/kit.json', 'migration/.work/../kit.json', 'migration/.work']) assert.equal(await main(['status', '--json', '--out', out, '--root', root]), 2, out);
+  assert.equal(await main(['status', '--out', 'migration/.work/b.json', '--root', root]), code, '--out alone means --json');
+  assert.ok(JSON.parse(fs.readFileSync(path.join(root, 'migration/.work/b.json'), 'utf8')).rows);
+  fs.symlinkSync(path.join(root, 'migration'), path.join(root, 'migration/.work/link'), 'junction');
+  for (const out of ['migration/.work/link/kit.json', 'migration/kit.json', 'migration/.work/../kit.json', 'migration/.work']) assert.equal(await main(['status', '--json', '--out', out, '--root', root]), 2, out);
 });
 
 test('finish must not lose an order difference after comments move the examples', () => {

@@ -63,8 +63,9 @@ system. Then, for a feature whose status says "implement":
    What design.md already changes on purpose and what you cannot place both
    go to the person: R questions of 分類 新旧の差, with the `differenceId` of
    `bdd.mjs decision list <ID>` and the compare page in 根拠, and the look
-   shown when it matters. For each one they call meant, record it at once
-   with `bdd.mjs decision import` ([Finish](finish.md) item 4 has the file's
+   shown when it matters. After the fixes, run `run new` and `check` again (a
+   changed adapter or paths.json cancels a record made before it); then record
+   each difference they called meant with `bdd.mjs decision import` ([Finish](finish.md) item 4 has the file's
    shape), so that nobody is asked again at the finish. The feature is done
    when check passes, every difference is fixed or recorded as meant
    (`decision list` shows no 未承認), and they confirmed the adapter.

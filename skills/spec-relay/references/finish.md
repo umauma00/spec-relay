@@ -4,7 +4,9 @@
 
 ## 7. Finish
 
-Start when `bdd.mjs status` shows every feature done. In this order:
+Start when `next:` of every feature in `bdd.mjs status` is `done`,
+`新旧の差の判断待ち` or `手動確認・タグ別の判断の記録待ち` (item 4 settles the
+last two). In this order; "item" is an item of this list:
 
 1. **Contradictions.** One checker task reads the `@変更` and `@元で未確認`
    scenarios of all features together (two features deciding the same rule
@@ -21,18 +23,21 @@ Start when `bdd.mjs status` shows every feature done. In this order:
 3. **Every feature in one run.** `run new` without `--feature`, so that a
    feature built later did not break an earlier one. When the person's build
    has a number, add `--build-id <ID>`, and the same one to every command
-   below; the checks of `@手動` scenarios need it.
+   below. A `@手動` result cannot be recorded without one: when there is such a
+   scenario and no number, agree on a label with the person (a date, a tag).
 4. **The person's decisions.** For each feature run
    `node "<kit>/scripts/bdd.mjs" decision list <ID>`. It names the differences
    not approved and what the tags still need. Collect them over all features
    and show them in one numbered list, with your recommendation and
    the compare page (`bdd.mjs compare <ID>`); the person answers them in one
    message, naming each number they do not agree with. Every item is still
-   its own decision: never write one for an item you did not show.
-   - A difference: meant (approve) or not (an implementer fixes it, back to 3).
+   its own decision: never write one for an item you did not show. A `@手動`
+   item is never covered by silence or one yes: give no recommendation for it,
+   and record it only when the person says passed or failed for that item.
+   - A difference: meant (approve) or not (an implementer fixes it, back to item 3).
      One the person already called meant in step 6 is listed apart, as
-     「前に意図したものと答えた差」, when it shows as 未承認 again: an adapter or
-     paths.json changed after that answer. One yes covers that list.
+     「前に意図したものと答えた差」, when it shows as 未承認 again: the new
+     system's adapters, paths.json or the tests changed after that answer. One yes covers that list.
    - `@変更`, `@元で未確認`, `@推定`: the person confirms the change, that the
      scenario rests on reading, or the guessed outside answer.
    - `@手動`: what the person saw (`passed` or `failed`), and the file that
@@ -59,8 +64,9 @@ Start when `bdd.mjs status` shows every feature done. In this order:
    approvals, every agreement, that one run passed them all, what `gaps`
    finds, the differences not approved and the database names, and writes
    `migration/finish.md`. Give a failure to the task that holds it; after any
-   fix go back to 3, and after a missing decision to 4.
-6. **Acceptance.** Show the person finish.md. Only when they decide to accept,
+   fix go back to item 3, and after a missing decision to item 4.
+6. **Acceptance.** Show the person finish.md. When it still says 手動確認待ち
+   (`finish` ends without an error then too), go to item 4. Only when they decide to accept,
    run `node "<kit>/scripts/bdd.mjs" accept --reviewer NAME --reason TEXT` with
    the same `--new`, `--schema-old`, `--schema-new` and `--build-id` as
    `finish`, and see that 「受入」 of `bdd.mjs status` says 受入済み.

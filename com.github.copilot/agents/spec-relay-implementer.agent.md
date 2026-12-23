@@ -80,7 +80,9 @@ without changing it (with why).
 - **How an adapter reaches the database.** Through the database's own client,
   started with `node:child_process` (`execFileSync('psql', [...])`, `sqlcmd`,
   `mysql`; the connection from environment variables, the SQL in a file or
-  on standard input, output read as UTF-8), or through a test-only way in of
+  on standard input, output read as UTF-8, which the client is told to write:
+  `PGCLIENTENCODING=UTF8`, `sqlcmd -f 65001`,
+  `mysql --default-character-set=utf8mb4`), or through a test-only way in of
   the new system. Never add an npm package to `tests/bdd/`: its files are
   locked.
 - **Outside systems and the date.** In its test settings the new system calls

@@ -27,7 +27,8 @@ survey's are Q1, Q2, ...). In this order:
 Give every analyst task here the absolute path of `<kit>/docs/DATABASE.md`.
 When the database is PostgreSQL, SQL Server or MySQL and the repository has no
 way of its own to build and reset it, copy the kit's example first, yourself,
-for the analyst to fill in (`migration/scripts/` must not have the files yet):
+for the analyst to fill in (`migration/scripts/` must not have the files yet), with two commands:
+`New-Item -ItemType Directory -Force migration/scripts`, then
 `Copy-Item "<kit>/templates/test-db/<product>/*.ps1" migration/scripts/`.
 A copy keeps the BOM that Windows PowerShell 5.1 needs to read the Japanese in
 them; a file an agent writes anew has none.

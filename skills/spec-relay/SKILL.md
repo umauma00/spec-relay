@@ -170,7 +170,7 @@ background.
   session is not a substitute for reading the file.
 - `bdd.mjs status --json` lists every example (over a megabyte in a large
   migration). Use the plain `status`; when a step needs the JSON, add
-  `--out migration/.work/status.json` and read only the fields named there
+  `--json --out migration/.work/status.json` and read only the fields named there
   (`decision list` and `inventory check` take `--json --out` too).
 - After a compaction or in a new session, before acting: re-read this core
   file and the reference file of the current step, the cross-cutting files

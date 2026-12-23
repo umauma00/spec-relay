@@ -186,7 +186,9 @@ task gives them to you (the first feature's does).
   It reads and writes the test database through the database's own client,
   started with `node:child_process` (`execFileSync('psql', [...])`,
   `sqlcmd`, `mysql`; the connection from environment variables, the SQL in a
-  file or on standard input, output read as UTF-8); never add an npm package
+  file or on standard input, output read as UTF-8, which the client is told to write:
+  `PGCLIENTENCODING=UTF8`, `sqlcmd -f 65001`,
+  `mysql --default-character-set=utf8mb4`); never add an npm package
   to `tests/bdd/`.
   Steps read login values with `secret('NAME')`, never from a file.
 - Signing in: use the kit's step 「前提 「営業担当」としてログインしている」
