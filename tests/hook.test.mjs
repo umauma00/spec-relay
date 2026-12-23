@@ -193,3 +193,16 @@ test('main prints an ASCII deny, nothing otherwise, and survives bad input', () 
   const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'scripts/hook.mjs')], { input: 'garbage', encoding: 'utf8' });
   assert.equal(r.status, 0);
 });
+
+test('agents cannot edit the inventory settings or sealed manifest', () => {
+  const dir = on();
+  for (const file of ['migration/analysis/config.json', 'migration/analysis/manifest.json']) {
+    assert.ok(edit(dir, file));
+    assert.ok(shell(dir, `Set-Content ${file} x`));
+  }
+  // Deleting the whole folder, or cd-ing into it first, is the same write.
+  assert.ok(shell(dir, 'Remove-Item -Recurse migration/analysis'));
+  assert.ok(shell(dir, 'rm -rf migration/analysis'));
+  assert.ok(shell(dir, 'cd migration/analysis; rm config.json'));
+  assert.ok(shell(dir, 'Set-Location migration/analysis; Set-Content manifest.json x'));
+});

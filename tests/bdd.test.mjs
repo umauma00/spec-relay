@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { tempDir, write } from './helpers.mjs';
+import { copyTree, tempDir, write } from './helpers.mjs';
 import { init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
@@ -35,7 +35,7 @@ function repo() {
   if (!fs.existsSync(path.join(MODULES, 'playwright-bdd'))) throw new Error('run `npm ci --prefix templates/bdd --ignore-scripts` once first');
   const root = tempDir('spec-relay-bdd-');
   init(root);
-  fs.cpSync(path.join(SHOP, 'target'), root, { recursive: true });
+  copyTree(path.join(SHOP, 'target'), root);
   fs.symlinkSync(MODULES, path.join(root, 'tests', 'bdd', 'node_modules'), 'junction');
   return root;
 }
@@ -677,7 +677,7 @@ const RUNTIME_DONE = (kept = {}) => fs.readFileSync(path.join(KIT, 'templates/mi
   .replace(/^\| ([^|]+?) \| \| \| \|$/gm, (_line, item) => (kept[item] ? `| ${item} | ${kept[item]} | \`old/config.php:3\` | |` : `| ${item} | なし | | 「${item}」の設定を old/ で検索 |`));
 // The survey and design documents setup copies, filled in for the shop.
 function documents(root) {
-  fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
+  copyTree(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'));
   write(root, 'migration/survey/context-map.md', '# コンテキストの地図\n\n| コンテキスト | 何をするところか | 主なフォルダー・ファイル | 持っているデータ | 使うコンテキスト |\n|---|---|---|---|---|\n| 受注 | 注文を受ける | `old/` | 注文 | |\n');
   write(root, 'migration/survey/inventory.md', '# 入口の一覧\n\n| 入口 | 種類 | コンテキスト | 何をするか | 元のファイル |\n|---|---|---|---|---|\n| `/cart.php` | 画面 | 受注 | カートを見る | `old/cart.php` |\n| `/confirm.php` | 画面 | 受注 | 注文を確定する | `old/confirm.php` |\n| `/export.php` | バッチ | 受注 | 注文を書き出す | `old/export.php` |\n');
   write(root, 'migration/plan.md', '# 移行の計画\n\n## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | ORD | 注文を確定する | 受注 | `/cart.php`、`/confirm.php` |\n| 2 | EXP | 注文を書き出す | 受注 | （まだ） |\n');
@@ -742,7 +742,7 @@ test('PR06 メソッドだけ大文字化し、指定なしとの重なりは注
 test('the survey is approved only when every entry point is in a feature, and a change after it shows', () => {
   const root = repo();
   // The templates as setup left them: nothing to approve yet.
-  fs.cpSync(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'), { recursive: true });
+  copyTree(path.join(KIT, 'templates', 'migration'), path.join(root, 'migration'));
   let r = approve(root, 'survey', quietly);
   assert.equal(r.code, 1);
   assert.match(r.problems.join('\n'), /migration\/plan\.md is still the kit's template/);
@@ -2008,7 +2008,7 @@ test('bdd.mjs CLI dispatches init, review, gaps, agree, check, compare and rejec
 test('review page marks slots containing apostrophes and runtimeUntouched returns strict booleans', () => {
   const root = repo();
   assert.strictEqual(runtimeUntouched(root), false);
-  fs.cpSync(path.join(KIT, 'templates/migration/survey/runtime.md'), path.join(root, 'migration/survey/runtime.md'));
+  copyTree(path.join(KIT, 'templates/migration/survey/runtime.md'), path.join(root, 'migration/survey/runtime.md'));
   assert.strictEqual(runtimeUntouched(root), true);
   edit(root, '送料は <送料> と表示される', "送料は <customer's送料> と表示される");
   const draft = renderReview(root, 'ORD', { draft: true, out: 'slot.html' });

@@ -2,6 +2,10 @@
 // The scenarios of a migration, from the old system to the business review
 // to the new system. Run in the migration's repository (or pass --root DIR).
 //
+//   node bdd.mjs inventory init
+//        prepare optional source analysis without installing dependencies
+//   node bdd.mjs inventory scan [--json]
+//        inventory branch conditions and possible effects in the old source
 //   node bdd.mjs init
 //        copies the kit's template to tests/bdd/ (the pinned playwright-bdd and
 //        Playwright, the configuration, support.mjs, adapters/) and creates
@@ -100,6 +104,7 @@
 //
 // Exits 0 when the command succeeded, 1 when it ran and the answer is no
 // (a failed scenario, an agreement not reached), 2 on bad usage.
+import { analysisConfigDigest, analysisSummary, ensureIgnore } from './inventory/index.mjs';
 import { evaluateFeature } from './bdd-state.mjs';
 import { appendDecisions, findingFor } from './bdd-decisions.mjs';
 import fs from 'node:fs';
@@ -167,8 +172,7 @@ export function init(root) {
   };
   copy(from, to);
   fs.mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
-  const ignore = path.join(root, 'migration', '.gitignore');
-  if (!fs.existsSync(ignore)) { fs.writeFileSync(ignore, '# What a run of the scenarios leaves while it runs.\nruns/.work/\n'); made.push('migration/.gitignore'); }
+  if (ensureIgnore(root)) made.push('migration/.gitignore');
   return { made };
 }
 
@@ -388,8 +392,12 @@ export function finish(root, { new: nw = [], 'accept-differences': accept = fals
   const notices = ownership.notices.map(gapText);
   reasons.push(...ownership.issues);
   problems.push(...ownership.issues.map(gapText));
-  const st = status(root);
+  const st = status(root, { recheckAnalysis: true });
   problems.push(...st.problems);
+  if (st.analysis && st.analysis.mode !== 'off' && st.analysis.state !== 'current') {
+    const list = st.analysis.mode === 'warn' ? notices : problems;
+    list.push(`inventory: ${st.analysis.state}. ${st.analysis.problem ?? 'Run bdd.mjs inventory scan and review diagnostics.'}`);
+  }
   if (!st.steps.survey.approved || st.steps.survey.changed.length) problems.push('the survey is not approved as it is now');
   if (!st.steps.design.approved || st.steps.design.changed.length) problems.push('the target design is not approved as it is now');
   const running = runningQuestionsFrom(root);
@@ -980,12 +988,18 @@ export function crossCuttingProblems(root) {
   const missing = kept.filter((r) => !plan.get(r.key));
   return missing.length ? [`migration/design.md 「横断的な動き」 does not say how the new system keeps: ${missing.map((r) => `「${r.item}」`).join(', ')} (one row each, its 項目 as in survey/runtime.md, 新しいシステムでの再現 filled in; the old behaviour is kept unless the person decided otherwise)`] : [];
 }
+const ANALYSIS_CONFIG = 'migration/analysis/config.json';
 const STEP_FILES = {
-  survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })()],
+  // The analysis mode and scope are part of what the survey approval covers
+  // (not the project rules, not the raw results): relaxing required or
+  // narrowing the scope afterwards asks for a fresh approval.
+  survey: (root) => [PLAN, ...(() => { try { return fs.readdirSync(path.join(root, 'migration', 'survey')).filter((n) => n.endsWith('.md')).sort().map((n) => `migration/survey/${n}`); } catch { return []; } })(),
+    ...(fs.existsSync(path.join(root, ANALYSIS_CONFIG)) ? [ANALYSIS_CONFIG] : [])],
   design: () => ['migration/design.md'],
 };
 // plan.md counts by its 機能 table only: decisions written below it later do not unsettle the approval.
 const filesHash = (root, files) => Object.fromEntries(files.map((rel) => {
+  if (rel === ANALYSIS_CONFIG) return [rel, analysisConfigDigest(root)];
   const t = readFile(root, rel);
   if (t === null) return [rel, null];
   return [rel, sha(rel === PLAN ? JSON.stringify(tableRows(t, /機能|features/i)) : t)];
@@ -1119,7 +1133,7 @@ export function approvalState(root, step) {
   if (!a || typeof a !== 'object' || Array.isArray(a) || !a.files || typeof a.files !== 'object' || Array.isArray(a.files)) return { approved: false, changed: [] };
   const now = filesHash(root, STEP_FILES[step](root));
   // A file a later kit's setup added, still its template (runtime.md after 0.99.0), changes nothing that was approved.
-  const added = (rel) => !(rel in a.files) && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
+  const added = (rel) => !(rel in a.files) && rel !== ANALYSIS_CONFIG && (rel === RUNTIME ? runtimeUntouched(root) : isKitTemplate(root, rel));
   return { approved: true, at: a.at, changed: lockChanges(a.files, now).filter((rel) => !added(rel)) };
 }
 
@@ -1157,7 +1171,7 @@ export function reopen(root, id, { out = console.log } = {}) {
 }
 
 // Where each feature stands and what comes next.
-export function status(root) {
+export function status(root, { recheckAnalysis = false } = {}) {
   const lib = gherkinLib(root);
   const { features, problems } = lib.problem ? { features: [], problems: [] } : readFeatures(root, lib);
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
@@ -1166,7 +1180,10 @@ export function status(root) {
   // The records as they are on disk: one changed after the kit wrote it is a
   // problem here and everywhere it would decide; one from before seals is
   // named in `records.legacy` and accepted as it is.
-  const records = recordState(root);
+  const analysis = analysisSummary(root, { recheck: recheckAnalysis });
+  // A broken analysis manifest blocks only a required analysis; warn reports
+  // it as a notice through finish, off and no config ignore it.
+  const records = recordState(root, null, analysis?.mode === 'required');
   problems.push(...records.problems);
   const plan = readPlan(root);
   const steps = Object.fromEntries(['survey', 'design'].map((step) => [step, approvalState(root, step)]));
@@ -1234,8 +1251,9 @@ export function status(root) {
   const pendingRow = finishedBefore ? rows.find(r => r.reasons?.length) : rows.find(r => r.id === next);
   const pending = pendingRow?.reasons?.[0];
   if (pending && (finishedBefore || pendingRow.agreed === 'changed since' || pendingRow.agreed === 'seal broken')) next = pending.reason;
+  else if (next?.startsWith('finished:') && analysis?.mode === 'required' && analysis.state !== 'current') next = 'inventory scan';
   else if (next?.startsWith('finished:') && (waiting.questions.length || problems.length)) next = waiting.questions.length ? 'answer questions' : 'check records';
-  return { oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
+  return { ...(analysis ? { analysis } : {}), oldSystem: oldSystem(root), steps, rows, problems, next, nextReason: pending, waiting, records: { sealed: records.sealed, legacy: records.legacy } };
 }
 
 // Re-exported through a dynamic import to avoid a static cycle with bdd-cli.mjs.

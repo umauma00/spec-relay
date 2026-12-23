@@ -43,6 +43,11 @@ come at once with the code's evidence.
    `runtime.md` (every row of the template kept: the old behaviour with its
    file:line, or なし / 分からない with 探したこと; `approve survey` refuses a
    row with neither).
+   When the person opted into source analysis (`migration/analysis/config.json`
+   exists), run `bdd.mjs inventory scan` and use its conditions and possible
+   side effects as material for the survey and the scenarios; the scan never
+   rewrites `inventory.md`, which stays the person's entry-point list
+   (docs/INVENTORY.md).
 3. **Check the inventory.** One checker per folder group: entry points the
    inventory missed or misdescribed, written to
    `migration/.work/survey/check-<n>.md`. Give the findings to one analyst

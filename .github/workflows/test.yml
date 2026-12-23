@@ -42,6 +42,27 @@ jobs:
       # The scenario tests read the Gherkin files with the parser the template pins.
       - run: npm ci --prefix templates/bdd --ignore-scripts --no-audit --no-fund
       - run: npm test
+  inventory:
+    # The static analysis tests need the pinned Tree-sitter WASM. Installing
+    # it from templates/analysis also proves that lockfile installs as-is.
+    # The test job above stays WASM-free on purpose: the kit must keep
+    # working without the analysis tools.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        node: [22, 26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      SPEC_RELAY_REQUIRE_INVENTORY: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --prefix templates/analysis --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/inventory.test.mjs
   old-node:
     # doctor.mjs must explain an old Node.js instead of stopping on a SyntaxError.
     strategy:
