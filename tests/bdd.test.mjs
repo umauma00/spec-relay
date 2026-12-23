@@ -1242,6 +1242,19 @@ test('テンプレートと比較側で列名・ネスト・型・重複を同�
   assert.deepEqual(Object.keys(template.dataChanges({ t: [rows[0]] }, { t: [rows[1]] })), []);
 });
 
+test('日時の列（Date）だけの変化も差になり、記録の JSON と同じ集計値になる', async () => {
+  const template = await recordingTemplate();
+  const row = at => ({ no: 'A-000001', at: new Date(at), raw: Buffer.from(at) });
+  const before = row('2026-12-28T00:00:00Z'); const after = row('2026-12-29T00:00:00Z');
+  const { t } = template.dataChanges({ t: [before] }, { t: [after] });
+  assert.equal(t.totals.added.count, 1);
+  assert.equal(t.totals.removed.count, 1);
+  assert.deepEqual(t.totals.added, summarizeRows(JSON.parse(JSON.stringify([after]))));
+  const record = r => JSON.parse(JSON.stringify({ data: { changes: template.dataChanges({}, { t: [r] }) } }));
+  assert.equal(compareExample(record(before), record(after)).different, 1);
+  assert.equal(compareExample(record(before), record(before)).different, 0);
+});
+
 test('追加・削除の全件を比較し、実行後の件数と取得失敗を区別する', async () => {
   const { dataChanges, capture } = await recordingTemplate();
   const rows = Array.from({ length: 200 }, (_, id) => ({ id }));
@@ -2853,6 +2866,12 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   assert.equal(report().code, 2);
   save([{ ...excluded, decidedBy: '業務担当' }]);
   assert.equal(report().counts.unevaluated, candidates.length - 1);
+  // status, gaps and finish give the number of unrated candidates; only
+  // inventory check lists them (a legacy system has thousands).
+  assert.equal(report().findings.filter(i => i.code === 'unclassified').length, candidates.length - 1);
+  assert.equal(report().notices.some(n => n.includes('unclassified')), false);
+  assert.equal(status(root).inventory.findings.some(i => i.code === 'unclassified'), false);
+  assert.match(status(root).inventory.notices.join(), new RegExp(`リスク未評価 ${candidates.length - 1}件）。リスク未評価の一覧は inventory check`));
   assert.equal(report().counts.highRisk, 0);
   assert.equal(finish(root).code, 0);
   save([]);
@@ -3009,6 +3028,29 @@ test('PR09 手動のみの機能の状態が status --json・Canvas・完了報�
   assert.equal(status(root).manualPending[0].reason, '版変更');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(reviewer.reviewer, '別人'));
   assert.match(recordState(root).problems.join(), /acceptance.json/);
+});
+
+test('status shows what holds the finish only once the features are done, and import says what it recorded', async t => {
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const output = [];
+  t.mock.method(console, 'log', line => output.push(line));
+  const root = manualOrder();
+  finish(root, { buildId: 'b27' });
+  const text = async () => { output.length = 0; await main(['status', '--root', root]); return output.join('\n'); };
+  assert.equal(status(root).rows[0].next, '手動確認・タグ別の判断の記録待ち');
+  assert.match(await text(), /受入: 自動検査完了・手動確認待ち\nORD-001 @手動/);
+  write(root, 'decision.json', JSON.stringify({ feature: 'ORD', ...observation }));
+  for (const expected of ['判断を 1件記録しました', '判断を 0件記録しました（同じ内容が記録済み）']) {
+    output.length = 0;
+    assert.equal(await main(['decision', 'import', path.join(root, 'decision.json'), '--build-id', 'b27', '--root', root]), 0);
+    assert.equal(output.join(), `ORD: ${expected}`);
+  }
+  // Another feature still to write: nothing is wrong yet, so no list and no 要修正.
+  const plan = path.join(root, 'migration/plan.md');
+  fs.writeFileSync(plan, fs.readFileSync(plan, 'utf8').replace(/^\|.*\bORD\b.*$/m, (l) => `${l}\n${l.replace('ORD', 'EXP')}`));
+  assert.equal(status(root).acceptance.label, '仕上げ前');
+  assert.match(await text(), /受入: 仕上げ前/);
+  assert.doesNotMatch(output.join('\n'), /要修正|no scenarios are written/);
 });
 
 test('PR09 手動確認のビルド・証拠・入力の検証', async () => {

@@ -94,6 +94,7 @@ export async function main(argv) {
     if (rest.length !== 2 || rest[0] !== 'import') { say([command === 'resolution' ? 'resolution import FILE' : 'decision import FILE [--build-id ID] | decision list ID [--json]']); return 2; }
     const r = importResolutions(root, rest[1], opts);
     if (r.problems.length) say(r.problems);
+    else console.log(`${r.feature}: 判断を ${r.added}件記録しました${r.added ? '' : '（同じ内容が記録済み）'}`);
     return r.code;
   }
   if (command === 'agree') {
@@ -178,9 +179,17 @@ export async function main(argv) {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
-    console.log(r.acceptance.label);
-    for (const item of r.manualPending) console.log(requirementText(item));
-    for (const problem of r.finishProblems) console.log(problem);
+    // Every step runs status, so it lists what holds the finish only once the
+    // features are done, and never without a limit; --json has all of it.
+    console.log(`受入: ${r.acceptance.label}`);
+    const left = r.finishProblems.filter((p) => !r.problems.includes(p));
+    if (r.acceptance.code === 'working') {
+      if (r.manualPending.length) console.log(`手動確認・タグ別の判断の記録待ち ${r.manualPending.length}件（bdd.mjs decision list <ID>）`);
+    } else {
+      const lines = [...new Set([...left, ...r.manualPending.map(requirementText)])];
+      for (const line of lines.slice(0, 20)) console.log(line);
+      if (lines.length > 20) console.log(`ほか ${lines.length - 20}件（bdd.mjs status --json、機能別は bdd.mjs decision list <ID>）`);
+    }
     for (const note of r.inventory.notices) console.log(note);
     if (r.analysis) {
       const { mode, state, counts, checkedAt, problem } = r.analysis;

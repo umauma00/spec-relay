@@ -313,6 +313,34 @@ test('callee names: awaitfetch is not fetch, PHP notation and case', needsGramma
   assert.ok(result.diagnostics.some((d) => d.code === 'http-context-unresolved'));
 });
 
+test('SQL calls of old PHP and C#: a writing literal, a statement built elsewhere, and reads left out', needsGrammar, async () => {
+  const root = repo();
+  write(root, 'old.php', `<?php
+mysql_query("UPDATE orders SET status = 1");
+mysql_query($sql);
+mysql_query("SELECT * FROM orders");
+$db->query("INSERT INTO orders VALUES (1)");
+$db->query("SELECT 1");
+$xpath->query($path);
+$st = $pdo->prepare('DELETE FROM cart WHERE id = ?');
+$st->execute(array($id));
+curl_exec($ch);
+`);
+  write(root, 'Old.cs', `class Old { void Run() {
+cmd.ExecuteNonQuery();
+db.Database.ExecuteSqlCommand(@"DELETE FROM Cart");
+cmd.ExecuteReader();
+client.PostAsync(url, body);
+} }`);
+  const { candidates } = await scan(root);
+  const found = (file) => candidates.filter((c) => c.path === file && c.kind === 'effect').map((c) => [c.line, c.category, c.confidence]);
+  assert.deepEqual(found('old.php'), [
+    [2, 'db.write', 'high'], [3, 'db.write', 'low'], [5, 'db.write', 'high'], [8, 'db.write', 'high'], [9, 'db.write', 'low'], [10, 'http.request', 'high'],
+  ]);
+  assert.deepEqual(found('Old.cs'), [[2, 'db.write', 'medium'], [3, 'db.write', 'high'], [5, 'http.request', 'medium']]);
+  assert.doesNotMatch(JSON.stringify(candidates), /UPDATE orders|DELETE FROM/);
+});
+
 test('a deeply nested expression does not take the whole scan down', needsGrammar, async () => {
   const root = repo();
   write(root, 'deep.js', `if (${Array.from({ length: 3000 }, () => '1').join('+')} > 0) {}`);
