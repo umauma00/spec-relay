@@ -67,7 +67,7 @@ function evidenceItem(e, shots, label) {
     return `<figure class="ev-item">${head}<button type="button" class="shot" aria-label="画面写真を拡大：${esc(e.caption)}"><img data-shot="${key}" alt="${esc(e.caption)}"></button><figcaption>${esc(e.caption)}</figcaption></figure>`;
   }
   if (e.kind === 'table') return `<div class="ev-item">${head}<div class="ev-kind">記録されたデータ：${esc(e.title)}</div><div class="scroll"><table class="mini"><tr>${e.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${e.rows.length ? e.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${e.columns.length}">（0 件）</td></tr>`}</table></div></div>`;
-  if (e.kind === 'mail') return `<div class="ev-item">${head}<div class="ev-kind">送られたメール（テスト用の受け口で受信）</div><div class="mail"><div><span>宛先</span>${esc(e.to)}</div><div><span>件名</span>${esc(e.subject)}</div><pre>${esc(e.body)}</pre></div></div>`;
+  if (e.kind === 'mail') return `<div class="ev-item">${head}<div class="ev-kind">送られたメール（テスト用の受け口で受信）</div><div class="mail"><div><span>宛先</span>${esc(e.to)}</div>${e.cc ? `<div><span>CC</span>${esc(e.cc)}</div>` : ''}${e.bcc ? `<div><span>BCC</span>${esc(e.bcc)}</div>` : ''}<div><span>件名</span>${esc(e.subject)}</div><pre>${esc(e.body)}</pre></div></div>`;
   if (e.kind === 'text') return `<div class="ev-item">${head}<div class="ev-kind">${esc(e.title)}</div><pre class="doc">${esc(e.text)}</pre></div>`;
   return '';
 }
@@ -148,7 +148,7 @@ function outsideBlock(s, run) {
   const seen = new Set();
   for (const p of r.pickles ?? []) {
     for (const [name, calls] of Object.entries(p.outside?.calls ?? {})) for (const c of calls) seen.add(`${name}：${c.method} ${c.path}`);
-    for (const [name, mails] of Object.entries(p.outside?.mails ?? {})) for (const m of mails) seen.add(`${name}：メール「${m.subject}」`);
+    for (const [name, mails] of Object.entries(p.outside?.mails ?? {})) for (const m of mails) seen.add(`${name}：メール「${m.subject}」（${[...(m.to ?? []), ...(m.cc ?? []), ...(m.bcc ?? [])].join('、')}）`);
   }
   if (!seen.size) return '';
   return `<div class="sc-note">ほかのシステムへの連絡（テスト用の受け口で受けたもの）：${[...seen].map((k) => `<code>${esc(k)}</code>`).join('、')}</div>`;
@@ -202,7 +202,8 @@ export function renderReview(root, id, { out, dev = false, draft = false } = {})
   // screenshot's hash, no longer matches) is not shown to the reviewers.
   const recordProblems = recordState(root, id, true, context).problems.filter((p) => p.startsWith(`${RUNS_DIR}/old/`) || p.includes('/answers/'));
   if (recordProblems.length) return { code: 1, problems: recordProblems };
-  let run = readRun(root, 'old', id, context);
+  // A run from before the person said the old system cannot run is not evidence.
+  let run = feature.scenarios.some((s) => !excludedOn(s, 'old')) ? readRun(root, 'old', id, context) : null;
   const lock = testsLock(root, feature, context);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
   const issue = executionProblem(run);

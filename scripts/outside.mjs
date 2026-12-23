@@ -151,22 +151,50 @@ export function replyRules(bddDir, name, featureId) {
 // "*" matches any characters, "/" included.
 const globRe = (pattern) => new RegExp(`^${String(pattern).split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
 const queryOf = (search) => Object.fromEntries(new URLSearchParams(search));
+// The text of bytes that are UTF-8, or null (Shift_JIS, EUC-JP, a binary).
+const utf8 = (bytes) => { try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return null; } };
+// One name or value of a query or a form, decoded. Old systems send Shift_JIS
+// or EUC-JP (%82%A0): what is not UTF-8 stays its bytes, one letter each after
+// a mark, so that two different texts never read as the same.
+const NOT_UTF8 = '\ufffe';
+function formPart(raw) {
+  const spaced = raw.replace(/\+/g, ' ');
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: letters above one byte are text already.
+  const one = /[^\u0000-\u00ff]/.test(spaced) ? Buffer.from(spaced, 'utf8').toString('latin1') : spaced;
+  const bytes = Buffer.from(one.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), 'latin1');
+  return utf8(bytes) ?? `${NOT_UTF8}${bytes.toString('latin1')}`;
+}
 // The query with its parameters in order: ?b=2&a=1 is ?a=1&b=2.
-export const sortedQuery = (search) => { const p = [...new URLSearchParams(String(search ?? '').replace(/^\?/, ''))].sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1)); return p.length ? `?${new URLSearchParams(p)}` : ''; };
+export const sortedQuery = (search) => {
+  const p = String(search ?? '').replace(/^\?/, '').split('&').filter(Boolean)
+    .map((part) => { const i = part.indexOf('='); return i < 0 ? [formPart(part), ''] : [formPart(part.slice(0, i)), formPart(part.slice(i + 1))]; })
+    .sort((a, b) => (a[0] === b[0] ? (a[1] < b[1] ? -1 : 1) : a[0] < b[0] ? -1 : 1));
+  return p.length ? `?${new URLSearchParams(p)}` : '';
+};
 function sortKeys(v) {
   if (Array.isArray(v)) return v.map(sortKeys);
   if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])]));
   return v;
 }
 // A body as both systems' calls compare it: JSON with sorted keys, a form with
-// sorted fields, anything else as it is. The hash covers all of it, not only
-// the part a run record keeps.
+// sorted fields, anything else as it is (its bytes, when it is not UTF-8). The
+// hash covers all of it, not only the part a run record keeps.
 export function bodyHash(bytes, contentType = '') {
-  const text = Buffer.from(bytes).toString('utf8');
-  let norm = text;
-  if (/json/i.test(contentType) || /^\s*[[{]/.test(text)) { try { norm = JSON.stringify(sortKeys(JSON.parse(text))); } catch { /* not JSON */ } }
-  else if (/x-www-form-urlencoded/i.test(contentType)) norm = sortedQuery(text);
+  const raw = Buffer.from(bytes);
+  const text = utf8(raw);
+  let norm = text ?? raw;
+  if (/x-www-form-urlencoded/i.test(contentType) && !/^\s*[[{]/.test(text ?? '')) norm = sortedQuery(raw.toString('latin1'));
+  else if (text !== null && (/json/i.test(contentType) || /^\s*[[{]/.test(text))) { try { norm = JSON.stringify(sortKeys(JSON.parse(text))); } catch { /* not JSON */ } }
   return crypto.createHash('sha256').update(norm).digest('hex').slice(0, 16);
+}
+
+// The part of a body a run record keeps for a person to read: in the charset it
+// names, else UTF-8, else Shift_JIS (which old Japanese systems send unnamed).
+export function bodyText(bytes, contentType = '') {
+  const named = String(contentType).match(/charset\s*=\s*"?([\w.-]+)/i)?.[1];
+  const known = { sjis: 'shift_jis', 'x-sjis': 'shift_jis', cp932: 'shift_jis', 'windows-31j': 'shift_jis' }[String(named).toLowerCase()] ?? named;
+  if (known && !/^utf-?8$/i.test(known)) { try { return new TextDecoder(known).decode(bytes); } catch { /* not a charset the decoder knows */ } }
+  return utf8(bytes) ?? new TextDecoder('shift_jis').decode(bytes);
 }
 
 export function ruleFits(rule, call, scenario) {
@@ -277,7 +305,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
           const call = { method: req.method, path: q < 0 ? raw : raw.slice(0, q), query: q < 0 ? '' : raw.slice(q), bodyHash: bodyHash(bytes, contentType) };
           const scenario = scn?.scenario ?? null;
           const feature = scn?.feature ?? null;
-          const item = { method: call.method, path: call.path, ...(call.query ? { query: call.query } : {}), ...(bytes.length ? { body: clip(bytes.toString('utf8')), contentType, bodyHash: call.bodyHash } : {}), status: 0, answeredBy: '' };
+          const item = { method: call.method, path: call.path, ...(call.query ? { query: call.query } : {}), ...(bytes.length ? { body: clip(bodyText(bytes, contentType)), contentType, bodyHash: call.bodyHash } : {}), status: 0, answeredBy: '' };
           keep(scn, 'calls', dep.name, item, `${call.method} ${call.path}${call.query}`);
           const seqKey = `${dep.name} ${call.method} ${call.path} ${sortedQuery(call.query)} ${call.bodyHash}`;
           // biome-ignore lint/suspicious/noAssignInExpressions: increments and returns the per-request sequence counter.

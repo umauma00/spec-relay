@@ -371,7 +371,7 @@ function stateDifferences(a, b) {
 
 // What the systems sent to the outside systems (calls and mails) and the other
 // did not: [{ name, kind, onlyOld: [label], onlyNew: [label] }].
-const outsideLabel = (item) => ('subject' in item ? `mail 「${item.subject}」 to ${(item.to ?? []).join(', ')}` : `${item.method} ${item.path}${item.query ?? ''}`);
+const outsideLabel = (item) => ('subject' in item ? `mail 「${item.subject}」 to ${(item.to ?? []).join(', ')}${item.cc?.length ? ` cc ${item.cc.join(', ')}` : ''}${item.bcc?.length ? ` bcc ${item.bcc.join(', ')}` : ''}` : `${item.method} ${item.path}${item.query ?? ''}`);
 export function outsideDifferences(po, pn) {
   const a = po?.outside; const b = pn?.outside;
   if (!a && !b) return [];

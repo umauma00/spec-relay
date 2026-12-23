@@ -5,18 +5,20 @@
 //
 // The same steps run against both systems, so a step never branches on which
 // side it runs: what differs between the two systems (how test data gets in,
-// where a row is stored) goes in adapters/old.mjs and adapters/new.mjs, and a
-// page path the new system changed on purpose goes in paths.json.
+// where a row is stored) goes in adapters/old.mjs and adapters/new.mjs, what
+// only one feature needs of that in adapters/old/<ID>.mjs and
+// adapters/new/<ID>.mjs, and a page path the new system changed on purpose in
+// paths.json.
 //
 // Each scenario also records evidence for the business review: steps may call
 // evidence.shot(page, caption), evidence.table(title, columns, rows),
-// evidence.mail({ to, subject, body }) or evidence.text(title, text), and the
+// evidence.mail({ to, cc, bcc, subject, body }) or evidence.text(title, text), and the
 // last screen of every scenario that used a browser is kept on its own.
 //
 // Without any step asking, each scenario also records, for comparing the old
 // and the new system and for finding what no scenario covers:
-//   - the screens it went through (address and title) and the requests the
-//     browser sent to the system (method and address), with the new system's
+//   - the screens it went through (address and title), in every window it
+//     opened (pop-ups included), and the requests the browser sent to the system (method and address), with the new system's
 //     addresses written back as the old ones through paths.json;
 //   - how many checks (expect) each step made: a 結果 step that checks nothing
 //     passes on any system;
@@ -92,6 +94,7 @@ try { home = new URL(env.SPEC_RELAY_BASE_URL); } catch { /* no address */ }
 const LOCAL = new Set(['localhost', '127.0.0.1', '[::1]']);
 const sameSystem = (u) => Boolean(home) && u.port === home.port && u.protocol === home.protocol
   && (u.hostname === home.hostname || (LOCAL.has(u.hostname) && LOCAL.has(home.hostname)));
+const localHttps = home?.protocol === 'https:' && LOCAL.has(home.hostname);
 // { path: as on the old system, actual: as the system under test has it, query } or null for another site.
 function systemPath(url) {
   let u;
@@ -205,9 +208,31 @@ function recordRequest(trail, request, step) {
   }
 }
 
-// What differs between the two systems, behind the same names on both sides.
-const loaded = await import(pathToFileURL(path.join(HERE, 'adapters', `${side}.mjs`)).href);
-export const adapter = loaded.default ?? loaded;
+// What differs between the two systems, behind the same names on both sides:
+// adapters/<side>.mjs, which every feature shares, and the feature's own
+// adapters/<side>/<ID>.mjs beside it when there is one (bdd.mjs passes its path).
+const loadAdapter = async (rel) => { const m = await import(pathToFileURL(path.join(HERE, rel)).href); return m.default ?? m; };
+export function joinAdapters(shared, own, name) {
+  const joined = Object.create(shared);
+  const add = (key, value) => Object.defineProperty(joined, key, { value, enumerable: true, configurable: true, writable: true });
+  for (const key of Object.keys(own)) {
+    if (key === 'snapshot' && typeof shared.snapshot === 'function') {
+      // The feature's own tables beside the shared ones.
+      add(key, async () => {
+        const a = validateSnapshot(await shared.snapshot());
+        const b = validateSnapshot(await own.snapshot.call(joined));
+        const twice = Object.keys(b).filter((t) => Object.keys(a).some((x) => x.toLowerCase() === t.toLowerCase()));
+        if (twice.length) throw new Error(`${name} の snapshot() が共通のアダプターと同じ表を返しています（${twice.join('、')}）`);
+        return { ...a, ...b };
+      });
+    } else if (key in shared) throw new Error(`${name} and the shared adapter both have ${key}: keep it in one of them`);
+    else add(key, own[key]);
+  }
+  return joined;
+}
+const sharedAdapter = await loadAdapter(`adapters/${side}.mjs`);
+export const adapter = env.SPEC_RELAY_BDD_ADAPTER
+  ? joinAdapters(sharedAdapter, await loadAdapter(env.SPEC_RELAY_BDD_ADAPTER), env.SPEC_RELAY_BDD_ADAPTER) : sharedAdapter;
 
 // Puts the test database back before each scenario: the --reset command of
 // bdd.mjs, run in the target's folder.
@@ -255,10 +280,35 @@ export function parseNow(text) {
   return date;
 }
 
+// The mails the system sent that no step showed, as evidence. A step showed a
+// mail when its subject is the same and everyone it went to is named; a step
+// that names nobody, when the text is the same. One shown mail stands for one
+// sent mail: the same subject to a customer and to an administrator is two.
+export function unshownMails(items, mails) {
+  const shown = items.filter((e) => e.kind === 'mail');
+  const out = [];
+  for (const m of mails) {
+    const people = [...(m.to ?? []), ...(m.cc ?? []), ...(m.bcc ?? [])];
+    const i = shown.findIndex((e) => {
+      if (e.subject !== m.subject) return false;
+      const named = [e.to, e.cc, e.bcc].filter(Boolean).join(', ').toLowerCase();
+      return named ? people.every((a) => named.includes(a.toLowerCase())) : Boolean(e.body.trim()) && m.body.includes(e.body.trim()) && !m.cc?.length && !m.bcc?.length;
+    });
+    if (i >= 0) { shown.splice(i, 1); continue; }
+    const list = (who) => (who ?? []).join(', ');
+    out.push({ step: null, stepText: 'シナリオの間にシステムが送ったメール', kind: 'mail', to: list(m.to), ...(m.cc?.length ? { cc: list(m.cc) } : {}), ...(m.bcc?.length ? { bcc: list(m.bcc) } : {}), subject: m.subject, body: m.body, auto: true });
+  }
+  return out;
+}
+
 const OUT = env.SPEC_RELAY_BDD_OUT;
 const clip = (text, size) => (text.length > size ? `${text.slice(0, size)}…` : text);
 
 export const test = base.extend({
+  // A test copy on this machine often has a development certificate the browser
+  // does not know (IIS Express, ASP.NET Core); a system on another host must
+  // have a valid one.
+  ignoreHTTPSErrors: async ({ ignoreHTTPSErrors }, use) => { await use(ignoreHTTPSErrors || localHttps); },
   // Evidence of what the scenario showed, for the review page.
   evidence: async ({ $bddContext }, use) => {
     const items = [];
@@ -285,33 +335,49 @@ export const test = base.extend({
         keep({ kind: 'shot', caption: String(caption), file: await capture(page) });
       },
       table(title, columns, rows) { keep({ kind: 'table', title: String(title), columns: columns.map(String), rows: rows.map((r) => r.map((c) => String(c ?? ''))) }); },
-      mail({ to = '', subject = '', body = '' }) { keep({ kind: 'mail', to: String(to), subject: String(subject), body: String(body) }); },
+      mail({ to = '', cc = '', bcc = '', subject = '', body = '' }) { keep({ kind: 'mail', to: String(to), ...(String(cc) ? { cc: String(cc) } : {}), ...(String(bcc) ? { bcc: String(bcc) } : {}), subject: String(subject), body: String(body) }); },
       text(title, text) { keep({ kind: 'text', title: String(title), text: String(text) }); },
     };
     await use(api);
   },
-  // The screens and requests of a scenario that used a browser, and its last
-  // screen (shown on the review page when the steps showed none).
+  // The screens and requests of a scenario that used a browser, in every window
+  // it opened: old business systems do much of their work in pop-ups.
+  context: async ({ context, evidence }, use) => {
+    const { trail } = evidence;
+    trail.writes = new Map();
+    // From the context, not the page: the first request of a pop-up comes before its page does.
+    context.on('request', (request) => recordRequest(trail, request, evidence.stepOf().step));
+    // Every screen the main frame of a window shows, single-page routes
+    // (pushState) included, in order; its title once the page has one.
+    const titles = [];
+    const ends = [];
+    context.on('page', (page) => {
+      let last = null;
+      const readTitle = (visit) => { titles.push(page.title().then((t) => { if (t && !visit.title) visit.title = t; }, () => {})); };
+      const arrived = () => {
+        const where = systemPath(page.url());
+        if (where === null) return;
+        const visit = { step: evidence.stepOf().step, ...where, title: '' };
+        keepIn(trail.visits, visit, (a, b) => a.path === b.path && a.query === b.query && a.step === b.step);
+        last = trail.visits[trail.visits.length - 1];
+        readTitle(last);
+      };
+      page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) arrived(); });
+      page.on('domcontentloaded', () => { if (last && !last.title) readTitle(last); });
+      ends.push(() => { if (last && !last.title && !page.isClosed()) readTitle(last); });
+      // A pop-up may have arrived at its first address already.
+      arrived();
+    });
+    trail.settle = async () => { for (const end of ends) end(); await Promise.all(titles); };
+    await use(context);
+    await trail.settle();
+  },
+  // Its last screen (shown on the review page when the steps showed none).
   page: async ({ page, evidence }, use) => {
     const { trail } = evidence;
-    // Every screen the main frame shows, single-page routes (pushState) included,
-    // in order; its title once the page has one.
-    const titles = [];
-    const readTitle = (visit) => { titles.push(page.title().then((t) => { if (t && !visit.title) visit.title = t; }, () => {})); };
-    page.on('framenavigated', (frame) => {
-      if (frame !== page.mainFrame()) return;
-      const where = systemPath(frame.url());
-      if (where === null) return;
-      const visit = { step: evidence.stepOf().step, ...where, title: '' };
-      keepIn(trail.visits, visit, (a, b) => a.path === b.path && a.query === b.query && a.step === b.step);
-      readTitle(trail.visits[trail.visits.length - 1]);
-    });
-    page.on('domcontentloaded', () => { const visit = trail.visits[trail.visits.length - 1]; if (visit && !visit.title) readTitle(visit); });
-    trail.writes = new Map();
-    page.on('request', request => recordRequest(trail, request, evidence.stepOf().step));
     await use(page);
-    if (!page.isClosed()) { const visit = trail.visits[trail.visits.length - 1]; if (visit && !visit.title) readTitle(visit); }
-    await Promise.all(titles);
+    // Before the page closes: a title is read from the open page.
+    await trail.settle?.();
     if (!OUT || page.isClosed() || page.url() === 'about:blank') return;
     try {
       trail.last = await evidence.capture(page);
@@ -376,11 +442,7 @@ export const test = base.extend({
         const seen = await ask('/end');
         outsideSeen = seen;
         // A mail is evidence the business reads, also when no step showed it.
-        for (const mails of Object.values(seen.mails)) {
-          for (const m of mails) {
-            if (!evidence.items.some((e) => e.kind === 'mail' && e.subject === m.subject)) evidence.items.push({ step: null, stepText: 'シナリオの間にシステムが送ったメール', kind: 'mail', to: m.to.join(', '), subject: m.subject, body: m.body, auto: true });
-          }
-        }
+        evidence.items.push(...unshownMails(evidence.items, Object.values(seen.mails).flat()));
       } catch (error) { outsideSeen = { error: error.message }; }
     }
     if (snapshot) {

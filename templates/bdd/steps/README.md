@@ -19,7 +19,9 @@ When('注文確認へ進む', async ({ page }) => {
   its calls, and `bdd.mjs gaps` lists a ならば step that made none. A step
   that checks nothing proves nothing.
 - What differs between the two systems goes in `adapters/`, never in an `if`
-  on the side.
+  on the side: what one feature needs in its own `adapters/old/<ID>.mjs` (and
+  `adapters/new/<ID>.mjs`), what every feature needs in `adapters/old.mjs`.
+  Steps call both as `adapter.<name>(...)`.
 - What the system sends to an outside system (tests/bdd/stubs.json) is
   checked with `outside.calls('<name>')` and `outside.mails('<name>')` of
   `../support.mjs`; `outside.reply('<name>', { method, path, status, json })`

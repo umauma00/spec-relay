@@ -20,12 +20,15 @@ read the code and write the files.
   next ready task as soon as one returns.
 - **One writer per file.** Give every task the exact paths it may write, and
   never give two running tasks the same path. Scenario tasks of different
-  features write different folders and their own step files
-  (`tests/bdd/steps/<ID>.mjs`). Shared files (`tests/bdd/steps/common.mjs`,
-  `tests/bdd/adapters/old.mjs`, and for implementers `adapters/new.mjs` and
-  `paths.json`) are given to one task at a time. A task that needs a function
-  or a shared step in a file another task holds lists it in its report (name,
-  arguments, what it does), and a follow-up task adds it.
+  features write different folders, their own step files
+  (`tests/bdd/steps/<ID>.mjs`) and their own adapter files
+  (`tests/bdd/adapters/old/<ID>.mjs`, for implementers `adapters/new/<ID>.mjs`).
+  Shared files (`tests/bdd/steps/common.mjs`, `tests/bdd/adapters/old.mjs`,
+  and for implementers `adapters/new.mjs` and `paths.json`) are given to one
+  task at a time. The first feature settles the shared steps and the shared
+  old adapter, alone; once a review page exists, a later feature writes what
+  it needs in its own files, even a step or a function another feature has
+  too, and never asks for a change to a shared one.
 - **Run after the wave.** Run `bdd.mjs` only when no task is writing a
   feature file or a shared file: a half-written feature file stops every run.
 - **What every task names.** The settings (`migration/kit.json`), the survey

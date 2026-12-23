@@ -125,8 +125,11 @@ export function evaluateFeature(input) {
     }
   }
   for (const f of findings) if (!f.resolved) add('missing-unresolved', `${id}: 書かれていない動き（${f.findingId}）${f.reviewer}: ${f.missing}`, 'resolve missing');
-  if (oldIssue) add('old-execution', oldIssue, oldAction);
-  if (oldRun && oldRun.lock !== lock.hash) add('old-tests-changed', `${id}: tests/bdd/ changed after the last run on the old system (${lockChanges(oldRun.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`, oldAction);
+  // Nothing of the feature runs on the old system (the person said it cannot,
+  // or every scenario is new): a run from before says nothing about it.
+  const onOld = scenarios.some(s => !excludedOn(s, 'old'));
+  if (onOld && oldIssue) add('old-execution', oldIssue, oldAction);
+  if (onOld && oldRun && oldRun.lock !== lock.hash) add('old-tests-changed', `${id}: tests/bdd/ changed after the last run on the old system (${lockChanges(oldRun.lockFiles, lock.files).slice(0, 8).join(', ')}); run them on the old system again first`, oldAction);
   for (const s of scenarios) {
     if (excludedOn(s, 'old')) continue;
     const r = oldRun?.scenarios?.[s.id];

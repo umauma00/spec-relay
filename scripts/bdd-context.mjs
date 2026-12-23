@@ -1,7 +1,7 @@
 // @ts-check
 // Keep the walk order: it determines both the serialized lock and the order
 // in which problems are shown.
-/** @typedef {{rel:string, hash?:string, problem?:string, owner:string|null}} FileEntry */
+/** @typedef {{rel:string, hash?:string, open?:string, problem?:string, owner:string|null}} FileEntry */
 
 /** @param {FileEntry[]} entries */
 export function indexTests(entries) {
