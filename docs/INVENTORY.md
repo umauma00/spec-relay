@@ -198,7 +198,7 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 ```
 
 - 版は `1`。規則 ID と候補 ID は全機能で、例の ID は機能内で重複させません。同じシナリオの同じ例を複数の規則で参照できます。候補の消滅・変更・重複や未知の候補 ID は `stale` です。再解析後に人が根拠を読み直します。
-- どの判断にも空でない `reason` と1件以上の候補が必要です。`test` のみ `cases` が必要で、1例以上を指定します。`exclude` は判断者 `decidedBy` も必須で、判断の対象版は候補 ID に結び付きます。`manual`・`change`・`investigate` は未解決として残ります。未知の判断・シナリオ・項目（`verified` など）は設定エラーです。
+- どの判断にも空でない `reason` と1件以上の候補が必要です。`test` のみ `cases` が必要で、1例以上を指定します。`exclude` は判断者 `decidedBy` も必須で、判断の対象版は候補 ID に結び付きます。`manual`・`change`・`investigate` は未解決として残り、`required` では仕上げが止まります。`@手動`・`@変更` のシナリオで扱うと人が決めた候補は、最後に `decidedBy` と理由（そのシナリオの ID）を付けて `exclude` に変えます。未知の判断・シナリオ・項目（`verified` など）は設定エラーです。
 - テンプレートでは `inputs` に入力列と値を文字列で指定します。通常シナリオでは省略します。期待文言・金額・回数は Gherkin の「ならば」と「例」だけに書きます。「ならば」だけで参照する結果列は `inputs` に指定できません（期待値で例を選ぶことになるため、設定エラーです）。同じ規則の中で同じ具体例を複数の必須例に数えることもできません（`duplicate-example`）。例の列をどのステップも参照していない場合は、結果ステップが置き換わったものとして `missing-outcome` になります。結果列を明示したい場合は任意の `outcomeColumns`（列名のみ。「ならば」での参照と非空を検証します）が使えます。
 - 任意の `observations` には観測先を指定します。`write:` は書き込みメソッド（`POST`・`PUT` など）だけが対象で、`GET`・`HEAD`・`OPTIONS` は設定エラーです。パスは記録側と同じくパーセントエンコードとクエリの並びを正規化して照合するので、日本語パスもそのまま書けます。`state:cart` は実行後の `stateAfter.tables.cart`、`http:warehouse` と `mail:mail` は受け口別の `outside.calls` と `outside.mails`、`write:POST /complete.php` はブラウザーの `writeCounts` から数えます。HTTP は受け口全体の件数です。送信先パス・本文・金額はステップで検査します。同じテスト版の `stubs.json` に受け口があり、取得に成功した場合だけ空配列や取得済み一覧内のキー省略を0件と数えます。未取得は `not-observed`、取得失敗・不正な JSON 本文・全件集計のない記録打ち切りなどは `incomplete` です。
 

@@ -22,7 +22,8 @@ flowchart LR
 | `tests/bdd/stubs.json`・`tests/bdd/stubs/<名前>/` | 外部のシステムの一覧と、その応答（下の「外部のシステム」） | 移行先の設計のあと、解析する AI |
 | `tests/bdd/support.mjs`・`sendmail.cjs`・`playwright.config.mjs`・`package*.json` | キットのテンプレート。変えない | キット |
 | `migration/runs/old/<機能 ID>.json`・`migration/runs/new/…` | 実行の結果と証拠（画面写真・行・メール） | `bdd.mjs run` |
-| `migration/review/<機能 ID>/` | レビューの HTML、取り込んだ回答（`answers/`）、指摘の処置（`resolutions.json`）、合意（`agreed.json`） | `bdd.mjs review`・`import`・`resolution import`・`agree` |
+| `migration/review/<機能 ID>/` | レビューの HTML、取り込んだ回答（`answers/`）、指摘・差・手動確認・例外の判断履歴（`resolutions.json`）、合意（`agreed.json`） | `bdd.mjs review`・`import`・`resolution import`・`decision import`・`agree` |
+| `migration/runs/finish.json`・`acceptance.json` | 自動検査と最終受入 | `bdd.mjs finish`・`accept` |
 
 `tests/bdd/` のうち `adapters/new.mjs` と `paths.json` 以外は、**レビューに出したら固定**です。固定は機能ごとです。機能だけのステップ（`steps/<機能 ID>.mjs` か `steps/<機能 ID>/` の中）は、その機能だけに効きます。ほかのファイル（共通のステップ、`adapters/old.mjs` など）は全機能に効くので、変えるとすべての機能で次のことが起きます。
 
@@ -31,7 +32,7 @@ flowchart LR
 - `adapters/new.mjs` と `paths.json` は新しいシステムに合わせて書くので固定しません。追加・変更・削除のどれでも新側の実行と完了だけを無効にします。業務合意と元の実行結果は残ります。`check` が毎回名前を出すので、完了にする前に人が読みます（ここで答えを作れば、ステップは通ってしまいます）。
 - ステップ（`steps/`）が `side` や `SPEC_RELAY_SIDE` で新旧を分けていると、`run` が止まります。`tests/bdd/` の中のリンク（ジャンクション）も、指す先を固定できないので止まります。
 
-キットが書く記録（`migration/approvals.json`、実行の記録と画面写真、取り込んだ回答、指摘の処置、合意、レビューページの記録、`migration/runs/finish.json`）には封印（中身のハッシュ、`sealed`）が付きます。後から書き換えられた記録は、`status`・`check`・`finish` が名前を出して止まり、それを根拠にするコマンド（`agree`・`run new`・`review`・`compare`）も止まります。封印のない記録（封印が付く前の版が書いたもの）はそのまま受け付け、`status` が名前を挙げます。限界は [SAFEGUARDS.md](SAFEGUARDS.md)「限界」にあります。
+キットが書く記録（`migration/approvals.json`、実行の記録と画面写真、取り込んだ回答、指摘の処置、合意、レビューページの記録、`migration/runs/finish.json`）には封印（中身のハッシュ、`sealed`）が付きます。後から書き換えられた記録は、`status`・`check`・`finish` が名前を出して止まり、それを根拠にするコマンド（`agree`・`run new`・`review`・`compare`）も止まります。判断履歴と最終受入は封印必須です。その他の封印のない記録（封印が付く前の版が書いたもの）はそのまま受け付け、`status` が名前を挙げます。限界は [SAFEGUARDS.md](SAFEGUARDS.md)「限界」にあります。
 
 ## シナリオの書き方
 
@@ -212,7 +213,7 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 - 自動実行の対象がない機能にも同じ実行 ID で `not-required` を記録します。`@手動` の確認は引き続き人が行います。
 - `run new` は、合意が現在も有効で、元のシステムで必要な例が現行のテストで通っている場合だけ進めます。追加の異論・未処理の指摘・テストの変更でも止まります。
 - `gaps` は、plan.md のその機能の「入口」のうち、元のシステムでどのシナリオも通らなかったもの（ブラウザーが送ったリクエストのパスとメソッドで判定）と、`expect` を1回も呼ばなかった「ならば」のステップを挙げます。入口には `/orders/*`（1階層）、`/admin/**`（何階層でも）、`/orders/{id}`・`/orders/:id`・`/orders/<id>`（1階層）、`/order.do?action=confirm`（そのクエリを含むリクエストだけ）、`POST /orders`（そのメソッドだけ）が書けます。パスでない入口（バッチ、メール受信など）は `?` として挙げ、人が確かめます。`review` も同じものを知らせます。
-- `compare` と `check` は、新旧とも通ったシナリオについて、ステップが確かめていない所の違い（通った画面、書き込みの回数、データの変化と実行後の件数、外部への送信）を挙げます。読み取り（GET・HEAD・OPTIONS）は比べません（新しいシステムがシングルページアプリになると、API の読み取りが必ず増えるため）。わざとの違いかどうかは人が決めます。機能の完了は止めませんが、`finish` は違いが残っていると止まり、人が認めたときだけ `--accept-differences` で完了にできます。`compare` のページは、最後の画面を新旧並べ、違う画素を赤で示します（ブラウザーの中で計算します）。
+- `compare` と `check` は、新旧とも通ったシナリオについて、ステップが確かめていない所の違い（通った画面、書き込みの回数、データの変化と実行後の件数、外部への送信）を挙げます。読み取り（GET・HEAD・OPTIONS）は比べません（新しいシステムがシングルページアプリになると、API の読み取りが必ず増えるため）。わざとの違いかどうかは人が決めます。機能の自動検査は止めませんが、`finish` は未承認の差が残っていると止まります。`compare` のページは、最後の画面を新旧並べ、違う画素を赤で示します（ブラウザーの中で計算します）。
 
 ### 入口の担当と結果の検査
 
@@ -337,9 +338,58 @@ node <kit>/scripts/bdd.mjs reopen ORD            # 人が決めたときだけ�
 
 全機能が完了したら、全機能を新しいシステムで**1回の実行で**動かし（`run new` に `--feature` を付けない）、`finish` を実行します。後から作った機能が前の機能を壊していないことを確かめるためです。
 
-`finish` は、調査と設計の承認、全機能の合意と新しいシステムでの通過、1回の実行であること、`gaps` が挙げるものがないこと、ステップが見ない所の新旧の違い（`compare`）がないこと、元に DDL があれば新しいスキーマの名前（`--new`）を確かめ、`migration/finish.md` に完了報告を書きます。違いが残っているときは、人が `compare` のページで1つずつ意図したものかを決め、意図しないものを直します。残りを人が認めたら `finish --accept-differences` を実行します。認めた違いは報告と `migration/runs/finish.json` に残ります。
+`finish` は、調査と設計の承認、全機能の合意と新しいシステムでの通過、1回の実行であること、`gaps` が挙げるものがないこと、ステップが見ない所の新旧の違い（`compare`）に未承認がないこと、元に DDL があれば新しいスキーマの名前（`--new`）を確かめ、`migration/finish.md` に完了報告を書きます。違いが残っているときは、人が `compare` のページで1つずつ意図したものかを決め、意図しないものを直します。人が認めた差だけを個別に記録します。
 
 報告には、機能ごとの結果、人が確かめる `@手動`、元で確かめられなかった `@元で未確認`、意図して変えた `@変更`、外部の応答を推定した `@推定`、外部のシステムの段階、残っている新旧の違い、plan.md の「決めたこと」が入ります。
+
+### 差とタグ別の判断を記録する
+
+```sh
+node <kit>/scripts/bdd.mjs run new --base http://localhost:8080 --build-id sample-build-27
+node <kit>/scripts/bdd.mjs decision list PRINT --json
+node <kit>/scripts/bdd.mjs decision import 判断.json --build-id sample-build-27
+node <kit>/scripts/bdd.mjs finish --build-id sample-build-27 --new db/migration
+node <kit>/scripts/bdd.mjs accept --reviewer 受入担当A --reason "申請票27を確認" --build-id sample-build-27 --new db/migration
+```
+
+`decision list ID [--json]` で履歴、現在の差の ID と承認状況、不足記録を確認します。`decision import FILE [--build-id ID]` は次のような単一の判断か、`{"feature":"PRINT","decisions":[...]}` を取り込みます。`schemaVersion` は省略または 1 です。従来の `resolution import` と同じ封印付きの `migration/review/<ID>/resolutions.json` に追記します。同じ対象の判断を変えるときは新しい日時を指定します。
+
+```json
+{"schemaVersion":1,"kind":"manual-observation","feature":"PRINT","scenario":"PRINT-001","action":"review","result":"passed","buildId":"sample-build-27","evidenceRef":"acceptance/PRINT-001/print-check-27.pdf","reviewer":"受入担当A","reason":"印刷した帳票の合計、改ページ、承認欄を確認した","at":"2026-12-18T15:00:00+09:00"}
+```
+
+各判断には `kind`、`action`、担当者 `reviewer`、理由 `reason`、タイムゾーン付きの日時 `at` が必要です。`action` は手動確認が `review`、その他は `approve` です。タグの判断には対象の `scenario` も指定します。
+
+| タグ | 元／新 | 必須の kind | 追加項目と確認内容 |
+|---|---|---|---|
+| 通常 | 自動／自動 | 差があれば `difference-approval` | 同じ版で比較し、意図した差の `differenceId` を指定 |
+| `@変更` | 対象外／自動 | `difference-approval` | `oldExpectation`、`newExpectation`、変更理由。変えない保存・連携は通常の別シナリオで検証 |
+| `@手動` | 手動／手動 | `manual-observation` | `result`（`passed` または `failed`）、`buildId`、`evidenceRef`。手順 `procedure`、旧側を実行できない理由 `oldUnavailableReason` は任意 |
+| `@元で未確認` | 実行不可／自動 | `unverified-approval` | 実行できない理由 `unavailableReason`、コード等の根拠 `basis`、残る不確実性への判断 |
+| `@推定` | 自動／自動 | `estimate-approval` | 推定した外部応答の範囲 `scope` と理由。実連携確認が必要なら別の確認票を作り、任意の `followUp` に記載 |
+
+`@変更` の `difference-approval` は `scenario`、比較で見つかった差の `difference-approval` は一覧からコピーした `differenceId` を使います。両方の指定はできません。未比較の例は再実行してください。差の ID は機能・シナリオ・例・差の種類・対象・新旧の値のハッシュから計算します。同じ差でテスト版と新側専用ファイルが一致すれば、一括再実行で実行 ID やビルド ID が変わっても承認は有効です。新しい差や値の変更は改めて確認してください。
+
+`@手動` の `manual-observation`、`@元で未確認` の `unverified-approval`、`@推定` の `estimate-approval` と `@変更` の承認はシナリオ・テスト・新側専用ファイルの版に結び付きます。各タグの最新の判断を使います。
+
+- ビルドは各コマンドの `--build-id`、次に機能の新側実行記録の `buildId` を使います。手動確認は判明したビルドと一致するときだけ取り込めます。実行記録がない手動のみの機能では取込・仕上げ・受入のそれぞれに明示してください。手動のみなら「自動実行対象なし」と表示します。
+- `evidenceRef` はリポジトリ内の実在する通常ファイルへの相対パスです。絶対パス、ドライブ、UNC、リンク、`..`、Windows 予約語、末尾のドットや空白は使えません。取込時の SHA-256 と再照合し、変更・消失やビルドの変更・未確認は再確認待ちです。
+- 氏名の自由入力では本人認証はできません。レビュー済み PR や既存の申請記録に結び付けて承認者を確認してください。
+
+### 自動検査と最終受入
+
+| 状況 | finish の終了コードと表示 | accept |
+|---|---|---|
+| 未比較・未承認差・合意失効など | 1 要修正 | 不可 |
+| 最新の有効な手動確認が不合格 | 1 手動確認で不一致・要修正 | 不可 |
+| 手動確認・タグ別の判断が未提出または失効 | 0 自動検査完了・手動確認待ち | 不可 |
+| 必要な記録がすべて有効 | 0 最終受入待ち | 可 |
+| 受入後、対象の版が同じ | 0 受入済み | 記録済み |
+| 受入後に対象の版や証拠が変化 | 現状で再判定、受入の再確認が必要 | 現行の証拠を確認して再受入 |
+
+人が報告を確認して決めたら `accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...]` で再検査し、最終判断を `migration/runs/acceptance.json` に封印します。日時の省略時は現在時刻です。元に DDL がある場合は `finish` と `accept` の両方に `--new` が必要です。`status --json` と `migration/runs/finish.json` の `automaticDone` は自動検査、`manualPending` は不足・失効・不合格の内訳です。最終受入が必要な処理は `accepted` を明示的に確認してください。
+
+**移行時の注意**　`finish --accept-differences` は案内のみで、一括承認できません。旧形式の表示行は `legacyAcceptedDifferences` に履歴として保持し、自動変換しません。`decision list` で現行の差を確認し、1件ずつ `decision import` で承認してください。新しい `acceptedDifferences` は機能 ID ごとの承認済み differenceId 配列です。
 
 ## レビューの HTML
 

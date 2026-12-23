@@ -60,7 +60,7 @@ const NEXT_JA = Object.assign(Object.create(null), {
   'check records': '記録の問題を確認する',
   'rerun old': '元のシステムで再実行する',
   'rerun new': '新しいシステムで再実行する',
-  done: '完了',
+  done: '自動検査完了',
   'write the scenarios': 'シナリオを書く',
   agree: '合意を記録する',
   'answer the review (change scenarios, or ask again)': 'レビューの回答に対応する',
@@ -85,7 +85,8 @@ const REASON_JA = new Map(Object.entries({
 }));
 const rowNext = row => REASON_JA.get(row.reasons?.[0]?.code) ?? NEXT_JA[row.next] ?? row.next;
 // What `status` says comes next, in the person's words.
-function nextJa(next, rows, reason) {
+function nextJa(next, rows, reason, acceptance) {
+  if (acceptance && /^finish(ed)?:/.test(next)) return acceptance.label;
   if (reason) {
     const row = rows.find(r => r.id === reason.feature);
     if (row) return `機能 ${row.id}（${row.name}）：${rowNext(row)}`;
@@ -96,8 +97,6 @@ function nextJa(next, rows, reason) {
   if (next.startsWith('survey: changed')) return '調査：承認の後に変わったので、変わった所を読んで承認し直してもらう';
   if (next.startsWith('target design: fill')) return '移行先の設計：design.md を書き（元の動きはそのまま、人が決めることは設計の質問でまとめて聞く）、承認してもらう';
   if (next.startsWith('target design:')) return '移行先の設計：承認の後に変わったので、読んで承認し直してもらう';
-  if (next.startsWith('finished:')) return '完了（migration/finish.md）';
-  if (next.startsWith('finish:')) return '仕上げ：全機能を新しいシステムで一度に実行し、bdd.mjs finish';
   const row = rows.find((r) => r.id === next);
   return row ? `機能 ${row.id}（${row.name}）：${row.done ? '完了' : rowNext(row)}` : next;
 }
@@ -147,9 +146,10 @@ function computeState(root) {
     })),
     oldSystem: st?.oldSystem ?? 'unknown',
     steps: st ? Object.fromEntries(Object.entries(st.steps).map(([k, v]) => [k, { approved: v.approved, changed: v.changed.length > 0 }])) : {},
-    rows: (st?.rows ?? []).map(({ id, name, order, written, old, answered, agreed, new: nw, done, next, reasons }) => ({ reasons, id, name, order, written, old: old ?? '-', answered: answered ?? '-', agreed: agreed ?? 'no', new: nw ?? '-', done, next })),
+    rows: (st?.rows ?? []).map(({ id, name, order, written, old, answered, agreed, new: nw, done, next, reasons, manualPending, unapprovedDifferences, noAutomatic }) => ({ reasons, manualPending, unapprovedDifferences, noAutomatic, id, name, order, written, old: old ?? '-', answered: answered ?? '-', agreed: agreed ?? 'no', new: nw ?? '-', done, next })),
+    buildId: st?.buildId, acceptance: st?.acceptance, manualPending: st?.manualPending, accepted: st?.accepted, automaticDone: st?.automaticDone,
     next: st?.next ?? null, nextReason: st?.nextReason,
-    problems: allProblems.slice(0, 20),
+    problems: [...new Set([...allProblems, ...(st?.finishProblems ?? [])])].slice(0, 20),
     questionProblems: running.problems.slice(0, 20),
   };
   return { ...data, version: crypto.createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 16) };
@@ -289,8 +289,8 @@ ${open ? `<div class="bar"><button id="send" data-label="答えをチャット�
 
 function progressHtml(data) {
   const step = (k) => { const s = data.steps[k]; return `<tr><th>${STEP_JA[k]}</th><td>${!s?.approved ? '<span class="warn">未承認</span>' : s.changed ? '<span class="warn">承認の後に変わった</span>' : '<span class="ok">承認済み</span>'}</td></tr>`; };
-  const rows = data.rows.map((r) => `<tr><td>${esc(r.order ?? '')}</td><td><code>${esc(r.id)}</code></td><td>${esc(r.name)}</td><td>${r.written ? esc(r.old) : '-'}</td><td>${r.written ? esc(r.answered) : '-'}</td><td>${r.agreed === 'yes' ? '<span class="ok">済み</span>' : r.agreed === 'seal broken' ? '<span class="warn">封印不一致</span>' : r.agreed === 'changed since' ? '<span class="warn">合意保留</span>' : '-'}</td><td>${esc(r.new === 'stale' ? '要再実行' : r.new)}</td><td>${r.done ? '<span class="ok">完了</span>' : esc(rowNext(r))}</td></tr>`).join('');
-  return `<table><tbody><tr><th>元のシステム</th><td>${esc(OLD_JA[data.oldSystem] ?? data.oldSystem)}</td></tr>${step('survey')}${step('design')}<tr><th>次にすること</th><td>${esc(nextJa(data.next, data.rows, data.nextReason))}</td></tr></tbody></table>
+  const rows = data.rows.map((r) => `<tr><td>${esc(r.order ?? '')}</td><td><code>${esc(r.id)}</code></td><td>${esc(r.name)}</td><td>${r.written ? esc(r.old) : '-'}</td><td>${r.written ? esc(r.answered) : '-'}</td><td>${r.agreed === 'yes' ? '<span class="ok">済み</span>' : r.agreed === 'seal broken' ? '<span class="warn">封印不一致</span>' : r.agreed === 'changed since' ? '<span class="warn">合意保留</span>' : '-'}</td><td>${esc(r.new === 'stale' ? '要再実行' : r.new)}</td><td>${esc(rowNext(r))}</td></tr>`).join('');
+  return `<table><tbody><tr><th>元のシステム</th><td>${esc(OLD_JA[data.oldSystem] ?? data.oldSystem)}</td></tr>${step('survey')}${step('design')}<tr><th>受入</th><td>${esc(data.acceptance?.label ?? '-')}</td></tr><tr><th>次にすること</th><td>${esc(nextJa(data.next, data.rows, data.nextReason, data.acceptance))}</td></tr></tbody></table>
 <h2>機能</h2>${data.rows.length ? `<table><thead><tr><th>順番</th><th>ID</th><th>機能</th><th>元で通った</th><th>回答</th><th>合意</th><th>新で通った</th><th>状態・次</th></tr></thead><tbody>${rows}</tbody></table>` : '<p class="lead">migration/plan.md にまだ機能がありません。</p>'}
 ${data.problems.length ? `<h2>問題</h2><ul>${data.problems.map((p) => `<li>${inline(p)}</li>`).join('')}</ul>` : ''}`;
 }

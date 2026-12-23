@@ -61,7 +61,7 @@ export const writesQuestions = (command) => QUESTION_WRITES.some((pattern) => pa
 // The bdd.mjs commands that record the person's decisions.
 // Options may come before the command (bdd.mjs --root . approve survey).
 const OPTION = String.raw`--[\w-]+(?:=\S+|\s+(?!--)(?:"[^"]*"|'[^']*'|\S+))?`;
-const DECISION = new RegExp(String.raw`bdd\.mjs["']?(?:\s+${OPTION})*\s+["']?(?:approve|import|resolution|agree|reopen)\b`, 'i');
+const DECISION = new RegExp(String.raw`bdd\.mjs["']?(?:\s+${OPTION})*\s+["']?(?:approve|import|resolution|decision|accept|agree|reopen)\b`, 'i');
 export const recordsDecision = (command) => DECISION.test(command);
 
 export const enforced = (root) => hooksOn(readConfig(root));
@@ -183,7 +183,7 @@ export function decide(payload, { pluginRoot = process.env.PLUGIN_ROOT || proces
         return 'analysis settings, decisions and manifest are written only by the person and bdd.mjs inventory scan; run the script instead';
       }
       if (subagent && writesQuestions(command)) return 'only the orchestrator writes migration/questions.json and migration/questions.md';
-      if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, resolution, agree and reopen: they record the person\'s decisions';
+      if (subagent && recordsDecision(command)) return 'only the orchestrator runs bdd.mjs approve, import, resolution, decision, accept, agree and reopen: they record the person\'s decisions';
     }
     return null;
   }

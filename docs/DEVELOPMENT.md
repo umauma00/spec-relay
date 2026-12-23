@@ -15,13 +15,13 @@ skills/spec-relay/references/   工程ごとの手順（0〜7、質問、並行�
 scripts/setup.mjs               導入スクリプト（migration/kit.json、ひな形、tests/bdd、npm ci）
 scripts/config.mjs              設定（migration/kit.json）の読み取りと既定値、キットの版
 scripts/doctor.mjs              最初の環境チェックとサブエージェントの試運転
-scripts/bdd.mjs                 init・gaps・review・import・resolution import・agree・reopen・approve・check・compare・ddl・finish・questions migrate/sync・status と、質問・推奨・承認の判定
+scripts/bdd.mjs                 init・gaps・review・import・resolution import・decision import/list・accept・agree・reopen・approve・check・compare・ddl・finish・questions migrate/sync・status と、質問・推奨・承認の判定
 scripts/bdd-cli.mjs             bdd.mjs のコマンドライン（オプションと振り分け。直接実行したときだけ読む）
 scripts/bdd-run.mjs             run old/new（システムと外部の代わりの起動、シナリオの実行、記録）
 scripts/util.mjs                スクリプト共通の小物（posix パス、HTML エスケープ、直接実行の判定、環境変数。doctor.mjs は単体で診断するため使わない）
 scripts/bdd-model.mjs           feature ファイルの読み取り（Gherkin）、シナリオのハッシュ、テストの固定、判定用の記録の読み取り
 scripts/bdd-state.mjs           evaluateFeature による回答・合意・実行結果の判定
-scripts/bdd-decisions.mjs       指摘の識別と判断記録の検査・履歴管理
+scripts/bdd-decisions.mjs       指摘の識別、判断の種類別の検査・履歴管理と現行版への照合
 scripts/questions.mjs           進行中の質問（migration/questions.json）の検証・読み込み・questions.md の生成と同期
 scripts/bdd-review.mjs          業務レビュー用の単一 HTML（scripts/bdd-review/ の CSS と JS を埋め込む）
 scripts/bdd-trail.mjs           実行の記録から、画面の流れ図、gaps（通らない入口・確かめない「ならば」）、新旧の違いを出す
@@ -40,9 +40,9 @@ tests/                          node:test のテスト。tests/fixtures/bdd-shop
 docs/                           利用者向けの説明
 ```
 
-機能・指摘・判断の ID をファイル名に使うときは `safeName()` を通し、Windows 予約語を拒否して小文字で一意性を確認します。現状は機能ごとの `resolutions.json` に `kind: missing-resolution` を記録し、指摘 ID はファイル名に使いません。
+機能・指摘・判断の ID をファイル名に使うときは `safeName()` を通し、Windows 予約語を拒否して小文字で一意性を確認します。判断は機能ごとの `resolutions.json` に `kind` 付きで記録し、指摘 ID や差の ID はファイル名に使いません。
 
-PR09 では同じ判断履歴に `kind` を追加する想定です。タグごとの必須記録案は `@変更` が `difference-approval`、`@手動` が `manual-observation`、`@元で未確認` が `unverified-approval`、`@推定` が `estimate-approval` です。今回の完了条件には含めません。
+同じ判断履歴に差の `difference-approval` とタグ別の判断を追記します。タグごとの必須記録は `@変更` が `difference-approval`、`@手動` が `manual-observation`、`@元で未確認` が `unverified-approval`、`@推定` が `estimate-approval` です。`evaluateProject` で自動検査・判断の不足・最終受入を判定し、仕上げ・受入・status・Canvas が共有します。最終受入は `migration/runs/acceptance.json` に封印します。
 
 キットのスクリプトは Node.js の標準モジュールだけを使います。Gherkin の解析器（`@cucumber/gherkin`）は、移行するリポジトリの `tests/bdd/node_modules` から読みます。
 

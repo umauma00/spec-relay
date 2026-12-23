@@ -7,7 +7,7 @@ import { comparisonText, differenceLines, issueText, noticeText } from './bdd-tr
 import { BDD_DIR, FEATURES_DIR, readFeatures } from './bdd-model.mjs';
 import { posix } from './util.mjs';
 import {
-  FINISH_REPORT, QUESTIONS, agree, approve, check, ddl, finish, gaps, inventoryCheck, importAnswers, importResolutions, init,
+  FINISH_REPORT, QUESTIONS, accept, listDecisions, differenceText, requirementText, agree, approve, check, ddl, finish, gaps, inventoryCheck, importAnswers, importResolutions, init,
   migrateQuestions, parseArgs, reopen, run, status,
 } from './bdd.mjs';
 import { QUESTIONS_JSON, syncQuestionsMarkdown } from './questions.mjs';
@@ -81,10 +81,20 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  if (command === 'resolution') {
-    if (rest.length !== 2 || rest[0] !== 'import') { say(['resolution import FILE']); return 2; }
-    const r = importResolutions(root, rest[1]);
+  if (command === 'decision' && rest[0] === 'list' && rest.length === 2) {
+    const r = listDecisions(root, rest[1], opts);
+    if (opts.json) console.log(JSON.stringify(r, null, 2));
+    else {
+      if (r.problems.length) say(r.problems);
+      if (r.decisions) console.log(['判断履歴', ...r.decisions.map(d => JSON.stringify(d)), '現在の差', ...r.differences.map(differenceText), 'タグ別の判断', ...r.requirements.map(requirementText)].join('\n'));
+    }
+    return r.code;
+  }
+  if (command === 'resolution' || command === 'decision') {
+    if (rest.length !== 2 || rest[0] !== 'import') { say([command === 'resolution' ? 'resolution import FILE' : 'decision import FILE [--build-id ID] | decision list ID [--json]']); return 2; }
+    const r = importResolutions(root, rest[1], opts);
     if (r.problems.length) say(r.problems);
+    else console.log(`${r.feature}: 判断を ${r.added}件記録しました${r.added ? '' : '（同じ内容が記録済み）'}`);
     return r.code;
   }
   if (command === 'agree') {
@@ -99,9 +109,10 @@ export async function main(argv) {
     if (problems.length) { say(problems); return 2; }
     const f = features.find((x) => x.id === rest[0]);
     if (!f) { say([`no feature has the id ${rest[0]}`]); return 2; }
-    const r = check(root, f);
+    const r = check(root, f, undefined, opts.buildId);
     console.log(`${f.scenarios.length}シナリオ・${comparisonText(r.comparison)}`);
     for (const n of r.notices) console.log(`Note: ${n}`);
+    if (r.done && r.noAutomatic) return 0;
     if (r.done) { console.log(`${f.id}: done. Every scenario that runs passed on the new system with the tests that passed on the old one${f.scenarios.some((s) => s.tags.includes('@手動')) ? '; the @手動 ones above are for a person to check' : ''}.`); return 0; }
     say([`${f.id} is not done:`, ...r.problems.map((p) => `  ${p}`)]);
     return 1;
@@ -141,15 +152,22 @@ export async function main(argv) {
     console.log('The new schema keeps every old table and column by name, and the column counts.');
     return 0;
   }
+  if (command === 'accept') {
+    if (rest.length) { say(['accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...]']); return 2; }
+    const r = accept(root, opts);
+    if (r.problems.length) say(r.problems);
+    else console.log(r.acceptance.label);
+    return r.code;
+  }
   if (command === 'finish') {
     const r = finish(root, opts);
+    console.log(r.acceptance.label);
     for (const n of r.notices) console.log(`Note: ${n}`);
     if (r.problems.length) {
       say(['Not finished yet:', ...r.problems.map((x) => `  ${x}`)]);
       console.log(`Wrote ${FINISH_REPORT} with what is left; the migration is not finished.`);
     } else {
-      console.log('Every feature passed on the new system in one run. The migration is finished.');
-      console.log(`Wrote ${FINISH_REPORT}: show it to the person (the @手動 scenarios are theirs to check).`);
+      console.log(`${FINISH_REPORT} を作成しました。人が確認してください。`);
     }
     return r.code;
   }
@@ -157,6 +175,17 @@ export async function main(argv) {
     const r = status(root);
     if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
     if (r.problems.length) say(r.problems);
+    // Every step runs status, so it lists what holds the finish only once the
+    // features are done, and never without a limit; --json has all of it.
+    console.log(`受入: ${r.acceptance.label}`);
+    const left = r.finishProblems.filter((p) => !r.problems.includes(p));
+    if (r.acceptance.code === 'working') {
+      if (r.manualPending.length) console.log(`手動確認・タグ別の判断の記録待ち ${r.manualPending.length}件（bdd.mjs decision list <ID>）`);
+    } else {
+      const lines = [...new Set([...left, ...r.manualPending.map(requirementText)])];
+      for (const line of lines.slice(0, 20)) console.log(line);
+      if (lines.length > 20) console.log(`ほか ${lines.length - 20}件（bdd.mjs status --json、機能別は bdd.mjs decision list <ID>）`);
+    }
     for (const note of r.inventory.notices) console.log(note);
     if (r.analysis) {
       const { mode, state, counts, checkedAt, problem } = r.analysis;
@@ -198,6 +227,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | finish [--new PATH] [--accept-differences] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL [--build-id ID] | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl --new PATH | decision import FILE [--build-id ID] | decision list ID [--json] | finish [--new PATH] [--build-id ID] [--accept-differences] | accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

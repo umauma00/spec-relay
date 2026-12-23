@@ -100,8 +100,9 @@ test('a cd into the repository is followed', () => {
 
 test('only the orchestrator records the person\'s decisions', () => {
   const dir = on();
-  for (const command of ['approve survey', 'import answers.json', 'resolution import file.json', 'agree ORD', 'reopen ORD']) {
+  for (const command of ['approve survey', 'import answers.json', 'resolution import file.json', 'decision import file.json', 'accept --reviewer A --reason OK', 'agree ORD', 'reopen ORD']) {
     const line = `node "C:/kit/scripts/bdd.mjs" ${command}`;
+    assert.equal(recordsDecision(line), true);
     assert.match(shell(dir, line, sub), /only the orchestrator/, command);
     assert.equal(shell(dir, line), null, command);
     assert.equal(shell(dir, line, { agentType: 'spec-relay-orchestrator' }), null, command);

@@ -14,14 +14,14 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyTree, tempDir, write } from './helpers.mjs';
 import { initInventory, scan, readMappings, analysisConfigDigest } from '../scripts/inventory/index.mjs';
-import { inventoryCheck, init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
+import { accept, importResolutions, listDecisions, inventoryCheck, init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { rowKey, summarizeRows, issueText, summarizeComparison, compareRuns, differenceLines, entryPattern, stepKinds, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
 import { baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
-import { openFiles, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
+import { recordState, openFiles, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
 import { renderReview } from '../scripts/bdd-review.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1004,7 +1004,14 @@ test('finish: every feature done in one run of the new system, the names of the 
   write(root, 'db/new.sql', 'CREATE TABLE orders (no varchar(12), total numeric(10));\nCREATE TABLE SPRING_SESSION (PRIMARY_ID char(36));\n');
   r = finish(root, { new: ['db/new.sql'] });
   assert.match(r.problems.join('\n'), /ORD: 10 difference\(s\) between the old and the new system/);
-  assert.match(fs.readFileSync(r.file, 'utf8'), /認めたら finish --accept-differences/);
+  assert.match(fs.readFileSync(r.file, 'utf8'), /decision import で個別承認/);
+  // 一括承認は廃止。比較済みの差を1件ずつ指定してから再検査する。
+  r = finish(root, { new: ['db/new.sql'], 'accept-differences': true });
+  assert.equal(r.code, 1);
+  const differences = listDecisions(root, 'ORD').differences;
+  assert.equal(differences.length, 10);
+  for (const d of differences) assert.ok(r.problems.join().includes(d.differenceId));
+  assert.equal(submit(root, { decisions: differences.map(approveDifference) }).code, 0);
   r = finish(root, { new: ['db/new.sql'], 'accept-differences': true });
   assert.deepEqual(r.problems, []);
   assert.match(fs.readFileSync(r.file, 'utf8'), /人が意図したものと判断して認めました/);
@@ -1015,7 +1022,13 @@ test('finish: every feature done in one run of the new system, the names of the 
   assert.equal(r.code, 0);
   const report = fs.readFileSync(r.file, 'utf8');
   for (const t of ['**完了**', '| 入口到達（元） | 期待値の検証（自動例） |', '| ORD | 注文を確定する | 5/5 | 比較対象 10例・比較済み 10例・未比較 0例・差あり 0例・対象外 0例 | 0 | 0 | 0 | 0 | 0 | 3/3 | 10/10 |', '| warehouse | HTTP | 4 送らずに受けるだけ |', '元の DDL のテーブル 1 件の名前・カラム名・カラム数が、新しいスキーマでも同じです', '送料の表示は元のまま（営業部）']) assert.ok(report.includes(t), `${t}\n${report}`);
-  assert.equal(status(root).next, 'finished: migration/finish.md');
+  assert.equal(status(root).next, 'finished: 最終受入待ち（migration/finish.md）');
+  assert.equal(accept(root, reviewer).code, 1);
+  assert.equal(accept(root, { ...reviewer, new: ['db/new.sql'] }).code, 0);
+  assert.equal(status(root).accepted, true);
+  write(root, 'db/new.sql', 'CREATE TABLE orders (no int);');
+  assert.equal(accept(root, { ...reviewer, new: ['db/new.sql'] }).code, 1);
+  assert.equal(status(root).accepted, false);
 });
 
 test('the command line works when the kit is reached through a link', { skip: process.platform === 'win32' && 'symlinks need rights on Windows' }, () => {
@@ -2334,7 +2347,7 @@ test('中断時の running と旧記録は全体終了未確認。旧側も新�
 test('全例が手動ならサーバーを起動せず実行 ID と除外理由を残す', async () => {
   const root = repo();
   edit(root, '@id:ORD\n', '@id:ORD @手動\n');
-  const opts = parseArgs(['--base', 'http://127.0.0.1:1']);
+  const opts = parseArgs(['--base', 'http://127.0.0.1:1', '--build-id', 'b27']);
   for (const side of ['old', 'new']) {
     if (side === 'new') {
       take(root, answers(root, '佐藤', allKeep));
@@ -2346,6 +2359,7 @@ test('全例が手動ならサーバーを起動せず実行 ID と除外理由�
     assert.ok(r.run);
     assert.equal(r.execution.status, 'not-required');
     assert.equal(r.scenarios['ORD-001'].tag, '@手動');
+    assert.equal(JSON.parse(fs.readFileSync(runFile(root, side, 'ORD'))).buildId, 'b27');
     assert.match(check(root, ord(root)).notices.join(), /@手動/);
   }
 });
@@ -2872,6 +2886,229 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   assert.equal(finish(root).code, 1);
   assert.equal(approve(root, 'survey', quietly).code, 0);
   assert.equal(finish(root).code, 0);
+});
+
+const reviewer = { reviewer: '受入担当A', reason: '申請票で確認済み', at: '2026-12-18T15:00:00+09:00' };
+const approveDifference = ({ differenceId }) => ({ ...reviewer, kind: 'difference-approval', action: 'approve', differenceId });
+function submit(root, data, buildId) {
+  const file = path.join(root, 'decision.json');
+  write(root, 'decision.json', JSON.stringify({ schemaVersion: 1, feature: 'ORD', ...data }));
+  return importResolutions(root, file, { buildId });
+}
+
+test('PR09 倉庫金額の承認は再実行で維持し、宛先・値・版の変化と未比較を通さない', async t => {
+  const root = completedOrder();
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const output = [];
+  t.mock.method(console, 'log', line => output.push(line));
+  const update = (side, total, to, runId, incomplete = false) => {
+    const file = runFile(root, side, 'ORD');
+    const r = JSON.parse(fs.readFileSync(file));
+    const p = r.scenarios['ORD-003'].pickles[0];
+    p.data = { changes: { warehouse: { added: [{ total }] } } };
+    p.outside = incomplete ? null : { mails: { mail: [{ to: [to], subject: '注文', body: '確認' }] } };
+    r.run = runId;
+    r.buildId = runId;
+    r.lock = testsLock(root, ord(root)).hash;
+    if (side === 'new') r.open = openFiles(root);
+    fs.writeFileSync(file, JSON.stringify(sealRecord(r)));
+  };
+  update('old', 3700, 'a@example.com', 'old');
+  update('new', 3200, 'a@example.com', 'r1');
+  const list = () => listDecisions(root, 'ORD').differences;
+  assert.equal(await main(['decision', 'list', 'ORD', '--json', '--root', root]), 0);
+  const [d] = JSON.parse(output.at(-1)).differences;
+  assert.equal(d.kind, 'data-added');
+  assert.equal(d.approved, false);
+  assert.equal(await main(['decision', 'list', 'ORD', '--root', root]), 0);
+  assert.ok(output.at(-1).includes(d.differenceId));
+  const legacy = { ORD: [d.line] };
+  write(root, 'migration/runs/finish.json', JSON.stringify(sealRecord({ ok: true, acceptedDifferences: legacy })));
+  const blocked = finish(root, { 'accept-differences': true });
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.notices.join(), /旧形式/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'migration/runs/finish.json'))).legacyAcceptedDifferences, legacy);
+  assert.equal(submit(root, { ...approveDifference(d), scenario: d.scenario }).code, 1);
+  assert.equal(submit(root, approveDifference(d)).code, 0);
+  assert.equal(finish(root).code, 0);
+  update('new', 3200, 'b@example.com', 'r2');
+  assert.deepEqual(list().map(x => [x.kind, x.approved]), [['data-added', true], ['outside-mails', false]]);
+  assert.equal(finish(root).code, 1);
+  update('new', 3100, 'a@example.com', 'r3');
+  assert.equal(list()[0].line, d.line);
+  assert.notEqual(list()[0].differenceId, d.differenceId);
+  assert.equal(list()[0].approved, false);
+  update('new', 3200, '', 'r4', true);
+  assert.equal(check(root, ord(root)).comparison.incomplete, 1);
+  assert.deepEqual(list(), []);
+  assert.equal(submit(root, approveDifference(d)).code, 1);
+  assert.equal(submit(root, approveDifference({ differenceId: '0'.repeat(64) })).code, 1);
+  const file = 'tests/bdd/adapters/new.mjs';
+  const original = fs.readFileSync(path.join(root, file));
+  write(root, file, '// 新版');
+  update('new', 3200, 'a@example.com', 'r5');
+  assert.equal(list()[0].approved, false);
+  write(root, file, original);
+  write(root, 'tests/bdd/steps/ORD.mjs', '// 新版');
+  update('old', 3700, 'a@example.com', 'old2');
+  update('new', 3200, 'a@example.com', 'r6');
+  assert.equal(list()[0].differenceId, d.differenceId);
+  assert.equal(list()[0].approved, false);
+});
+
+function manualOrder() {
+  const root = repo();
+  documents(root);
+  for (const [file, drop] of [['migration/plan.md', '| EXP |'], ['migration/survey/inventory.md', '/export.php']]) {
+    write(root, file, fs.readFileSync(path.join(root, file), 'utf8').split('\n').filter(line => !line.includes(drop)).join('\n'));
+  }
+  write(root, FEATURE, `# language: ja
+@id:ORD
+機能: 注文を確定する
+  @id:ORD-001 @手動
+  シナリオ: 帳票を印刷する
+    /cart.php と /confirm.php を確認する
+    もし 注文確認へ進む
+    ならば 合計を印刷できる
+`);
+  for (const step of ['survey', 'design']) assert.equal(approve(root, step, quietly).code, 0);
+  take(root, answers(root, '佐藤', allKeep));
+  assert.deepEqual(agree(root, 'ORD', quietly).code, 0);
+  write(root, 'proof/check.pdf', '確認済み');
+  return root;
+}
+const observation = { ...reviewer, scenario: 'ORD-001', kind: 'manual-observation', action: 'review', result: 'passed', buildId: 'b27', evidenceRef: 'proof/check.pdf' };
+
+test('PR09 手動のみの機能の状態が status --json・Canvas・完了報告で一致し、受入後も再検査する', async t => {
+  const { pageHtml } = await import('../scripts/canvas.mjs');
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const output = [];
+  t.mock.method(console, 'log', line => output.push(line));
+  const root = manualOrder();
+  const verify = async (label, code, buildId = 'b27') => {
+    const r = finish(root, { buildId });
+    assert.equal(r.code, code, r.problems.join());
+    assert.equal(await main(['status', '--json', '--root', root]), 0);
+    const st = JSON.parse(output.at(-1));
+    assert.equal(st.acceptance.label, label);
+    assert.equal(st.rows[0].new, '自動実行対象なし');
+    const report = fs.readFileSync(r.file, 'utf8');
+    assert.equal(report.match(/自動実行対象なし/g).length, 2);
+    for (const text of [report, pageHtml(root, 'progress')]) assert.ok(text.includes(label), label);
+    return st;
+  };
+  const file = path.join(root, 'migration/runs/acceptance.json');
+  const options = { ...reviewer, buildId: 'b27' };
+  const pending = await verify('自動検査完了・手動確認待ち', 0);
+  assert.equal(pending.automaticDone, true);
+  assert.equal(pending.manualPending.length, 1);
+  assert.equal(accept(root, options).code, 1);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(await main(['decision', 'list', 'ORD', '--json', '--root', root]), 0);
+  assert.equal(JSON.parse(output.at(-1)).manualPending[0].kind, 'manual-observation');
+  assert.equal(submit(root, { ...observation, result: 'failed' }, 'b27').code, 0);
+  await verify('手動確認で不一致・要修正', 1);
+  assert.equal(accept(root, options).code, 1);
+  assert.equal(submit(root, observation, 'b27').code, 1);
+  assert.equal(submit(root, { ...observation, at: '2026-12-19T00:00:00Z' }, 'b27').code, 0);
+  assert.equal(finish(root).manualPending[0].reason, '対象ビルド未確認');
+  await verify('最終受入待ち', 0);
+  assert.equal(await main(['accept', '--reviewer', reviewer.reviewer, '--reason', reviewer.reason, '--build-id', 'b27', '--root', root]), 0);
+  assert.equal(recordSeal(JSON.parse(fs.readFileSync(file))), 'sealed');
+  assert.equal((await verify('受入済み', 0)).accepted, true);
+  assert.equal((await verify('受入の再確認が必要', 0, 'b28')).accepted, false);
+  write(root, observation.evidenceRef, '変更');
+  assert.equal((await verify('受入の再確認が必要', 0)).manualPending[0].reason, '証拠変更');
+  assert.equal(accept(root, options).code, 1);
+  write(root, observation.evidenceRef, '確認済み');
+  edit(root, '合計を印刷', '送料を印刷');
+  assert.equal((await verify('受入の再確認が必要', 1)).manualPending[0].reason, '版変更');
+  edit(root, '送料を印刷', '合計を印刷');
+  write(root, 'tests/bdd/steps/ORD.mjs', '// 変更');
+  assert.equal(status(root).manualPending[0].reason, '版変更');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(reviewer.reviewer, '別人'));
+  assert.match(recordState(root).problems.join(), /acceptance.json/);
+});
+
+test('status shows what holds the finish only once the features are done, and import says what it recorded', async t => {
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  const output = [];
+  t.mock.method(console, 'log', line => output.push(line));
+  const root = manualOrder();
+  finish(root, { buildId: 'b27' });
+  const text = async () => { output.length = 0; await main(['status', '--root', root]); return output.join('\n'); };
+  assert.equal(status(root).rows[0].next, '手動確認・タグ別の判断の記録待ち');
+  assert.match(await text(), /受入: 自動検査完了・手動確認待ち\nORD-001 @手動/);
+  write(root, 'decision.json', JSON.stringify({ feature: 'ORD', ...observation }));
+  for (const expected of ['判断を 1件記録しました', '判断を 0件記録しました（同じ内容が記録済み）']) {
+    output.length = 0;
+    assert.equal(await main(['decision', 'import', path.join(root, 'decision.json'), '--build-id', 'b27', '--root', root]), 0);
+    assert.equal(output.join(), `ORD: ${expected}`);
+  }
+  // Another feature still to write: nothing is wrong yet, so no list and no 要修正.
+  const plan = path.join(root, 'migration/plan.md');
+  fs.writeFileSync(plan, fs.readFileSync(plan, 'utf8').replace(/^\|.*\bORD\b.*$/m, (l) => `${l}\n${l.replace('ORD', 'EXP')}`));
+  assert.equal(status(root).acceptance.label, '仕上げ前');
+  assert.match(await text(), /受入: 仕上げ前/);
+  assert.doesNotMatch(output.join('\n'), /要修正|no scenarios are written/);
+});
+
+test('PR09 手動確認のビルド・証拠・入力の検証', async () => {
+  const root = manualOrder();
+  assert.match(submit(root, observation).problems.join(), /未確定.*--build-id/);
+  assert.match(submit(root, observation, 'b28').problems.join(), /buildId/);
+  fs.symlinkSync(path.join(root, 'proof'), path.join(root, 'link'), 'junction');
+  for (const evidenceRef of ['/proof/check.pdf', 'C:check.pdf', '\\\\server\\file', '../check.pdf', 'proof/../proof/check.pdf', 'link/check.pdf', 'CON.pdf', 'NUL/check.pdf', 'proof./check.pdf', 'proof /check.pdf', 'missing']) {
+    assert.match(submit(root, { ...observation, evidenceRef }, 'b27').problems.join(), /evidenceRef/, evidenceRef);
+  }
+  for (const invalid of [{ action: 'approve' }, { schemaVersion: 2 }, { result: 'ok' }, { reviewer: '' }, { reason: '' }, { at: 'now' }]) {
+    assert.equal(submit(root, { ...observation, ...invalid }, 'b27').code, 1);
+  }
+  const result = await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1', '--build-id', 'b27']), quietly);
+  assert.equal(result.code, 0);
+  const { main } = await import('../scripts/bdd-cli.mjs');
+  write(root, 'manual.json', JSON.stringify({ feature: 'ORD', ...observation }));
+  assert.equal(await main(['decision', 'import', path.join(root, 'manual.json'), '--root', root]), 0);
+  assert.equal(listDecisions(root, 'ORD').decisions[0].evidenceHash, shaBytes(Buffer.from('確認済み')));
+  assert.equal(finish(root).manualPending.length, 0);
+  assert.equal(accept(root, { ...reviewer, buildId: 'b27' }).code, 0);
+  assert.equal((await run(root, 'new', parseArgs(['--base', 'http://127.0.0.1:1', '--build-id', 'b28']), quietly)).code, 0);
+  assert.equal(status(root).buildId, 'b28');
+  assert.equal(status(root).manualPending[0].reason, '対象ビルド変更');
+  fs.renameSync(path.join(root, observation.evidenceRef), path.join(root, 'proof/moved.pdf'));
+  assert.equal(finish(root, { buildId: 'b27' }).manualPending[0].reason, '証拠未確認');
+  const history = listDecisions(root, 'ORD').decisions;
+  history[0].kind = 'unknown';
+  write(root, 'migration/review/ORD/resolutions.json', JSON.stringify(sealRecord({ kind: 'spec-relay-decisions', feature: 'ORD', decisions: history })));
+  assert.match(recordState(root).problems.join(), /resolutions.json/);
+});
+
+test('PR09 タグ別の必須記録は対象のシナリオ・必須項目・版を確認する', () => {
+  const root = completedOrder();
+  for (const [id, tag] of [['001', '@変更'], ['002', '@元で未確認'], ['003', '@推定']]) edit(root, `@id:ORD-${id}`, `@id:ORD-${id} ${tag}`);
+  edit(root, '理由が表示されてカートに戻る', '理由が表示されてカートに戻る\n      旧環境で在庫不足を再現できない');
+  edit(root, '注文番号が表示され、注文が残る', '注文番号が表示され、注文が残る\n      倉庫の応答は契約から推定');
+  const requests = ['/cart.php', '/confirm.php'].map(path => ({ method: 'GET', path }));
+  fakeRun(root, 'old', { run: 'old', pickle: { requests } });
+  take(root, answers(root, '佐藤', allKeep));
+  assert.equal(agree(root, 'ORD', quietly).code, 0);
+  fakeRun(root, 'new', { run: 'new', pickle: { requests } });
+  const decisions = [
+    { kind: 'difference-approval', scenario: 'ORD-001', oldExpectation: '無料', newExpectation: '有料' },
+    { kind: 'unverified-approval', scenario: 'ORD-002', unavailableReason: '旧環境なし', basis: '注文コード' },
+    { kind: 'estimate-approval', scenario: 'ORD-003', scope: '正常応答', followUp: '票123' },
+  ].map(row => ({ ...reviewer, action: 'approve', ...row }));
+  const r = finish(root);
+  assert.equal(r.code, 0, r.problems.join());
+  assert.deepEqual(r.manualPending.map(d => d.kind).sort(), decisions.map(d => d.kind).sort());
+  assert.equal(accept(root, reviewer).code, 1);
+  for (const d of decisions) {
+    assert.equal(submit(root, { ...d, scenario: 'ORD-004' }).code, 1);
+    assert.equal(submit(root, { ...d, oldExpectation: '', unavailableReason: '', scope: '' }).code, 1);
+  }
+  assert.equal(submit(root, { decisions }).code, 0);
+  assert.deepEqual(finish(root).manualPending, []);
+  assert.equal(accept(root, reviewer).code, 0);
 });
 
 test('PR08 結果列の指定・重複例・旧側証拠の版・封印', withInventory, async () => {

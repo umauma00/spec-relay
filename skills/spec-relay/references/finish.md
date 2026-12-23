@@ -15,13 +15,24 @@ did not break an earlier one. Then run `node "<kit>/scripts/bdd.mjs" finish`
 approvals, every agreement, that one run passed them all, what `gaps` finds,
 the differences beyond what the steps check (`compare`) and the database
 names, and writes `migration/finish.md`. Give a failure to the task that
-holds it and run again. Differences are the person's to decide: open
-`bdd.mjs compare <ID>` with them, fix the ones not meant, and only when they
-say the rest are meant run `finish --accept-differences` (never on your own;
-the accepted ones stay in finish.md and runs/finish.json). One checker task then reads the `@変更` and
+holds it and run again.
+
+差は人と `bdd.mjs compare <ID>` で確認し、意図しないものは直す。
+`bdd.mjs decision list <ID> --json` の differenceId を使い、人が認めた差だけを1件ずつ
+`bdd.mjs decision import <file>` で記録する。一括承認はできない。
+`@変更`・`@元で未確認`・`@推定` の判断と `@手動` の結果・証拠も取り込む。
+`run new` の `--build-id` がなければ取込・仕上げ・受入で明示する。
+サブエージェントは decision・accept を実行しない。
+
+One checker task then reads the `@変更` and
 `@元で未確認` scenarios of all features together for contradictions (two
 features deciding the same rule differently) and writes
 `migration/.work/finish-check.md`; ask the person
 about each one it finds (R questions in migration/questions.md, at once). Show the person finish.md: the `@手動` scenarios are
 theirs to check, and the differences left and the decisions are theirs to
-confirm. Suggest a commit.
+confirm.
+
+`finish` の成功後も `manualPending` を確認する。人が最終受入を決めたときだけ
+`bdd.mjs accept --reviewer NAME --reason TEXT` を実行する。
+元に DDL があれば再び `--new` を渡す。`status --json` で `accepted` が true になったことを確認する。
+Suggest a commit.

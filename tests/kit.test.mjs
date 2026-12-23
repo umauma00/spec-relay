@@ -202,6 +202,11 @@ test('the skill is hidden and the kit files it names exist', () => {
   const usage = read('scripts/bdd.mjs');
   assert.match(usage, /node bdd\.mjs resolution import FILE/);
   assert.match(usage, /node bdd\.mjs inventory check ID \[--json\]/);
+  for (const command of ['decision import FILE [--build-id ID]', 'decision list ID [--json]', 'accept --reviewer NAME --reason TEXT']) {
+    assert.ok(usage.includes(`node bdd.mjs ${command}`));
+    assert.ok(read('scripts/bdd-cli.mjs').includes(command));
+    assert.ok(text.includes(`bdd.mjs ${command}`));
+  }
   assert.match(read('README.md'), /inventory check/);
   assert.ok(text.includes('bdd.mjs inventory check <ID> [--json]'));
   assert.ok(read('scripts/bdd-cli.mjs').includes('inventory check ID [--json]'));
