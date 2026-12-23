@@ -1242,6 +1242,19 @@ test('テンプレートと比較側で列名・ネスト・型・重複を同�
   assert.deepEqual(Object.keys(template.dataChanges({ t: [rows[0]] }, { t: [rows[1]] })), []);
 });
 
+test('日時の列（Date）だけの変化も差になり、記録の JSON と同じ集計値になる', async () => {
+  const template = await recordingTemplate();
+  const row = at => ({ no: 'A-000001', at: new Date(at), raw: Buffer.from(at) });
+  const before = row('2026-12-28T00:00:00Z'); const after = row('2026-12-29T00:00:00Z');
+  const { t } = template.dataChanges({ t: [before] }, { t: [after] });
+  assert.equal(t.totals.added.count, 1);
+  assert.equal(t.totals.removed.count, 1);
+  assert.deepEqual(t.totals.added, summarizeRows(JSON.parse(JSON.stringify([after]))));
+  const record = r => JSON.parse(JSON.stringify({ data: { changes: template.dataChanges({}, { t: [r] }) } }));
+  assert.equal(compareExample(record(before), record(after)).different, 1);
+  assert.equal(compareExample(record(before), record(before)).different, 0);
+});
+
 test('追加・削除の全件を比較し、実行後の件数と取得失敗を区別する', async () => {
   const { dataChanges, capture } = await recordingTemplate();
   const rows = Array.from({ length: 200 }, (_, id) => ({ id }));
@@ -2853,6 +2866,12 @@ test('PR08 必須範囲の検証と未分類・除外・解除', withInventory, 
   assert.equal(report().code, 2);
   save([{ ...excluded, decidedBy: '業務担当' }]);
   assert.equal(report().counts.unevaluated, candidates.length - 1);
+  // status, gaps and finish give the number of unrated candidates; only
+  // inventory check lists them (a legacy system has thousands).
+  assert.equal(report().findings.filter(i => i.code === 'unclassified').length, candidates.length - 1);
+  assert.equal(report().notices.some(n => n.includes('unclassified')), false);
+  assert.equal(status(root).inventory.findings.some(i => i.code === 'unclassified'), false);
+  assert.match(status(root).inventory.notices.join(), new RegExp(`リスク未評価 ${candidates.length - 1}件）。リスク未評価の一覧は inventory check`));
   assert.equal(report().counts.highRisk, 0);
   assert.equal(finish(root).code, 0);
   save([]);

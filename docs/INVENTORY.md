@@ -93,7 +93,9 @@ node "$kit/scripts/bdd.mjs" inventory scan --json
 | `project-rule` | high | 設定の `rules` に一致した呼び出し（カテゴリはルール指定） |
 | `api-name` | high | `fetch`、`http.Post`、`Files.writeString`、`file_put_contents`、`mb_send_mail`、`SaveChangesAsync` など既知の API 名 |
 | `http-context` | medium | `file_get_contents` で HTTP 用の文脈（URL 文字列、`stream_context_create` の `http`）が確認できた場合のみ。通常のローカル読取は候補にしません |
-| `method-name` | medium / low | `repository.save` は medium。語尾だけの `save`・`send` は low |
+| `sql-literal` | high | `mysql_query`・`->query`・`->prepare`・`ExecuteSqlCommand` などに、`INSERT`・`UPDATE`・`DELETE` などで始まる SQL の文字列を直接渡している場合。`SELECT` などの読み取りは候補にしません |
+| `sql-unresolved` | low | `mysql_query($sql)`・`$st->execute()` のように、SQL が別の場所で作られている PHP の呼び出し。読み取りのこともあるので、元のコードで確かめます |
+| `method-name` | medium / low | `repository.save`・`ExecuteNonQuery`・`executeUpdate`・`PostAsync` は medium。語尾だけの `save`・`send` は low |
 | `ambiguous-name` | low | `cache.save` などメモリ内だけの可能性があるもの。DB 更新に確定しません |
 
 カテゴリは `http.request`・`mail.send`・`file.write`・`db.write`・`process.exec`・`external.call` と、案件ルールのカテゴリです。名前だけで断定せず、理由付きの除外や案件ルールの追加で育てます。
@@ -221,7 +223,7 @@ node "$kit/scripts/bdd.mjs" inventory check ORD --json
 
 ### 適用範囲と完了判定
 
-人が `config.json` に任意の `highRiskCandidateIds`（小文字の16進64桁の候補 ID）と `requiredRuleIds`（例 `["ORD.HOLIDAY"]`）を指定できます。どちらも重複・空欄のない配列で、既定は空です。後者は規則の登録漏れ（`missing-rule`）も検出します。登録済みの全 `test` 規則を照合します。抽出の確度と業務リスクは別に扱います。どの機能にも割り当てていない候補（`unclassified`）は全体に残し、高リスク指定のないものをリスク未評価として別に数えます。
+人が `config.json` に任意の `highRiskCandidateIds`（小文字の16進64桁の候補 ID）と `requiredRuleIds`（例 `["ORD.HOLIDAY"]`）を指定できます。どちらも重複・空欄のない配列で、既定は空です。後者は規則の登録漏れ（`missing-rule`）も検出します。登録済みの全 `test` 規則を照合します。抽出の確度と業務リスクは別に扱います。どの機能にも割り当てていない候補（`unclassified`）は全体に残し、高リスク指定のないものをリスク未評価として別に数えます。リスク未評価は数千件になることがあるので、`status`・`gaps`・`finish` は件数だけを出します。一覧は `inventory check <ID> --json` の `findings` か `manifest.json` で見ます。
 
 - 設定なし・`off` なら解析を使わない旨を表示し、従来の判定を維持します。
 - `warn` は `gaps`・`status` に注意を表示し、`finish` で未解決の内容を報告書に残します。

@@ -406,7 +406,10 @@ function inventoryText(i) {
     ...Object.values(i.inputs ?? {}), sources && `根拠 ${sources}`, i.nextAction && `次の操作 ${i.nextAction}`].filter(Boolean).join(' ');
 }
 
-function inventoryReport(root, features, id, { recheck = true, phase = 'new' } = {}) {
+// A legacy system has thousands of candidates nobody has rated yet. status,
+// gaps and finish run at every step, so they give their number only;
+// `every` (inventory check) keeps the list in its findings.
+function inventoryReport(root, features, id, { recheck = true, phase = 'new', every = false } = {}) {
   const context = {};
   const analysis = analysisSummary(root, { recheck, context });
   const mode = analysis?.mode ?? 'off';
@@ -465,8 +468,10 @@ function inventoryReport(root, features, id, { recheck = true, phase = 'new' } =
   };
   report.counts.unevaluated = report.counts.unclassified - report.counts.highRisk;
   delete report.unclassifiedPool;
-  notices.push(`inventory: 必要な例 ${cases.length}件 記載済み ${written}件 不足 ${cases.length - written}件 未分類 ${report.counts.unclassified}件（高リスク ${report.counts.highRisk}件、リスク未評価 ${report.counts.unevaluated}件）`);
-  for (const i of findings) {
+  notices.push(`inventory: 必要な例 ${cases.length}件 記載済み ${written}件 不足 ${cases.length - written}件 未分類 ${report.counts.unclassified}件（高リスク ${report.counts.highRisk}件、リスク未評価 ${report.counts.unevaluated}件）${report.counts.unevaluated ? `。リスク未評価の一覧は inventory check ${id ?? '<ID>'} --json` : ''}`);
+  const listed = findings.filter(i => i.code !== 'unclassified' || i.blocking);
+  if (!every) report.findings = listed;
+  for (const i of listed) {
     if (i.blocking === false && !i.nextAction) continue;
     (mode === 'required' && i.blocking !== false ? problems : notices).push(inventoryText(i));
   }
@@ -478,7 +483,7 @@ export function inventoryCheck(root, id) {
   const { features, problems } = readFeatures(root);
   if (problems.length) throw new Error(problems.join('\n'));
   if (reservedName(id) || !features.some(f => f.id === id)) throw new Error(`Invalid inventory feature: ${id}`);
-  const { report } = inventoryReport(root, features, id);
+  const { report } = inventoryReport(root, features, id, { every: true });
   replaceJson(root, `migration/.work/analysis/coverage/${safeName(id)}.json`, report);
   return report;
 }
