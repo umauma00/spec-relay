@@ -45,18 +45,19 @@ without changing it (with why).
   feature) writes, under the target root and outside any feature's module,
   the build files, the shared configuration, the database schema (design.md
   データベース, with its naming rule and exceptions) and what the start and
-  reset commands of design.md 新しいシステムの動かし方 need (a script they
-  call lives under the target root; in PowerShell a SQL file is fed as
-  `Get-Content -Raw reset.sql | mysql ...`, never with `<`). The test database
-  is design.md テスト用のデータベース: a new database whose name ends with
-  `_spec_relay`, made by a create script that puts in the mark
-  (`spec_relay_owner`), and a reset script that checks the name and the mark
-  and stops when either is missing; never a script that empties or drops
-  any other database. When the new system has its own way
-  (migrations with a seed step, fixtures), the scripts call it as the kit's
-  docs/DATABASE.md リポジトリの仕組みを呼ぶとき says, and the kit's checks
-  stay: name and mark before, the target the tool prints confirmed, the
-  mark put back after, never a tool that drops a database, schema or volume. When the old
+  reset commands of design.md 新しいシステムの動かし方 need. A script they
+  call lives under the target root; in it a SQL file is read by the client
+  itself (`psql -f`, `sqlcmd -i`, `Start-Process -RedirectStandardInput` for
+  `mysql`), never with `<` and never through a PowerShell pipe, which garbles
+  Japanese. The create and reset scripts of the test database follow the kit's
+  docs/DATABASE.md テスト用のデータベース (the task gives its path): a new
+  database whose name ends with `_spec_relay`, the kit's mark in it, both
+  checked before anything is emptied, never another database emptied or
+  dropped, and the new system's own migrations and seed called as リポジトリの
+  仕組みを呼ぶとき says. For PostgreSQL, SQL Server or MySQL start from the
+  kit's templates/test-db/ (copy the files with `Copy-Item`, which keeps the
+  BOM Windows PowerShell 5.1 needs, then change the values); write any other
+  `.ps1` in ASCII only. When the old
   system has DDL, the schema is SQL files with `CREATE TABLE` (migrations
   such as Flyway's, in the folder design.md names), so that the kit's `ddl`
   can compare its names; a schema only an ORM generates cannot be checked. Later tasks
@@ -72,9 +73,18 @@ without changing it (with why).
   functions read `process.env.NAME`. It never decides an outcome, never
   returns a fixed value, never skips a check. `snapshot()`, when the old
   adapter has it, returns the same tables and columns, by the same names, read
-  from the new database. `paths.json` lists the paths the design changed on
-  purpose: every one, form targets and redirects too, so that the kit compares
-  the runs screen by screen.
+  from the new database. `paths.json` maps each path the design changed on
+  purpose, the old one to the new one (`{ "/cart.php": "/cart" }`, paths
+  only, no address and no query): every one, form targets and redirects too,
+  so that the kit compares the runs screen by screen.
+- **How an adapter reaches the database.** Through the database's own client,
+  started with `node:child_process` (`execFileSync('psql', [...])`, `sqlcmd`,
+  `mysql`; the connection from environment variables, the SQL in a file or
+  on standard input, output read as UTF-8, which the client is told to write:
+  `PGCLIENTENCODING=UTF8`, `sqlcmd -f 65001`,
+  `mysql --default-character-set=utf8mb4`), or through a test-only way in of
+  the new system. Never add an npm package to `tests/bdd/`: its files are
+  locked.
 - **Outside systems and the date.** In its test settings the new system calls
   every dependency at the address of tests/bdd/stubs.json (never the real
   one) and sends mail to its SMTP port or pickup folder. It reads the date
@@ -107,5 +117,6 @@ without changing it (with why).
   and gives you the failures.
 - A failure is the new system's to fix. If a scenario looks wrong, report it;
   never work around it.
-
-解析を使う場合は、設定・対応表の編集は人に任せる。合意済みの例に沿って実装する。候補の除外やレビュー判断を変更せず、テストを緩めない。
+- **With source analysis**, the person alone edits its settings and mapping files.
+  Build what the agreed scenarios say; never exclude a candidate, change a
+  review decision or loosen a test.

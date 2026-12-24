@@ -4,16 +4,6 @@
 
 ## 3. Write the scenarios of a feature
 
-解析を使う場合は、入口ごとに通常・例外・境界を選ぶ。例を書いたら人に対応表の記入を依頼し、
-オーケストレーターが `bdd.mjs inventory check <ID> --json` を実行する。照合担当には旧コードを
-独立に読んでもらい、対応表・照合結果と突き合わせる。境界値の選び方は docs/INVENTORY.md に従う。
-未記載の例と結果ステップの不足を先に直し、旧側と新側の実行後にも照合する。質問はコードや実行から
-決められない業務判断に絞り、現行動作・推奨・影響・該当例を添える。
-
-更新の例では、同じ注文を 2 回送る、保存途中で失敗する、締切直前・直後、別ユーザーが先に承認する場合を検討する。
-ストアド・トリガーの影響も含めて処理前後の注文・在庫・監査履歴・外部送信の件数と業務キーを観測し、
-「必ず 1 件」などと決めつけず旧側の期待値と照合する。詳しくは docs/DATABASE.md を参照する。
-
 For the next feature `bdd.mjs status` shows with "write the scenarios":
 
 1. **Analyst task.** Give it the plan.md row (ID, name, context, entry
@@ -21,7 +11,7 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    `oldSystem`, design.md, lessons.md, the files to read for reuse
    (`tests/bdd/support.mjs`, `tests/bdd/steps/common.mjs`,
    `tests/bdd/adapters/old.mjs`, `tests/bdd/stubs.json`) and the kit's
-   `<kit>/docs/BDD.md`, and these paths to write:
+   `<kit>/docs/BDD.md` (as an absolute path), and these paths to write:
    `migration/features/<context>/<feature>/<feature>.feature`,
    `tests/bdd/steps/<ID>.mjs`, `tests/bdd/adapters/old/<ID>.mjs`,
    `tests/bdd/stubs/<name>/<ID>.json` for each level 3 or 4 dependency the
@@ -42,6 +32,11 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
      `evidence.shot` and friends, never branching on the side;
    - `adapters/old/<ID>.mjs`: how this feature's test data gets in and how its
      steps read what the system stored, as `export default { ... }`;
+   - for an update: also the same order sent twice, a save that fails halfway,
+     just before and after a deadline, and another user who approved first.
+     Observe the numbers and keys of orders, stock, audit history and what is
+     sent, stored procedures and triggers included (docs/DATABASE.md), and
+     expect what the old system does, never what seems right ("exactly one");
    - `@元で未確認` only where the old system cannot run that scenario (state
      it in the scenario's description), `@手動` only where no automatic
      check is possible;
@@ -79,3 +74,13 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    to one analyst fix task, then have each recheck what changed (the
    reviewer once, `review-scenarios-2.md`). After two checker rounds on the
    same finding, put it to the person.
+3. **With source analysis** (`migration/analysis/config.json` exists): choose
+   normal, exceptional and boundary examples for each entry point
+   (docs/INVENTORY.md says how to choose boundaries). When the scenarios are
+   written, ask the person to fill in the mapping file, then run
+   `bdd.mjs inventory check <ID> --json` and give its result to the checker,
+   who reads the old code on its own and compares both with it. Fix examples
+   and 結果 steps that are missing first; check again after the old run and
+   the new run. Ask only for business decisions the code and the runs do not
+   settle, with what happens now, your recommendation, its effect and the
+   example.

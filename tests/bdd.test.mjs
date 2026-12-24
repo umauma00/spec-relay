@@ -2100,6 +2100,9 @@ test('behaviour across the system: runtime.md needs a source or what was searche
   assert.match(approve(root, 'design', quietly).problems.join('\n'), /without 「- \*\*理由\*\*：」 for its 推奨: D1/);
   write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('- **推奨**：再ログイン\n', '- **推奨**：再ログイン\n- **理由**：切り替えの夜は利用者が少ない\n'));
   assert.match(approve(root, 'design', quietly).problems.join('\n'), /根拠\*\*：」 names no file .*: D1/);
+  // A scenario's id names a source, too; a word with a number does not.
+  assert.deepEqual(adviceProblems([{ heading: 'R1', category: 'シナリオ', recommendation: '@手動', reason: '決まりなし：材料', evidence: 'ORD-001 が3回失敗' }], 'x'), []);
+  assert.match(adviceProblems([{ heading: 'R1', category: 'シナリオ', recommendation: '@手動', reason: '決まりなし：材料', evidence: 'ISO-2022 の文字' }], 'x').join(), /names no file or scenario/);
   write(root, 'migration/design.md', fs.readFileSync(design, 'utf8').replace('セッションの保存先は DB', '`migration/survey/runtime.md` のセッションの保存先（DB）'));
   assert.equal(approve(root, 'design', quietly).code, 0);
   // 推奨 なし is allowed when 理由 says why nothing leans either way.
@@ -2431,6 +2434,17 @@ test('incomplete examples block both finish modes and counts agree across output
   assert.match(output.join(), expected);
   await main(['status', '--json', '--root', root]);
   assert.deepEqual(JSON.parse(output.at(-1)).rows[0].comparison, check(root, ord(root)).comparison);
+  // The same into a file, only in the work folder.
+  const printed = output.at(-1);
+  const code = await main(['status', '--json', '--root', root]);
+  assert.equal(await main(['status', '--json', '--out', 'migration/.work/a/status.json', '--root', root]), code);
+  assert.equal(output.at(-1), 'Wrote migration/.work/a/status.json');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'migration/.work/a/status.json'), 'utf8')).rows[0].id, JSON.parse(printed).rows[0].id);
+  assert.equal(await main(['status', '--out', 'migration/.work/b.json', '--root', root]), code, '--out alone means --json');
+  assert.ok(JSON.parse(fs.readFileSync(path.join(root, 'migration/.work/b.json'), 'utf8')).rows);
+  fs.symlinkSync(path.join(root, 'migration'), path.join(root, 'migration/.work/link'), 'junction');
+  fs.symlinkSync(path.join(root, 'migration/gone'), path.join(root, 'migration/.work/dangling'), 'junction');
+  for (const out of ['migration/.work/a', 'migration/.work/dangling', 'migration/.work/link/kit.json', 'migration/kit.json', 'migration/.work/../kit.json', 'migration/.work']) assert.equal(await main(['status', '--json', '--out', out, '--root', root]), 2, out);
 });
 
 test('finish must not lose an order difference after comments move the examples', () => {
@@ -3193,6 +3207,15 @@ test('倉庫金額の承認は再実行で維持し、宛先・値・版の変�
   assert.equal(submit(root, { ...approveDifference(d), scenario: d.scenario }).code, 1);
   assert.equal(submit(root, approveDifference(d)).code, 0);
   assert.equal(finish(root).code, 0);
+  // Another feature maps a path: the same difference asks for the person's yes again, and takes it.
+  const paths = path.join(root, 'tests/bdd/paths.json');
+  const before = fs.readFileSync(paths);
+  fs.writeFileSync(paths, '{ "/cart.php": "/cart" }');
+  update('new', 3200, 'a@example.com', 'r1b');
+  assert.deepEqual(list().map(x => [x.differenceId, x.approved]), [[d.differenceId, false]]);
+  assert.equal(submit(root, approveDifference(d)).code, 0);
+  assert.equal(list()[0].approved, true);
+  fs.writeFileSync(paths, before);
   update('new', 3200, 'b@example.com', 'r2');
   assert.deepEqual(list().map(x => [x.kind, x.approved]), [['data-added', true], ['outside-mails', false]]);
   assert.equal(finish(root).code, 1);

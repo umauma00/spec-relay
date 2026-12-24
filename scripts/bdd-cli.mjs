@@ -1,6 +1,7 @@
 // The bdd.mjs command line: options and dispatch. The work itself is in
 // bdd.mjs (questions, approvals, status, finish) and bdd-run.mjs (running
 // the scenarios); bdd.mjs loads this file only when it is run directly.
+import fs from 'node:fs';
 import path from 'node:path';
 import { stopAllOnSignal } from './run.mjs';
 import { comparisonText, differenceLines, issueText, noticeText } from './bdd-trail.mjs';
@@ -20,7 +21,27 @@ export async function main(argv) {
   const say = (lines) => { for (const l of lines) console.error(l); };
   if (opts.problem) { say([opts.problem]); return 2; }
   const root = path.resolve(opts.root ?? process.cwd());
+  // --json with --out: a big result goes into a file (a redirection writes
+  // UTF-16 in Windows PowerShell 5.1). Only into the work folder.
+  const printJson = (value) => {
+    const text = JSON.stringify(value, null, 2);
+    if (opts.out === undefined) { console.log(text); return true; }
+    const work = path.join(root, 'migration', '.work');
+    const file = path.resolve(root, opts.out);
+    // A link in the work folder must not lead out of it.
+    let there = file;
+    while (!fs.existsSync(there) && there !== path.dirname(there)) there = path.dirname(there);
+    const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
+    const outside = inside(work, there) && !inside(fs.realpathSync(work), fs.realpathSync(there));
+    const last = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!file.startsWith(work + path.sep) || outside || (last && !last.isFile())) { say([`--out writes --json only into a file under migration/.work/, not ${opts.out}`]); return false; }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${text}\n`);
+    console.log(`Wrote ${posix(path.relative(root, file))}`);
+    return true;
+  };
   const [command, ...rest] = opts.positional;
+  if (opts.out !== undefined && ['status', 'decision', 'inventory'].includes(command)) opts.json = true;
   if (command === 'inventory') {
     if (rest[0] === 'check' ? rest.length !== 2 : rest.length !== 1 || !['init', 'scan'].includes(rest[0])) {
       say(['usage: bdd.mjs inventory init | inventory scan [--json] | inventory check ID [--json]']);
@@ -29,13 +50,13 @@ export async function main(argv) {
     try {
       if (rest[0] === 'check') {
         const result = inventoryCheck(root, rest[1]);
-        if (opts.json) console.log(JSON.stringify(result, null, 2));
+        if (opts.json) { if (!printJson(result)) return 2; }
         else console.log([rest[1], ...result.notices, ...result.problems].join('\n'));
         return result.code;
       }
       const { initInventory, scan } = await import('./inventory/index.mjs');
       const result = rest[0] === 'init' ? initInventory(root) : await scan(root);
-      if (opts.json) console.log(JSON.stringify(result, null, 2));
+      if (opts.json) { if (!printJson(result)) return 2; }
       else if (result.messages) console.log(result.messages.join('\n'));
       else {
         console.log(`inventory: ${JSON.stringify(result.counts)}`);
@@ -83,7 +104,7 @@ export async function main(argv) {
   }
   if (command === 'decision' && rest[0] === 'list' && rest.length === 2) {
     const r = listDecisions(root, rest[1], opts);
-    if (opts.json) console.log(JSON.stringify(r, null, 2));
+    if (opts.json) { if (!printJson(r)) return 2; }
     else {
       if (r.problems.length) say(r.problems);
       if (r.decisions) console.log(['判断履歴', ...r.decisions.map(d => JSON.stringify(d)), '現在の差', ...r.differences.map(differenceText), 'タグ別の判断', ...r.requirements.map(requirementText)].join('\n'));
@@ -178,7 +199,7 @@ export async function main(argv) {
   }
   if (command === 'status') {
     const r = status(root);
-    if (opts.json) { console.log(JSON.stringify(r, null, 2)); return r.problems.length ? 1 : 0; }
+    if (opts.json) return !printJson(r) ? 2 : r.problems.length ? 1 : 0;
     if (r.problems.length) say(r.problems);
     // Every step runs status, so it lists what holds the finish only once the
     // features are done, and never without a limit; --json has all of it.
@@ -232,6 +253,6 @@ export async function main(argv) {
     if (r.problems?.length) say(r.problems);
     return r.code;
   }
-  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL [--build-id ID] | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl [--old PATH] [--new PATH] [--schema-old FILE --schema-new FILE] | decision import FILE [--build-id ID] | decision list ID [--json] | finish [--new PATH] [--schema-old FILE --schema-new FILE] [--build-id ID] [--accept-differences] | accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] [--schema-old FILE --schema-new FILE] | questions migrate|sync | status   (see the top of scripts/bdd.mjs)']);
+  say(['usage: bdd.mjs init | inventory init | inventory scan [--json] | inventory check ID [--json] | approve survey|design | run old|new --base URL [--build-id ID] | gaps ID | review ID | import FILE... | resolution import FILE | agree ID | reopen ID | compare ID | check ID | ddl [--old PATH] [--new PATH] [--schema-old FILE --schema-new FILE] | decision import FILE [--build-id ID] | decision list ID [--json] | finish [--new PATH] [--schema-old FILE --schema-new FILE] [--build-id ID] [--accept-differences] | accept --reviewer NAME --reason TEXT [--build-id ID] [--at ISO] [--new PATH...] [--schema-old FILE --schema-new FILE] | questions migrate|sync | status [--json [--out FILE]]   (see the top of scripts/bdd.mjs)']);
   return 2;
 }

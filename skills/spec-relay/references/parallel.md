@@ -34,7 +34,9 @@ read the code and write the files.
   feature file or a shared file: a half-written feature file stops every run.
 - **What every task names.** The settings (`migration/kit.json`), the survey
   files it needs, `migration/design.md` once approved, `migration/lessons.md`
-  (analyst, implementer and reviewer, never the checker), the files to read,
+  (analyst, implementer and reviewer, never the checker), the absolute path of
+  the kit's docs/DATABASE.md for any task that writes or fixes a script of the
+  test database, the files to read,
   the files to write, and what to return.
 - **Never assign** a path under the source root, `migration/kit.json`,
   `migration/approvals.json`, `migration/runs/`, `migration/review/` or

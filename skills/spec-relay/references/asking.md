@@ -83,8 +83,8 @@ so that they can answer in one step.
    「進行中の質問」, R1...: a scenario that cannot pass on the old system, a
    scenario the implementer says cannot pass without changing it, a tag the
    person decides (@変更, @手動), a review answer 「変えたい」「使っていない」
-   「分からない」, a difference you cannot place, a contradiction at the
-   finish). R numbers go on from the highest in the file and are never
+   「分からない」, a difference between the old and the new system that is
+   meant or that you cannot place, a contradiction at the finish). R numbers go on from the highest in the file and are never
    reused; only you write migration/questions.md (or, when
    migration/questions.json is there, that file: it is the record of the R
    questions' structured fields — recommendation.kind "none" is 推奨なし,

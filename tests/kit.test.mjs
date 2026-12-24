@@ -259,6 +259,30 @@ test('the person\'s database rule is in the design template, the skill and the i
   assert.match(read('com.github.copilot/agents/spec-relay-implementer.agent.md'), /table\s+names, column names and number of columns/);
 });
 
+// Instructions that contradicted each other or the code (the check of 0.101.0).
+test('the procedures: one order at the finish, an example that can be imported, no SQL through a PowerShell pipe', () => {
+  const finish = read(`${SKILL_DIR}/references/finish.md`);
+  const at = ['is `done`,', '**Contradictions.**', '**Every feature in one run.**', "**The person's decisions.**", 'bdd.mjs" finish', '**Acceptance.**'].map((x) => finish.indexOf(x));
+  assert.ok(at.every((x, i) => x > 0 && (i === 0 || x > at[i - 1])), at.join());
+  const example = JSON.parse(finish.match(/```json\n([\s\S]*?)```/)[1]);
+  assert.equal(example.schemaVersion, 1);
+  const bdd = read('docs/BDD.md');
+  for (const d of example.decisions) for (const field of Object.keys(d)) assert.ok(bdd.includes(`\`${field}\``), `docs/BDD.md explains ${field}`);
+  for (const file of [...skillFiles().map((f) => `${SKILL_DIR}/${f}`), ...fs.readdirSync(path.join(KIT_ROOT, 'com.github.copilot/agents')).map((f) => `com.github.copilot/agents/${f}`)]) {
+    assert.doesNotMatch(read(file), /Get-Content[^`]*\|/, file);
+  }
+  for (const role of ['analyst', 'implementer']) {
+    const text = read(`com.github.copilot/agents/spec-relay-${role}.agent.md`).replace(/\s+/g, ' ');
+    for (const said of [/BOM/, /ASCII only/, /`node:child_process`/, /docs\/DATABASE\.md テスト用のデータベース/, /name ends with `_spec_relay`/]) assert.match(text, said, role);
+  }
+  assert.match(read(`${SKILL_DIR}/references/design.md`), /Copy-Item "<kit>\/templates\/test-db\/<product>\/\*\.ps1" migration\/scripts\//);
+  assert.doesNotMatch(read('scripts/run.mjs'), /Get-Content/);
+  assert.match(finish, /`@手動`\s+item is never covered by silence/);
+  // The re-read list stands in one place; the others point to it.
+  const lists = ['com.github.copilot/agents/spec-relay-orchestrator.agent.md', `${SKILL_DIR}/references/lessons-and-status.md`];
+  for (const file of lists) assert.doesNotMatch(read(file), /cross-cutting/, file);
+});
+
 test('the plan and inventory templates have the columns bdd.mjs reads', async () => {
   const { tableRows } = await import('../scripts/bdd.mjs');
   // The example rows are skipped, so a fresh template lists no feature.

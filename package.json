@@ -1,6 +1,6 @@
 {
   "name": "spec-relay",
-  "version": "0.103.0",
+  "version": "0.104.0",
   "private": true,
   "license": "MIT",
   "description": "Language migration kit for GitHub Copilot through scenarios reviewed by the business side.",
