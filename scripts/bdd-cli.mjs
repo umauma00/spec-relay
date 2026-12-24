@@ -33,7 +33,8 @@ export async function main(argv) {
     while (!fs.existsSync(there) && there !== path.dirname(there)) there = path.dirname(there);
     const inside = (parent, child) => child === parent || child.startsWith(parent + path.sep);
     const outside = inside(work, there) && !inside(fs.realpathSync(work), fs.realpathSync(there));
-    if (!file.startsWith(work + path.sep) || outside) { say([`--out writes --json only under migration/.work/, not ${opts.out}`]); return false; }
+    const last = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!file.startsWith(work + path.sep) || outside || (last && !last.isFile())) { say([`--out writes --json only into a file under migration/.work/, not ${opts.out}`]); return false; }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${text}\n`);
     console.log(`Wrote ${posix(path.relative(root, file))}`);

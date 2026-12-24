@@ -279,10 +279,10 @@ if (view === 'questions') try {
   const note = sessionStorage.getItem(noteKey); if (note) show(note);
   keepDrafts();
 } catch { /* no storage */ }
-const update = () => { if (!send) return; const going = cards().filter((q) => !q.dataset.sent && ready(q)); const n = going.length; const r = going.filter((q) => choice(q) === 'recommended').length; send.disabled = n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n).replace('{r}', r) : send.dataset.none; };
+let busy = false;
+const update = () => { if (!send) return; const going = cards().filter((q) => !q.dataset.sent && ready(q)); const n = going.length; const r = going.filter((q) => choice(q) === 'recommended').length; send.disabled = busy || n === 0; send.textContent = n ? send.dataset.label.replace('{n}', n).replace('{r}', r) : send.dataset.none; };
 document.addEventListener('change', (e) => { const q = e.target.closest('.q'); if (q && e.target.type === 'radio') { delete q.dataset.moved; showText(q); } keepDrafts(); update(); });
 document.addEventListener('input', () => { keepDrafts(); update(); }); update();
-let busy = false;
 if (send) send.addEventListener('click', async () => {
   const picked = cards().filter((q) => !q.dataset.sent && ready(q));
   if (!picked.length) return; busy = true; send.disabled = true; msg.textContent = '送っています…';

@@ -344,6 +344,7 @@ test('keys, tokens and passwords never reach a run record or a recording; anothe
   ]) assert.doesNotMatch(maskBody(body, type), /hunter2/, body);
   assert.equal(maskBody('--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--', 'multipart/form-data; boundary=b'), '--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--');
   assert.equal(maskBody('<r><Name>n</Name><Token></Token></r>', 'text/xml'), '<r><Name>n</Name><Token></Token></r>');
+  assert.equal(maskQuery('?q={"a":1}&r=%7B%22a%22%3A1%7D'), '?q={"a":1}&r=%7B%22a%22%3A1%7D');
   assert.equal(maskQuery('?sig=a%2fb+c'), maskQuery('?sig=a%2Fb%20c'), 'one value written in two ways is one');
   // Lists, objects and texts inside a text; what stands beside them stays as it is.
   for (const [body, type, masked] of [
@@ -352,6 +353,10 @@ test('keys, tokens and passwords never reach a run record or a recording; anothe
     ['{"credentials":{"id":1,"pin":"hunter2"},"n":null,"token":null}', 'application/json', /^\{"credentials":"\*{3}[0-9a-f]{6}","n":null,"token":null\}$/],
     ['<data><![CDATA[<password>hunter2</password>]]></data>', 'text/xml', /^<data><!\[CDATA\[<password>\*{3}[0-9a-f]{6}<\/password>\]\]><\/data>$/],
     ['<a password="hunter2>x" b="c"/>', 'text/xml', /^<a password="\*{3}[0-9a-f]{6}" b="c"\/>$/],
+    ['<r q=\'5"\'>{"password":"hunter2"}</r>', 'text/xml', /^<r q='5"'>\{"password":"\*{3}[0-9a-f]{6}"\}<\/r>$/],
+    ['--b\r\nContent-Disposition: form-data; name=password\r\n\r\nhunter2\r\n--b--', 'multipart/form-data; boundary=b', /\r\n\r\n\*{3}[0-9a-f]{6}\r\n--b--$/],
+    [`n=1&json=${encodeURIComponent('{"password":"hunter2"}')}`, 'application/x-www-form-urlencoded', /^n=1&json=%7B%22password%22%3A%22\*{3}[0-9a-f]{6}%22%7D$/],
+    ['json={"password":"hunter2"}', 'application/x-www-form-urlencoded', /^json=%7B%22password%22/],
     ['key=hunter2\nsize=10\nname=x', 'text/plain', /^key=\*{3}[0-9a-f]{6}\nsize=10\nname=x$/],
     ['--b\r\nContent-Type: text/xml\r\n\r\n<Password>hunter2</Password>\r\n--b--', 'multipart/related; boundary=b', /<Password>\*{3}[0-9a-f]{6}<\/Password>\r\n--b--$/],
     ['--b\r\nContent-Disposition: form-data; name="password"\r\n\r\nhunt--er2\r\n--b--', 'multipart/form-data; boundary=b', /\r\n\r\n\*{3}[0-9a-f]{6}\r\n--b--$/],

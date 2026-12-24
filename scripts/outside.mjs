@@ -212,7 +212,11 @@ export const maskQuery = (search) => String(search ?? '').split('&').map((part, 
   if (at < 0) return part;
   const name = formPart(part.slice(i === 0 && part[0] === '?' ? 1 : 0, at));
   const value = part.slice(at + 1);
-  return isSecret(name) || /^key$/i.test(name) ? `${part.slice(0, at)}=${masked(value, formPart(value))}` : part;
+  const plain = formPart(value);
+  if (isSecret(name) || /^key$/i.test(name)) return `${part.slice(0, at)}=${masked(value, plain)}`;
+  // A JSON or XML text in a parameter.
+  const inner = /^\s*[[{<]/.test(plain) ? maskMarkup(plain) : plain;
+  return inner === plain ? part : `${part.slice(0, at)}=${encodeURIComponent(inner)}`;
 }).join('&');
 // Where the string, number, list or object that starts at `from` ends.
 function jsonEnd(text, from) {
@@ -230,10 +234,10 @@ function jsonEnd(text, from) {
 function maskMarkup(text) {
   let json = '';
   let done = 0;
-  const string = /"((?:[^"\\]|\\.)*)"(\s*:\s*)?/g;
+  const string = /"((?:[^"\\]|\\.)*)"\s*:\s*/g;
   for (let m = string.exec(text); m; m = string.exec(text)) {
     const from = string.lastIndex;
-    if (m[2] === undefined || from >= text.length || !isSecret(m[1])) continue;
+    if (from >= text.length || !isSecret(m[1])) continue;
     const to = jsonEnd(text, from);
     const raw = text.slice(from, to);
     if (/^(?:null|true|false)?$/.test(raw)) continue;
@@ -271,7 +275,8 @@ export function maskBody(whole, contentType = '') {
       const from = head.index + head[0].length;
       const end = /\r?\n$/.exec(part.slice(from));
       const to = end ? from + end.index : part.length;
-      const name = /\bname="([^"\r\n]*)"/i.exec(part.slice(0, from))?.[1];
+      const named = /\bname=(?:"([^"\r\n]*)"|([^;\s]+))/i.exec(part.slice(0, from));
+      const name = named?.[1] ?? named?.[2];
       const value = part.slice(from, to);
       return part.slice(0, from) + (name !== undefined && isSecret(name) ? masked(value) : maskMarkup(value)) + part.slice(to);
     }).join(boundary);

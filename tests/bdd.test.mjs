@@ -2443,7 +2443,8 @@ test('incomplete examples block both finish modes and counts agree across output
   assert.equal(await main(['status', '--out', 'migration/.work/b.json', '--root', root]), code, '--out alone means --json');
   assert.ok(JSON.parse(fs.readFileSync(path.join(root, 'migration/.work/b.json'), 'utf8')).rows);
   fs.symlinkSync(path.join(root, 'migration'), path.join(root, 'migration/.work/link'), 'junction');
-  for (const out of ['migration/.work/link/kit.json', 'migration/kit.json', 'migration/.work/../kit.json', 'migration/.work']) assert.equal(await main(['status', '--json', '--out', out, '--root', root]), 2, out);
+  fs.symlinkSync(path.join(root, 'migration/gone'), path.join(root, 'migration/.work/dangling'), 'junction');
+  for (const out of ['migration/.work/a', 'migration/.work/dangling', 'migration/.work/link/kit.json', 'migration/kit.json', 'migration/.work/../kit.json', 'migration/.work']) assert.equal(await main(['status', '--json', '--out', out, '--root', root]), 2, out);
 });
 
 test('finish must not lose an order difference after comments move the examples', () => {
