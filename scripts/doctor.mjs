@@ -109,7 +109,7 @@ export function checkNode(ctx) {
 
 export function checkKit(ctx) {
   const needed = [
-    ...['index', 'parse', 'tree', 'effects', 'identity', 'coverage'].map((s) => `scripts/inventory/${s}.mjs`),
+    ...['index', 'parse', 'tree', 'effects', 'identity', 'coverage', 'references'].map((s) => `scripts/inventory/${s}.mjs`),
     ...['php', 'java', 'csharp', 'javascript', 'typescript', 'python', 'go', 'ruby'].map((s) => `scripts/inventory/languages/${s}.mjs`),
     'templates/analysis/package.json', 'templates/analysis/package-lock.json',
     ...['setup', 'config', 'command', 'system', 'run', 'hook', 'doctor', 'bdd', 'bdd-cli', 'bdd-run', 'bdd-model', 'bdd-state', 'bdd-context', 'bdd-decisions', 'bdd-review', 'bdd-trail', 'bdd-compare', 'ddl', 'schema-compare', 'outside', 'mail', 'canvas', 'questions', 'util'].map((s) => `scripts/${s}.mjs`),

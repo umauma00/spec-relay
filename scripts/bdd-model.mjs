@@ -95,6 +95,25 @@ function unusedColumns(s) {
   return s.examples.flatMap((ex, n) => ex.header.flatMap((h, i) => (used.includes(`<${h}>`) ? [] : [[n, h, ex.rows.map((r) => r.values[i])]])));
 }
 
+// The places in the old code the comments of a scenario name: 「# 元: old/a.php:5」
+// above its first line (or among its tags), with indented comment lines going on.
+// A scenario someone commented out ends the block at its title or id: its 「元」 is not this one's.
+const OFF = /^\s*#\s*(?:@id:|(?:機能|フィーチャ|背景|ルール|シナリオ|シナリオアウトライン|(?:シナリオ)?テンプレ(?:ート)?)\s*[:：])/;
+function sourcesAbove(lines, line) {
+  let top = line - 1;
+  while (top > 0 && /^\s*(?:[#@]|$)/.test(lines[top - 1]) && !OFF.test(lines[top - 1])) top--;
+  const found = [];
+  let open = false;
+  for (const text of lines.slice(top, line - 1)) {
+    const m = text.match(/^\s*#\s*元\s*[:：]\s*(\S.*)$/);
+    const more = open && text.match(/^\s*#(?:\s{2,}|　)\s*(\S.*)$/);
+    if (m) found.push(m[1].trim());
+    else if (more) found[found.length - 1] += `、${more[1].trim()}`;
+    open = Boolean(m || more);
+  }
+  return found;
+}
+
 // Reads every feature file: { features, problems }. A problem is something
 // the kit cannot work with (no id, the same id twice, a file Gherkin cannot
 // read); nothing is run or reviewed while there is one.
@@ -131,6 +150,7 @@ export function readFeatures(root, lib = gherkinLib(root), headerIds) {
     const folder = posix(path.relative(base, path.dirname(file)));
     if (folders.has(folder)) problems.push(`${rel}: ${FEATURES_DIR}/${folder}/ already holds ${folders.get(folder)}; keep one feature file per folder`);
     folders.set(folder, rel);
+    const lines = source.split(/\r?\n/);
     const comments = doc.comments.map((c) => ({ line: c.location.line, text: c.text.trim().replace(/^#\s?/, '') })).filter((c) => !/^language\s*:/.test(c.text));
     const exampleRows = new Map();
     const featureBackground = f.children.find((c) => c.background)?.background ?? null;
@@ -174,6 +194,8 @@ export function readFeatures(root, lib = gherkinLib(root), headerIds) {
         examples,
         // Comments right above the scenario, such as `# 元: src/Order.cs:120`.
         notes: comments.filter((c) => c.line < first && c.line >= first - 3).map((c) => c.text),
+        // Every 「元:」 line of the comment block above it, however long (inventory/references.mjs).
+        sources: sourcesAbove(lines, sc.location.line),
         astId: sc.id,
         pickles: [],
       };
