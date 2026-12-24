@@ -2957,6 +2957,58 @@ test('年始の2行と実行証拠', withInventory, async t => {
   assert.deepEqual(codes(), Array(4).fill('not-run'));
 });
 
+test('「元」はシナリオの上とタグの間から読み、消したシナリオのものは引き継がない', () => {
+  const root = repo();
+  const sources = () => Object.fromEntries(ord(root).scenarios.map(s => [s.id, s.sources]));
+  assert.deepEqual(sources()['ORD-002'], ['old/confirm.php:5-10']);
+  const hash = ord(root).scenarios[0].hash;
+  edit(root, '    # 元: old/lib.php:shipping()\n    @id:ORD-001\n', '    # 元: old/lib.php:shipping()\n    #     old/a.php:1\n    # もし 在庫がなければ別の画面\n\n    # 元: old/a.php:2\n    @id:ORD-001\n    # 元: old/a.php:3\n');
+  assert.deepEqual(sources()['ORD-001'], ['old/lib.php:shipping()、old/a.php:1', 'old/a.php:2', 'old/a.php:3']);
+  assert.equal(ord(root).scenarios[0].hash, hash);
+  const text = fs.readFileSync(path.join(root, FEATURE), 'utf8');
+  const [from, to] = [text.indexOf('    @id:ORD-002'), text.indexOf('    @id:ORD-005')];
+  write(root, FEATURE, (text.slice(0, from) + text.slice(from, to).replace(/^(?=.*\S)/gm, '#') + text.slice(to)).replace(/\n/g, '\r\n'));
+  assert.deepEqual(sources()['ORD-005'], []);
+});
+
+test('「元」の照合: ルールを消すと、その条件を行番号で挙げるが、完了は止めない', withInventory, async () => {
+  const { root, save, configure } = await mappedOrder();
+  save([]);
+  configure('required');
+  const { candidates: scanned } = await scan(root);
+  documents(root);
+  const untouched = () => inventoryCheck(root, 'ORD').references.items.filter(i => i.state === 'untouched').map(i => `${i.path}:${i.line}`);
+  const before = untouched();
+  assert.ok(!before.includes('old/confirm.php:6') && !before.includes('old/lib.php:31'), before.join());
+  const code = inventoryCheck(root, 'ORD').code;
+  // Without the stock rule and the year-end rule; both comments go with them.
+  write(root, FEATURE, fs.readFileSync(path.join(root, FEATURE), 'utf8')
+    .replace(/ {2}ルール: 在庫が足りない[\s\S]*?(?= {2}ルール: 確定すると)/, '').replace(/ {2}ルール: 年末年始[\s\S]*$/, ''));
+  assert.deepEqual(untouched().filter(x => !before.includes(x)), ['old/confirm.php:6', 'old/lib.php:31']);
+  assert.equal(inventoryCheck(root, 'ORD').code, code);
+  const g = gaps(root, ord(root));
+  assert.match(g.notes.join('\n'), /触れていない old\/lib\.php：.*31行目 delivery_note/);
+  assert.ok(!g.problems.some(p => p.includes('触れていない')));
+  // A person's decision takes it off the list.
+  const note = scanned.find(c => c.scope === 'delivery_note');
+  save([{ ruleId: 'ORD.NOTE', candidateIds: [note.id], decision: 'exclude', decidedBy: '佐藤', reason: '使っていない' }]);
+  assert.ok(!untouched().includes('old/lib.php:31'));
+  save([]);
+  // A 「元」 the file system refuses, and a file gone since the scan, hold nothing either.
+  edit(root, '    # 元: old/complete.php\n', `    # 元: ${'長い説明'.repeat(100)}old/complete.php:1\n`);
+  assert.equal(inventoryCheck(root, 'ORD').code, code);
+  fs.renameSync(path.join(root, 'old/lib.php'), path.join(root, 'old/lib2.php'));
+  const gone = inventoryCheck(root, 'ORD');
+  assert.ok(!gone.findings.some(i => i.code === 'invalid-mapping'), JSON.stringify(gone.findings));
+  assert.match(gone.notices.join('\n'), /解析が古いか不完全/);
+  fs.renameSync(path.join(root, 'old/lib2.php'), path.join(root, 'old/lib.php'));
+  assert.ok(!finish(root).reasons.some(r => JSON.stringify(r).includes('触れていない')));
+  // status and finish give the numbers, never the list.
+  const st = status(root).inventory;
+  assert.deepEqual(Object.keys(st.references), ['counts']);
+  assert.equal(st.notices.filter(n => n.includes('触れていない')).length, 1);
+});
+
 test('案内の欠落と結果ステップ', withInventory, async () => {
   const { root, codes } = await mappedOrder();
   const row = '2027年1月3日   | ';

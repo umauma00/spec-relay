@@ -65,6 +65,14 @@ For the feature folder, its step file and its entry points:
   the entry points (an error message, a total, a mail sent, a row written)
   that no scenario covers. Boundaries count: a `>=` with no example on both
   sides is a gap.
+- **「元」の照合** (when the task names an `inventory check` result; read only
+  its `references`, after your own reading of the code): look up each of its
+  `items` in the code, the files of the entry points first. One a user or the
+  business can notice is a 抜け; plumbing (a setting read, a log) is not a
+  finding. `broad` means a scenario only pointed at a large range: say whether
+  it covers that branch. When there are more than 100, take the entry points'
+  files and the writes, and say what you left. Report its `bad` and `missing`,
+  and a `# 元:` that points at code unrelated to its scenario, as 書き方.
 - **違い**: a scenario that says something the code does not do.
 - **確かめていない**: a ならば step whose definition checks nothing, or
   checks less than its sentence says (the sentence names a value the

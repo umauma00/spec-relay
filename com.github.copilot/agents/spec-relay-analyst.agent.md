@@ -159,7 +159,11 @@ task gives them to you (the first feature's does).
   `機能: <name>` with one or two lines on who does it and why. One `ルール:`
   per business rule, with the rule in one sentence. Scenarios carry their own
   `@id:<ID>-NNN` (three digits, never reused), and a comment line
-  `# 元: <path>:<line>` above them. Boundary values go in one
+  `# 元: <path>:<line>` above them: the lines the scenario covers,
+  the `if` line of its branches and the lines that write or send included,
+  written `old/a.php:5-10、20、old/lib.php:shipping()`, never a whole file or
+  class. The kit matches them with the conditions and writes it finds in the
+  code; never add a line there that the scenario does not cover. Boundary values go in one
   `シナリオテンプレート:` with an `例:` table (4,999 and 5,000, the last day
   and the day after). Use the glossary's business words, not code names.
 - Write numbers and quoted values exactly as the screen shows them

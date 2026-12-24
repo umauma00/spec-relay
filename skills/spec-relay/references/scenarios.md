@@ -36,7 +36,9 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    - the feature in Japanese Gherkin, first tag `@id:<ID>`, one `ルール` per
      business rule, scenarios with their own `@id:<ID>-NNN`, boundary values
      as a `シナリオテンプレート` with `例` (4,999 and 5,000), a `# 元: path:line`
-     comment above each scenario;
+     comment above each scenario, with the lines it covers, the
+     `if` lines and the writes included (`old/a.php:5-10、20、old/lib.php:shipping()`),
+     never a whole file;
    - the steps, finding elements as a user does (`getByRole`, `getByLabel`,
      `getByText`), every ならば step checking with the `expect` of `../support.mjs` (the kit counts its calls), evidence with
      `evidence.shot` and friends, never branching on the side;
@@ -73,7 +75,12 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    feature folder, the step file, the adapter files and the entry points, never the analyst's
    report or lessons.md. It writes `migration/.work/<ID>/check.md`: branches
    and rules of the code with no scenario, scenarios the code does not
-   support, steps that check nothing. Give the reviewer the feature folder,
+   support, steps that check nothing. With source analysis, run
+   `bdd.mjs inventory check <ID> --json` first, mapping file or not, and name
+   its result file (`migration/.work/analysis/coverage/<ID>.json`) in the
+   task: its `references` lists the conditions and writes no scenario's
+   `# 元:` names, and the comments that point nowhere. Run it again before
+   the recheck below. Give the reviewer the feature folder,
    the step file, glossary.md and lessons.md for the scenario review
    (`migration/.work/<ID>/review-scenarios.md`). Give the findings of both
    to one analyst fix task, then have each recheck what changed (the

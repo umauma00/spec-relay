@@ -112,6 +112,7 @@
 // (a failed scenario, an agreement not reached), 2 on bad usage.
 import { analysisConfigDigest, analysisSummary, ensureIgnore, readMappings, replaceJson } from './inventory/index.mjs';
 import { evaluateInventory } from './inventory/coverage.mjs';
+import { evaluateReferences, referenceNotices } from './inventory/references.mjs';
 import { evaluateFeature } from './bdd-state.mjs';
 import { appendDecisions, decisionState, validTime, findingFor } from './bdd-decisions.mjs';
 import fs from 'node:fs';
@@ -428,6 +429,25 @@ function inventoryEvidence(root, f, none, project) {
   return { ...f, examples, receivers, oldAnalysis: old?.analysis ?? null, runs: { old: old?.run, new: nw?.run } };
 }
 
+// What no scenario's 「元」 names. Only information: whatever goes wrong here must
+// not hold a step, so it has its own try and never becomes a finding.
+function referenceReport(root, features, id, { config, manifest, mappings, recheck, every, current }, report) {
+  if (!manifest) return [];
+  try {
+    const decided = new Set(mappings.flatMap(m => m.rules).flatMap(r => r.candidateIds));
+    const found = evaluateReferences({ root, source: config.source, files: Object.keys(manifest.files), candidates: manifest.candidates, decided, features, id, entryFiles: id ? entryFiles(root, id) : [], verify: recheck });
+    report.references = every ? { current, ...found } : { counts: found.counts };
+    return referenceNotices(found, id, current);
+  } catch (error) { return [`inventory: 「元」との照合ができませんでした（${error.message}）`]; }
+}
+
+// The files survey/inventory.md names for the feature's own entry points.
+function entryFiles(root, id) {
+  const own = readPlan(root).find(p => safeName(p.id).toLowerCase() === safeName(id).toLowerCase())?.entries ?? [];
+  return tableRows(readFile(root, 'migration/survey/inventory.md'), null, { all: true })
+    .filter(r => own.includes(entryKey(codes(r[0])[0] ?? r[0]))).flatMap(r => codes(r[4] ?? '')).map(f => f.replace(/:.*$/, ''));
+}
+
 function inventoryText(i) {
   const sources = i.sources?.map(c => `${c.path} ${c.scope ?? ''} ${c.line}行目`).join(', ');
   return ['inventory:', i.feature, i.ruleId, i.scenario, i.caseId, i.code, i.reason,
@@ -475,6 +495,7 @@ function inventoryReport(root, features, id, project = createProjectContext(root
     report.runs = Object.fromEntries(evidence.filter(f => f.runs && (!id || id === f.id)).map(f => [f.id, f.runs]));
     const all = evaluateInventory({ mappings, features: evidence, candidates: manifest?.candidates ?? [], highRiskCandidateIds, requiredRuleIds, none, phase, mode, manifestFiles: manifest?.files ?? {} });
     findings.push(...all.filter(i => !id || !i.feature || i.feature === id));
+    if (manifest?.code !== 2) notices.push(...referenceReport(root, features, id, { config, manifest, mappings, recheck, every, current: analysis.state === 'current' }, report));
   } catch (error) {
     findings.push({ code: 'invalid-mapping', reason: error.message, nextAction: '設定と対応表を確認' });
     report.code = 2;
