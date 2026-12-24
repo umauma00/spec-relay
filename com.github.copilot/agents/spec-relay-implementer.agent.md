@@ -31,9 +31,11 @@ without changing it (with why).
   formula, an order, a format, a message text); it is never a reason to add
   behavior no scenario or design.md asks for.
 - **Write only** under the target root in `migration/kit.json`, inside this
-  feature's module and its tests (design.md 構成), plus
+  feature's module and its tests (design.md 構成), plus the feature's own
+  `tests/bdd/adapters/new/<ID>.mjs`, and the shared
   `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json` when the task gives
   them to you. Never change the feature files, the steps, `adapters/old.mjs`,
+  `adapters/old/`,
   `support.mjs`, anything else in `tests/bdd/` (its configuration,
   `stubs.json`, `stubs/`), the old code or `migration/`. When the source root
   is the repository's root (`.`), the old code is everything outside
@@ -60,9 +62,14 @@ without changing it (with why).
   can compare its names; a schema only an ORM generates cannot be checked. Later tasks
   that give you the skeleton change those files the same way. A feature task
   that needs a change there lists it in its report instead.
-- **The adapter only translates.** Each function in `adapters/new.mjs` does on
-  the new system what its namesake in `adapters/old.mjs` does on the old one
-  (put test data in, read a stored row). It never decides an outcome, never
+- **The adapter only translates.** Each function in `adapters/new.mjs` and
+  `adapters/new/<ID>.mjs` does on the new system what its namesake in
+  `adapters/old.mjs` and `adapters/old/<ID>.mjs` does on the old one (put test
+  data in, read a stored row). Keep a function in the file its twin is in: the
+  same name in both files stops the run (only `snapshot()` may be in both, each
+  returning other tables). An adapter never imports `support.mjs` (it loads the
+  adapter; no test would start): `signIn` gets `secret` as an argument, other
+  functions read `process.env.NAME`. It never decides an outcome, never
   returns a fixed value, never skips a check. `snapshot()`, when the old
   adapter has it, returns the same tables and columns, by the same names, read
   from the new database. `paths.json` lists the paths the design changed on
@@ -71,11 +78,10 @@ without changing it (with why).
 - **Outside systems and the date.** In its test settings the new system calls
   every dependency at the address of tests/bdd/stubs.json (never the real
   one) and sends mail to its SMTP port or pickup folder. It reads the date
-  through something a test can set (an injected clock), and
-  `adapters/new.mjs` gets the twin of `setNow(date)`. The calls and mails it
-  sends must match the old system's: `check` and `compare` show any that differ.
-- **Signing in.** `adapters/new.mjs` gets the twin of `signIn({ page,
-  context, user })`, the way design.md ログインの扱い says. With SSO, an
+  through something a test can set (an injected clock), and `setNow(date)`
+  gets its twin. The calls and mails it sends must match the old system's: `check` and `compare` show any that differ.
+- **Signing in.** `signIn({ page, context, user, secret })` gets its twin,
+  the way design.md ログインの扱い says. With SSO, an
   outside IdP or Windows sign-in, build the test-only way in (a test profile
   or setting that signs in a fixed user with the same roles) so that it is
   off unless the test settings turn it on (the setting is in no production

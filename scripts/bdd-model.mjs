@@ -88,6 +88,13 @@ const stepsOf = (steps) => {
   });
 };
 
+// The columns of a scenario's example tables that none of its steps uses, with
+// their values: [[table number, header, [values]]].
+function unusedColumns(s) {
+  const used = s.steps.flatMap((st) => [st.text, st.docString ?? '', ...(st.table ?? []).flat()]).join('\n');
+  return s.examples.flatMap((ex, n) => ex.header.flatMap((h, i) => (used.includes(`<${h}>`) ? [] : [[n, h, ex.rows.map((r) => r.values[i])]])));
+}
+
 // Reads every feature file: { features, problems }. A problem is something
 // the kit cannot work with (no id, the same id twice, a file Gherkin cannot
 // read); nothing is run or reviewed while there is one.
@@ -216,7 +223,11 @@ export function readFeatures(root, lib = gherkinLib(root), headerIds) {
       // Everything the reviewers read about the scenario: its name, text, rule,
       // the rule's explanation, tags (also the feature's and rule's), the names
       // of its example tables, and every step as it runs, background and rows included.
-      s.hash = sha(JSON.stringify({ name: s.name, description: s.description, rule: s.rule, ruleDescription: s.ruleDescription, tags: [...s.tags].sort(), examples: s.examples.map((ex) => ex.name), pickles: s.pickles.map((p) => p.steps) }));
+      // A column of an example table that no step uses is on the review page too,
+      // but not in the steps: it counts on its own (only then, so that the hash
+      // of every other scenario stays what it was).
+      const unused = unusedColumns(s);
+      s.hash = sha(JSON.stringify({ name: s.name, description: s.description, rule: s.rule, ruleDescription: s.ruleDescription, tags: [...s.tags].sort(), examples: s.examples.map((ex) => ex.name), pickles: s.pickles.map((p) => p.steps), ...(unused.length ? { unused } : {}) }));
       s.text = scenarioText(s);
       delete s.astId;
     }
@@ -266,10 +277,11 @@ export const tagFilter = (side) => (side === 'old' ? `not ${TAG.manual} and not 
 // Everything in tests/bdd/ that decides whether a scenario passes: the steps,
 // the shared support, the old adapter, the configuration, the locked
 // dependencies, the test data. Not node_modules or what a run writes, and not
-// the two files the new system's implementer writes: adapters/new.mjs and
-// paths.json. { hash, files: { path: hash } }.
+// what the new system's implementer writes: adapters/new.mjs, adapters/new/
+// and paths.json. { hash, files: { path: hash } }.
 const LOCK_SKIP_DIRS = new Set(['node_modules', '.features-gen', 'test-results', '.git']);
 const LOCK_OPEN = new Set(['adapters/new.mjs', 'paths.json']);
+const isOpen = (rel) => LOCK_OPEN.has(rel) || rel.startsWith('adapters/new/');
 function asksSide(code) {
   if (/\bSPEC_RELAY_SIDE\b/.test(code) || /import\s*\{[^}]*\bside\b[^}]*\}\s*from/.test(code)) return true;
   const ns = code.match(/import\s*\*\s*as\s+(\w+)\s+from\s*['"][^'"]*support\.mjs['"]/);
@@ -321,11 +333,12 @@ export function featureDirs(root, headerIds) {
 }
 
 // The feature a file under tests/bdd/ belongs to: steps/<ID>.mjs and
-// everything under steps/<ID>/ are that feature's own steps, and
+// everything under steps/<ID>/ are that feature's own steps,
+// adapters/<old|new>/<ID>.mjs and adapters/<old|new>/<ID>/ its own part of the adapters, and
 // stubs/<name>/<ID>.json, <ID>.recorded.json and stubs/<name>/<ID>/ its own
 // replies of the outside systems; every other file is shared by all features.
 export function stepOwner(rel, ids) {
-  const m = String(rel).match(/^steps\/([^/]+?)(?:\/.+|\.[^./]+)$/)
+  const m = String(rel).match(/^(?:steps|adapters\/(?:old|new))\/([^/]+?)(?:\/.+|\.[^./]+)$/)
     ?? String(rel).match(/^stubs\/[^/]+\/([^/]+?)(?:\/.+|\.recorded\.json|\.json)$/i);
   if (!m) return null;
   const name = m[1].toLowerCase();
@@ -358,7 +371,7 @@ export function createProjectContext(root, { lib, featureId = null, keepImages =
     get tests() { tests ??= scanTests(root, featureId, context); return tests; },
     get outside() { outside ??= readOutside(root, undefined, [], context.stubs); return outside; },
     get recordState() { records ??= scanRecords(root, featureId, context); return records; },
-    headerIds, stubs: {}, openHashes: new Map(),
+    headerIds, stubs: {},
     json: new Map(), seals: new WeakMap(), evidenceHashes: new Map(), images: keepImages ? new Map() : null,
   };
   return context;
@@ -379,6 +392,26 @@ export function testsLock(root, feature = null, context) {
     if (entry.problem) problems.push(entry.problem);
   }
   return { hash: sha(JSON.stringify(files)), files, problems };
+}
+
+// What the code of a file in steps/ or adapters/ must not do, or undefined.
+function codeProblem(rel, code, owner, stepOwners) {
+  const adapter = rel.startsWith('adapters/');
+  if (adapter && usesOutside(code)) return `${BDD_DIR}/${rel} uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step`;
+  if (!adapter && asksSide(code)) return `${BDD_DIR}/${rel} uses \`side\` or SPEC_RELAY_SIDE: a step must do the same on both systems; put what differs in adapters/old.mjs and adapters/new.mjs`;
+  // Not what a comment says.
+  const text = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/\s.*$/gm, '');
+  for (const [all, spec] of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"](\.[^'"]*)['"]/g)) {
+    const target = path.posix.join(path.posix.dirname(rel), spec);
+    // support.mjs waits for the adapter it loads: neither would ever finish.
+    // An import() inside a function comes later and does no harm.
+    if (adapter && target === 'support.mjs' && !all.includes('(')) return `${BDD_DIR}/${rel} imports support.mjs, which loads the adapters itself: no test would start. Read a login value with process.env.NAME (signIn gets secret() as an argument)`;
+    if (target.startsWith('../') && !isOpen(rel)) return `${BDD_DIR}/${rel} imports ${spec}, a file outside ${BDD_DIR}/ that the kit cannot lock; put a copy in ${BDD_DIR}/`;
+    const other = stepOwner(target, stepOwners);
+    if (other && ownerKey(other) !== owner) return `${BDD_DIR}/${rel} imports ${spec}, a file of feature ${other} alone: a change there would not send ${owner ? 'this feature' : 'the other features'} back; put what both need in a shared file, or write it in both`;
+    if (!isOpen(rel) && isOpen(target)) return `${BDD_DIR}/${rel} imports ${spec}, which may change after the review; the steps and the old adapter must not depend on it`;
+  }
+  return undefined;
 }
 
 function scanTests(root, id, context) {
@@ -404,40 +437,43 @@ function scanTests(root, id, context) {
         continue;
       }
       if (e.isDirectory()) { walk(full); continue; }
-      // paths.json is read only by openFiles. The open adapter still needs
-      // the outside check, so keep its hash for openFiles too.
+      // paths.json is read only by openFiles.
       if (!e.isFile() || rel === 'paths.json') continue;
       const stubs = rel === STUBS_FILE ? context?.stubs : undefined;
       const bytes = stubs?.bytes ?? fs.readFileSync(full);
       if (stubs) stubs.bytes = bytes;
       const hash = sha(bytes.toString('latin1').replace(/\r\n/g, '\n'));
-      let problem;
-      if (/^adapters\/.+\.(m|c)?[jt]s$/.test(rel) && usesOutside(bytes.toString('utf8'))) {
-        problem = `${BDD_DIR}/${rel} uses outside (or SPEC_RELAY_OUTSIDE): an adapter must not set what the outside systems answer; replies go in tests/bdd/stubs/ or in a step`;
-      }
-      if (/^steps\//.test(rel) && /\.(m|c)?[jt]s$/.test(rel) && asksSide(bytes.toString('utf8'))) {
-        problem = `${BDD_DIR}/${rel} uses \`side\` or SPEC_RELAY_SIDE: a step must do the same on both systems; put what differs in adapters/old.mjs and adapters/new.mjs`;
-      }
-      if (LOCK_OPEN.has(rel)) context?.openHashes.set(rel, hash);
-      entriesInOrder.push({ rel, owner, hash: LOCK_OPEN.has(rel) ? undefined : hash, problem });
+      const problem = /^(?:adapters|steps)\/.+\.(?:m|c)?[jt]s$/.test(rel) ? codeProblem(rel, bytes.toString('utf8'), owner, stepOwners) : undefined;
+      entriesInOrder.push({ rel, owner, ...(isOpen(rel) ? { open: hash } : { hash }), problem });
     }
   };
   walk(dir);
   return { ...indexTests(entriesInOrder), stepOwners };
 }
 
-// The two files the new system's implementer writes, which the lock leaves
-// out: { path: hash }. A person reads them before a feature is done, since a
-// translation there can also make a step pass that should not.
-export function openFiles(root, context) {
-  if (context?.open) return context.open;
+// '' when it is not written yet.
+function pathsHash(root) {
+  try { return sha(fs.readFileSync(path.join(root, BDD_DIR, 'paths.json')).toString('latin1').replace(/\r\n/g, '\n')); } catch { return ''; }
+}
+
+// What the new system's implementer writes, which the lock leaves out:
+// { path: hash }. A person reads it before a feature is done, since a
+// translation there can also make a step pass that should not. With a feature,
+// the shared files and its own; without one, every feature's.
+export function openFiles(root, context, feature = null) {
+  const tests = context?.tests ?? scanTests(root, feature?.id ?? null);
   const out = {};
-  for (const rel of LOCK_OPEN) {
-    if (context?.openHashes.has(rel)) { out[rel] = context.openHashes.get(rel); continue; }
-    try { out[rel] = sha(fs.readFileSync(path.join(root, BDD_DIR, rel)).toString('latin1').replace(/\r\n/g, '\n')); } catch { /* not written yet */ }
-  }
-  if (context) context.open = out;
-  return out;
+  for (const entry of tests.select(feature ? ownerKey(feature.id) : null)) if (entry.open) out[entry.rel] = entry.open;
+  const paths = context?.pathsHash ?? pathsHash(root);
+  if (context) context.pathsHash = paths;
+  return paths ? { ...out, 'paths.json': paths } : out;
+}
+
+// The feature's own part of the adapter of a side, relative to tests/bdd/:
+// adapters/<side>/<ID>.mjs, whatever its case on disk; null when it has none.
+export function ownAdapter(root, side, feature, context) {
+  const tests = context?.tests ?? scanTests(root, feature.id);
+  return tests.select(ownerKey(feature.id)).find((e) => e.owner && new RegExp(`^adapters/${side}/[^/]+\\.mjs$`).test(e.rel))?.rel ?? null;
 }
 // --- records ------------------------------------------------------------------------
 
@@ -665,7 +701,7 @@ export function featureInput(root, feature, options = {}) {
     feature, answers: validAnswers, lock: options.lock ?? testsLock(root, feature, context),
     oldRun: Object.hasOwn(options, 'oldRun') ? options.oldRun : readRun(root, 'old', id, context),
     newRun: Object.hasOwn(options, 'newRun') ? options.newRun : readRun(root, 'new', id, context),
-    agreed: readAgreed(root, id, context), open: openFiles(root, context), records, decisions, questions, acceptTestChanges: options.acceptTestChanges,
+    agreed: readAgreed(root, id, context), open: openFiles(root, context, feature), records, decisions, questions, acceptTestChanges: options.acceptTestChanges,
   };
 }
 

@@ -95,7 +95,7 @@ export function renderCompare(root, id, { out } = {}) {
   const oldRun = readRun(root, 'old', id, context); const newRun = readRun(root, 'new', id, context);
   const lock = testsLock(root, feature, context);
   if (lock.problems.length) return { code: 2, problems: lock.problems };
-  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash, openFiles(root, context));
+  const { scenarios: compared, ...comparison } = summarizeComparison(feature, oldRun, newRun, lock.hash, openFiles(root, context, feature));
   const images = { old: runImages(root, 'old', id), new: runImages(root, 'new', id) };
   const shotKeys = new Map();
   const img = (side, file) => {

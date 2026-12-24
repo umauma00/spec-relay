@@ -8,7 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { tempDir, write } from './helpers.mjs';
 import { parseMail, decodeWords } from '../scripts/mail.mjs';
-import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys } from '../scripts/outside.mjs';
+import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys, bodyHash, bodyText, sortedQuery } from '../scripts/outside.mjs';
 import { outsideDifferences, findGaps, summarizeComparison, differenceLines } from '../scripts/bdd-trail.mjs';
 import { stepOwner } from '../scripts/bdd-model.mjs';
 
@@ -288,4 +288,34 @@ test('old and new: the same calls and mails, JSON keys in any order; an answer n
   assert.match(g.problems.join('\n'), /ORD-001: zip had no reply for GET \/y \(it got 501\)/);
   feature.scenarios[0].tags = ['@推定'];
   assert.doesNotMatch(findGaps(feature, oldRun, [], [{ name: 'zip', kind: 'http', level: 3 }]).problems.join('\n'), /no @推定/);
+});
+
+test('two texts in Shift_JIS never compare as one: forms, queries and bodies; UTF-8 compares as before', () => {
+  const form = 'application/x-www-form-urlencoded';
+  const h = (text, type = form) => bodyHash(Buffer.from(text), type);
+  assert.notEqual(h('name=%82%A0'), h('name=%82%A2'));
+  assert.equal(h('b=1&name=%82%A0'), h('name=%82%a0&b=1'), 'the order and the case of %xx say nothing');
+  assert.notEqual(sortedQuery('?q=%82%A0'), sortedQuery('?q=%82%A2'));
+  const xml = (bytes) => bodyHash(Buffer.concat([Buffer.from('<n>'), Buffer.from(bytes), Buffer.from('</n>')]), 'text/xml; charset=Shift_JIS');
+  assert.notEqual(xml([0x82, 0xa0]), xml([0x82, 0xa2]));
+  // What recordings made before hold: the same hashes for UTF-8.
+  const before = (text) => `?${new URLSearchParams([...new URLSearchParams(text)].sort((a, b) => (a[0] < b[0] ? -1 : 1)))}`;
+  for (const q of ['b=2&a=%E3%81%82+x', 'a=1&b', 'x=a%2Bb&y=100%']) assert.equal(sortedQuery(q), before(q));
+  assert.equal(sortedQuery('?名=あ'), before('名=あ'));
+  assert.equal(h('{"b":1,"a":2}', 'application/json'), h('{"a":2,"b":1}', 'application/json'));
+  assert.equal(bodyText(Buffer.from([0x82, 0xa0]), 'text/xml; charset=Windows-31J'), 'あ');
+  assert.equal(bodyText(Buffer.from([0x82, 0xa0])), 'あ');
+  assert.equal(bodyText(Buffer.from('あ')), 'あ');
+});
+
+test('a Bcc counts however the mail came: a .NET pickup folder, a sendmail header, the envelope', () => {
+  const head = 'From: shop@example.com\r\nTo: member@example.com\r\nSubject: order\r\n';
+  const pickup = parseMail(Buffer.from(`X-Sender: shop@example.com\r\nX-Receiver: member@example.com\r\nX-Receiver: audit@example.com\r\n${head}\r\nbody\r\n`));
+  const sendmail = parseMail(Buffer.from(`${head}Bcc: <audit@example.com>\r\n\r\nbody\r\n`));
+  const smtp = parseMail(Buffer.from(`${head}\r\nbody\r\n`), { envelopeTo: ['member@example.com', 'audit@example.com'] });
+  const none = parseMail(Buffer.from(`${head}\r\nbody\r\n`));
+  assert.deepEqual([pickup.bcc, none.bcc], [['audit@example.com'], undefined]);
+  assert.equal(outsideKey(pickup), outsideKey(smtp));
+  assert.equal(outsideKey(sendmail), outsideKey(smtp));
+  assert.notEqual(outsideKey(none), outsideKey(smtp));
 });

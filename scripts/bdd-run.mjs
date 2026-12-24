@@ -15,7 +15,7 @@ import { OLD_SYSTEM, readConfig } from './config.mjs';
 import { posix } from './util.mjs';
 import {
   BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, executionProblem, featureInput, gherkinLib, lockChanges, openFiles,
-  createProjectContext, runFile, runImages, sealRecord, sha, shaBytes, tagFilter, testsLock,
+  createProjectContext, ownAdapter, runFile, runImages, sealRecord, sha, shaBytes, tagFilter, testsLock,
 } from './bdd-model.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -111,7 +111,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   const all = testsLock(root, null, context);
   if (all.problems.length) return { code: 2, problems: all.problems };
   // Each feature with the shared files and its own steps only.
-  const open = side === 'new' ? openFiles(root, context) : undefined;
+  const open = new Map(side === 'new' ? chosen.map((f) => [f.id, openFiles(root, context, f)]) : []);
   const locks = new Map(chosen.map((f) => [f.id, testsLock(root, f, context)]));
   if (side === 'new') {
     const reasons = chosen.flatMap(f => evaluateFeature(featureInput(root, f, { lock: locks.get(f.id), context })).runReasons);
@@ -161,6 +161,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
         ...env,
         SPEC_RELAY_BDD_FEATURES: JSON.stringify([posix(path.relative(bddDir, path.join(root, f.file)))]),
         SPEC_RELAY_BDD_STEPS: JSON.stringify(steps),
+        SPEC_RELAY_BDD_ADAPTER: ownAdapter(root, side, f, context) ?? '',
       };
       const invoke = async (pkg, name, args) => {
         let bin;
@@ -190,7 +191,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   }
   // 外部応答の記録自体がテスト版を変えるので、その前に全機能の版とシナリオを検査する。
   const after = createProjectContext(root);
-  const results = chosen.map((f) => record(root, side, f, records, { context: after, evidenceDir, open, buildId: opts.buildId, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
+  const results = chosen.map((f) => record(root, side, f, records, { context: after, evidenceDir, open: open.get(f.id), buildId: opts.buildId, base: base.url.href, lock: locks.get(f.id), runId, outcome: outcomes.get(f.id) }));
   const recorded = opts.record && outside?.writeRecordings ? outside.writeRecordings(active.map((f) => f.id)) : [];
   fs.rmSync(work, { recursive: true, force: true });
   const timedOut = results.some((r) => r.execution.timedOut);
@@ -240,7 +241,7 @@ function shortError(pickle) {
 }
 
 // Turns the records of one run into migration/runs/<side>/<feature id>.json.
-export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root) : undefined, base, lock, runId, buildId, outcome, context }) {
+export function record(root, side, feature, records, { evidenceDir, open = side === 'new' ? openFiles(root, null, feature) : undefined, base, lock, runId, buildId, outcome, context }) {
   const bddDir = path.join(root, BDD_DIR);
   const mine = records.filter((r) => posix(path.relative(root, path.resolve(bddDir, r.uri))) === feature.file);
   const source = fs.existsSync(path.join(root, feature.file)) && fs.readFileSync(path.join(root, feature.file), 'utf8').replace(/^\uFEFF/, '');
@@ -292,7 +293,7 @@ export function record(root, side, feature, records, { evidenceDir, open = side 
   let status = 'failed';
   let reason = failure;
   if (!failure) {
-    if (moved || (open && lockChanges(open, openFiles(root, context)).length) || current.problems.length || current.hash !== lock.hash) reason = 'TESTS_CHANGED';
+    if (moved || (open && lockChanges(open, openFiles(root, context, feature)).length) || current.problems.length || current.hash !== lock.hash) reason = 'TESTS_CHANGED';
     else if (!expectedExamples) { status = 'not-required'; reason = 'ALL_EXCLUDED'; }
     else if (recordedExamples !== expectedExamples) { status = 'missing-evidence'; reason = 'MISSING_EVIDENCE'; }
     else if (!outcome) reason = 'PROCESS_UNCONFIRMED';

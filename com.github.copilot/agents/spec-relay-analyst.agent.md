@@ -145,9 +145,11 @@ tables they replace may go, each exception one row of the table.
 ## Scenarios of a feature
 
 You write `migration/features/<context>/<feature>/<feature>.feature`, the
-step file the task names, the feature's replies of outside systems
-(`tests/bdd/stubs/<name>/<ID>.json`, below), and `tests/bdd/adapters/old.mjs`
-or `tests/bdd/steps/common.mjs` only when the task gives them to you.
+step file the task names, the feature's own part of the old adapter
+(`tests/bdd/adapters/old/<ID>.mjs`), its replies of outside systems
+(`tests/bdd/stubs/<name>/<ID>.json`, below), and the shared
+`tests/bdd/adapters/old.mjs` and `tests/bdd/steps/common.mjs` only when the
+task gives them to you (the first feature's does).
 
 - Read the code behind every entry point of the feature, and every branch in
   it. A scenario describes what the old system does now, as a user or the
@@ -185,20 +187,30 @@ or `tests/bdd/steps/common.mjs` only when the task gives them to you.
   `../support.mjs`; a step that checks nothing proves nothing, and the kit's
   `gaps` lists it (it counts the calls). Never branch on `side` or
   `SPEC_RELAY_SIDE`: what differs between the systems (how test data gets in,
-  where a row is read) is a named function in `adapters/old.mjs`, and the
-  step calls `adapter.<name>(...)`. Read login values with `secret('NAME')`,
-  never from a file.
+  where a row is read) is a named function in `adapters/old/<ID>.mjs`
+  (`export default { addOrder, ... }`), and the step calls
+  `adapter.<name>(...)`. Never give it a name the shared adapter has: the run
+  stops (only `snapshot()` may be in both). An adapter never imports
+  `support.mjs` (it loads the adapter; no test would start) nor another
+  feature's file: it reads environment variables with `process.env.NAME`.
+  Steps read login values with `secret('NAME')`, never from a file.
 - Signing in: use the kit's step 「前提 「営業担当」としてログインしている」
   with the role names of design.md ログインの扱い, never your own login
-  step, and write `signIn({ page, context, user })` in `adapters/old.mjs`
+  step, and write `signIn({ page, context, user, secret })` in `adapters/old.mjs`
   the way that section says (the login screen with a test account from
-  `secret()`, or a switch only the test copy has). Never point a test at a
+  the `secret` it is given, or a switch only the test copy has). When the
+  shared adapter has no `signIn` or `setNow` and the task did not give you that
+  file, write it in your own `adapters/old/<ID>.mjs`; the kit's steps find it
+  there. Never point a test at a
   real IdP, SSO or AD of production. A scenario about the IdP's own screens
   is `@手動`.
-- When the task says the test database can be read, `adapters/old.mjs` also
-  gets `snapshot()`: an async function returning `{ table: [rows] }` with the
-  columns both systems must keep the same (no times, no generated numbers).
-  The kit records what each scenario changed with it.
+- When the task says the test database can be read, the shared
+  `adapters/old.mjs` also gets `snapshot()`: an async function returning
+  `{ table: [rows] }` with the columns both systems must keep the same (no
+  times, no generated numbers), for every table the survey says the system
+  writes, not only this feature's. The kit records what each scenario changed
+  with it. When it exists and misses a table of yours, write a `snapshot()` of
+  that table alone in `adapters/old/<ID>.mjs`; the kit joins the two.
 - Outside systems (tests/bdd/stubs.json): the kit plays them on both runs.
   For a level 3 or 4 dependency the feature calls, write its replies in
   `tests/bdd/stubs/<name>/<ID>.json` (a list of `{ method, path, status,
@@ -214,11 +226,11 @@ or `tests/bdd/steps/common.mjs` only when the task gives them to you.
 - Your feature runs with the shared step files and its own
   (`tests/bdd/steps/<ID>.mjs`), never another feature's. Before writing a
   step, search the shared files and yours for the same sentence and reuse it;
-  never define a sentence twice there. A sentence another feature's file
-  defines is not visible to yours: write your own, or ask for it to move to
-  the shared steps in your report. If you need an adapter function or
-  a shared step in a file you were not given, list it in your report with its
-  name, arguments and what it must do.
+  never define a sentence twice there. A sentence or an adapter function of
+  another feature's file is not visible to yours: write your own in your own
+  files. A change to a shared file sends every feature back to the old run and
+  the review, so list one in your report only when your feature cannot work
+  without it (name, arguments, what it must do).
 - Leave evidence the reviewers will look at: `evidence.shot(page, '<what it
   shows>')` at the screens that matter, `evidence.table`, `evidence.mail`.
 - A correction after a failed old run: the old system is right. Fix the

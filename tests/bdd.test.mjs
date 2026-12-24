@@ -14,14 +14,14 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { copyTree, tempDir, write } from './helpers.mjs';
 import { initInventory, scan, readMappings, analysisConfigDigest } from '../scripts/inventory/index.mjs';
-import { accept, importResolutions, listDecisions, inventoryCheck, init, parseArgs, parseAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
+import { accept, importResolutions, listDecisions, inventoryCheck, init, parseArgs, parseAnswers, parseAllAnswers, fnv, importAnswers, agree, check, newRunProblems, run, status, approve, reopen, readPlan, gaps, ddl, finish, oldDdlFiles, hearingQuestions, testDatabaseProblems, crossCuttingProblems, runtimeProblems, runtimeUntouched, adviceProblems, hasRecommendation, designQuestions, runningQuestions, recommendationRules, ruleProblems, KINDS } from '../scripts/bdd.mjs';
 import { record as recordRun, runNode } from '../scripts/bdd-run.mjs';
 import { renderCompare } from '../scripts/bdd-compare.mjs';
 import { rowKey, summarizeRows, issueText, summarizeComparison, compareRuns, differenceLines, entryPattern, stepKinds, featureFlow, findGaps, flowSvg, screenFlow } from '../scripts/bdd-trail.mjs';
 import { allowedChanges, compareDdl, parseDdl } from '../scripts/ddl.mjs';
-import { baseUrl, startSystem } from '../scripts/system.mjs';
+import { answers as answersAt, baseUrl, startSystem } from '../scripts/system.mjs';
 import { chainProblem } from '../scripts/run.mjs';
-import { createProjectContext, recordState, openFiles, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
+import { createProjectContext, recordState, openFiles, ownAdapter, readAnswers, readRun, readFeatures, testsLock, answerState, agreementProblems, runFile, runImages, readAgreed, recordSeal, sealRecord, shaBytes, ANSWERS_KIND, FEATURES_DIR, stepOwner, featureFileId } from '../scripts/bdd-model.mjs';
 import { renderReview } from '../scripts/bdd-review.mjs';
 
 const KIT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,7 +62,7 @@ function fakeRun(root, side, { status: st = 'passed', shot = true, lock = testsL
     pickles: s.pickles.map((p) => ({ exampleKey: p.exampleKey, line: p.line, values: p.values, checks: passingChecks(s), status: st, error: st === 'passed' ? '' : 'Error: expect(locator).toHaveText(expected) failed\nExpected: "0円"\nReceived: "500円"', evidence: shot ? [{ kind: 'shot', file: 'aaaa.jpg', caption: '注文確認の画面', step: 2, stepText: 'ならば 送料は 0円 と表示される' }] : [], ...pickle })),
   }]));
   fs.mkdirSync(path.dirname(runFile(root, side, f.id)), { recursive: true });
-  const record = { kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root) }), scenarios };
+  const record = { kind: 'spec-relay-bdd-run', execution: { status: st }, side, feature: f.id, at: new Date().toISOString(), ...(runId ? { run: runId } : {}), base: 'http://127.0.0.1:1/', lock: lock.hash, lockFiles: lock.files, ...(side === 'new' && { open: openFiles(root, null, f) }), scenarios };
   const manifestFile = path.join(root, 'migration/analysis/manifest.json');
   if (fs.existsSync(manifestFile)) {
     if (side === 'old') {
@@ -166,6 +166,18 @@ test('the hash of a scenario follows what it checks, not its comments', () => {
   // A background step counts for every scenario under it.
   edit(root, '  ルール: 合計が', '  背景:\n    前提 会員としてログインしている\n\n  ルール: 合計が');
   assert.ok(ord(root).scenarios.every((s, i) => s.hash !== now[i].hash));
+});
+
+test('a column of the example table that no step uses is part of what the reviewers agreed to', () => {
+  const root = repo();
+  const hash = () => ord(root).scenarios.map((s) => s.hash);
+  const before = hash();
+  edit(root, '| 単価  | 送料   |\n        | 4,999 | 500円 |\n        | 5,000 | 0円   |', '| 単価  | 送料   | 手数料 |\n        | 4,999 | 500円 | 0円 |\n        | 5,000 | 0円   | 0円 |');
+  const added = hash();
+  assert.notEqual(added[0], before[0]);
+  assert.deepEqual(added.slice(1), before.slice(1));
+  edit(root, '| 4,999 | 500円 | 0円 |', '| 4,999 | 500円 | 330円 |');
+  assert.notEqual(hash()[0], added[0]);
 });
 
 test('what the kit cannot work with is named, file and line', () => {
@@ -583,6 +595,36 @@ test('answers pasted into a mail saved as HTML or quoted-printable still come in
   assert.match(features(root).problems.join(), /the id @id:ord-001 is also used at/);
 });
 
+test('a mail with the blocks of two people brings both in; a broken one is named, not dropped', () => {
+  const root = repo();
+  const block = (data) => { const json = JSON.stringify(data); return ['-----BEGIN SPEC-RELAY ANSWERS-----', ...Buffer.from(json, 'utf8').toString('base64').match(/.{1,64}/g), `-----END SPEC-RELAY ANSWERS ${fnv(json)}-----`]; };
+  const sato = block(answers(root, '佐藤', allKeep));
+  const tanaka = block(answers(root, '田中', { ...allKeep, 'ORD-001': 'change' }));
+  const dir = tempDir('spec-relay-answers-');
+  // 田中 replies above the quoted answers of 佐藤.
+  const mail = [...tanaka, '', '2026-12-20 佐藤:', ...sato.map((l) => `> ${l}`)].join('\r\n');
+  fs.writeFileSync(path.join(dir, 'mail.txt'), mail);
+  assert.equal(importAnswers(root, [dir], quietly).code, 0);
+  assert.deepEqual(answerState(ord(root), readAnswers(root, 'ORD'))['ORD-001'].current.map((a) => [a.reviewer, a.choice]).sort(), [['佐藤', 'keep'], ['田中', 'change']]);
+  // The markers wrapped on the way: the same answers, read once.
+  const html = sato.join('\r\n').replace('SPEC-RELAY ANSWERS--', 'SPEC-RELAY\r\nANSWERS--').replace('END SPEC', 'END =\r\nSPEC');
+  assert.deepEqual([parseAllAnswers(`${sato.join('\n')}\n${html}`), parseAllAnswers(html)].map((p) => [p.answers.length, p.problems]), [[1, []], [1, []]]);
+  // The same block twice (the text and the HTML of one mail): one that reads is enough.
+  const mangled = [...sato.slice(0, 1), 'AAAA', ...sato.slice(1)];
+  assert.deepEqual([parseAllAnswers([...sato, ...mangled].join('\n'))].map((p) => [p.answers.length, p.problems.length]), [[1, 0]]);
+  const broken = parseAllAnswers([...tanaka, 'x', ...mangled].join('\n'));
+  assert.equal(broken.answers.length, 1);
+  assert.match(broken.problems.join(), /one of the 2 copied blocks: .*checksum/);
+  // A quoted block cut before its end does not swallow the next one.
+  const cut = parseAllAnswers([...sato.slice(0, 3), ...tanaka].join('\n'));
+  assert.equal(cut.answers[0].reviewer, '田中');
+  // Whoever's block was cut, its answers do not go missing silently.
+  for (const lost of [cut, ...[tanaka.slice(0, -1), tanaka.slice(1)].map((own) => parseAllAnswers([...own, ...sato.map((l) => `> ${l}`)].join('\n')))]) {
+    assert.equal(lost.answers.length, 1);
+    assert.match(lost.problems.join(), /another copied block in it is cut or broken/);
+  }
+});
+
 test('import takes a folder of answers', () => {
   const root = repo();
   const dir = tempDir('spec-relay-answers-');
@@ -886,6 +928,10 @@ test('the systems: only this machine unless the person named a host, and --start
   const answering = async () => ({ arrayBuffer: async () => new ArrayBuffer(0) });
   const started = await startSystem('node -e ""', tempDir(), new URL('http://127.0.0.1:1/'), { send: answering });
   assert.match(started.problem, /already answers/);
+  // A development certificate Node.js does not trust: the server answers all the same.
+  const refusing = (code) => async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code } }); };
+  assert.equal(await answersAt('https://localhost:44300/', refusing('DEPTH_ZERO_SELF_SIGNED_CERT')), true);
+  assert.equal(await answersAt('https://localhost:44300/', refusing('ECONNREFUSED')), false);
 });
 
 test('each feature locks the shared files and its own steps, so the next feature\'s steps do not unsettle it', () => {
@@ -911,6 +957,76 @@ test('each feature locks the shared files and its own steps, so the next feature
   // A shared file is everyone's.
   fs.appendFileSync(path.join(root, 'tests/bdd/support.mjs'), '// changed\n');
   assert.notEqual(testsLock(root, 'ORD').hash, before);
+});
+
+test('a feature keeps what only it needs of the adapters in its own files, and the others stay agreed', () => {
+  const root = repo();
+  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品を受け付ける\n\n  @id:RET-001\n  シナリオ: 返品を受け付ける\n    もし 返品する\n');
+  const ret = () => features(root).features.find((f) => f.id === 'RET');
+  fakeRun(root, 'old', { lock: testsLock(root, 'ORD') });
+  take(root, answers(root, '佐藤', allKeep, { lock: testsLock(root, 'ORD').hash }));
+  agree(root, 'ORD', quietly);
+  fakeRun(root, 'new', { lock: testsLock(root, 'ORD') });
+  const before = testsLock(root, 'ORD').hash;
+  write(root, 'tests/bdd/adapters/old/ret.mjs', 'export default { returned: () => 1 };\n');
+  write(root, 'tests/bdd/adapters/new/ret.mjs', 'export default { returned: () => 2 };\n');
+  assert.equal(testsLock(root, 'ORD').hash, before);
+  assert.equal(check(root, ord(root)).done, true, check(root, ord(root)).problems.join('\n'));
+  assert.ok(testsLock(root, 'RET').files['adapters/old/ret.mjs']);
+  assert.equal(testsLock(root, 'RET').files['adapters/new/ret.mjs'], undefined, 'the new side stays open');
+  assert.deepEqual([Object.keys(openFiles(root, null, ord(root))), Object.keys(openFiles(root, null, ret()))], [['adapters/new.mjs', 'paths.json'], ['adapters/new/ret.mjs', 'adapters/new.mjs', 'paths.json']]);
+  assert.deepEqual([ownAdapter(root, 'old', ret()), ownAdapter(root, 'new', ret()), ownAdapter(root, 'old', ord(root))], ['adapters/old/ret.mjs', 'adapters/new/ret.mjs', null]);
+  // A file of nobody under adapters/old/ is shared, and an adapter still may not set replies.
+  write(root, 'tests/bdd/adapters/old/rows.mjs', "import { outside } from '../../support.mjs';\n");
+  assert.notEqual(testsLock(root, 'ORD').hash, before);
+  assert.match(testsLock(root, 'ORD').problems.join(), /adapters\/old\/rows\.mjs uses outside/);
+});
+
+test('a file that depends on what the lock does not see, or an adapter that waits for itself, stops the run', () => {
+  const root = repo();
+  write(root, `${FEATURES_DIR}/受注/返品/返品.feature`, '# language: ja\n@id:RET\n機能: 返品を受け付ける\n\n  @id:RET-001\n  シナリオ: 返品を受け付ける\n    もし 返品する\n');
+  const problem = (rel, text, id = 'ORD') => {
+    write(root, `tests/bdd/${rel}`, text);
+    const found = [testsLock(root, id).problems.join(), testsLock(root, null, createProjectContext(root)).problems.join()];
+    fs.rmSync(path.join(root, 'tests/bdd', rel));
+    assert.equal(found[0], found[1], 'the same alone and with every feature');
+    return found[0];
+  };
+  assert.match(problem('adapters/old/ORD.mjs', "export { default } from './RET.mjs';\n"), /adapters\/old\/ORD\.mjs imports \.\/RET\.mjs, a file of feature RET alone/);
+  assert.match(problem('steps/shared.mjs', "import { a } from './RET.mjs';\n"), /steps\/shared\.mjs imports .* send the other features back/);
+  assert.match(problem('steps/ORD.mjs', "const m = await import('../adapters/new.mjs');\n"), /may change after the review/);
+  assert.match(problem('adapters/old/ORD.mjs', "import { secret } from '../../support.mjs';\n"), /imports support\.mjs, which loads the adapters itself/);
+  assert.equal(problem('steps/ORD.mjs', "import { Given, adapter } from '../support.mjs';\nimport { x } from './ORD/parts.mjs';\nimport { y } from './helpers/y.mjs';\n"), '');
+  assert.match(problem('steps/shared.mjs', "import rules from '../../../app/rules.mjs';\n"), /a file outside tests\/bdd\//);
+  assert.equal(problem('adapters/old/ORD.mjs', "// Do not import '../../support.mjs'\n/** @type {import('../../support.mjs').Page} */\nexport default { async signIn() { await import('../../support.mjs'); } }; // from './RET.mjs'\n"), '');
+  assert.equal(problem('adapters/new/ORD.mjs', "import { db } from '../new.mjs';\nimport { x } from './db.mjs';\n"), '');
+});
+
+test('the shared adapter and the feature\'s own are one: both snapshots together, never the same name twice', async () => {
+  const { joinAdapters } = await recordingTemplate();
+  const joined = joinAdapters({ signIn: () => 'shared', rows: () => ['r'], snapshot: async () => ({ orders: [{ no: 1 }] }) }, { returns() { return this.rows(); }, async snapshot() { return { returns: this.rows() }; } }, 'adapters/old/RET.mjs');
+  assert.equal(joined.signIn(), 'shared');
+  assert.deepEqual(joined.returns(), ['r']);
+  assert.deepEqual(await joined.snapshot(), { orders: [{ no: 1 }], returns: ['r'] });
+  assert.throws(() => joinAdapters({ signIn() {} }, { signIn() {} }, 'adapters/old/RET.mjs'), /adapters\/old\/RET\.mjs and the shared adapter both have signIn/);
+  await assert.rejects(joinAdapters({ snapshot: async () => ({ Orders: [] }) }, { snapshot: async () => ({ orders: [] }) }, 'x').snapshot(), /同じ表/);
+});
+
+test('every mail the business has not seen is evidence: one shown mail stands for one sent mail', async () => {
+  const { unshownMails } = await recordingTemplate();
+  // An address that ends with another is not that other one.
+  const two = ['info@x.jp', 'admin-info@x.jp'].map((a) => ({ to: [a], subject: 'S', body: a }));
+  assert.deepEqual(unshownMails([{ kind: 'mail', to: '管理者 <admin-info@x.jp>', subject: 'S', body: '' }], two).map((m) => m.to), ['info@x.jp']);
+  for (const to of ['info@x.jp，admin-info@x.jp', '宛先：info@x.jp様／admin-info@x.jp', "'info@x.jp'・<admin-info@x.jp>."]) assert.deepEqual(unshownMails([{ kind: 'mail', to, subject: 'S', body: '' }], [{ ...two[0], cc: ['admin-info@x.jp'] }]), [], to);
+  const mail = (to, more = {}) => ({ to: [to], cc: [], subject: 'ご注文', body: `${to} 様`, ...more });
+  const customer = mail('c@example.com'); const admin = mail('admin@example.com');
+  assert.deepEqual(unshownMails([], [customer, admin]).map((m) => m.to), ['c@example.com', 'admin@example.com']);
+  const shown = { kind: 'mail', to: 'お客様 <C@example.com>', subject: 'ご注文', body: '' };
+  assert.deepEqual(unshownMails([shown], [customer, admin]).map((m) => m.to), ['admin@example.com']);
+  assert.equal(unshownMails([shown], [customer, customer]).length, 1);
+  assert.deepEqual(unshownMails([{ kind: 'mail', to: '', subject: 'ご注文', body: 'admin@example.com 様' }], [customer, admin]).map((m) => m.to), ['c@example.com']);
+  // A copy nobody named is shown, with who got it.
+  assert.deepEqual(unshownMails([shown], [mail('c@example.com', { bcc: ['audit@example.com'] })]).map((m) => m.bcc), ['audit@example.com']);
 });
 
 test('after the tests changed, earlier 「このままでよい」 answers are asked again instead of folded', () => {
@@ -1111,6 +1227,16 @@ test('旧側対象外の自動例は新側で検査し、手動も結果を必�
   }
 });
 
+test('gaps names a snapshot() that could not read, while the adapter can still change', () => {
+  const root = repo();
+  fakeRun(root, 'old');
+  const file = runFile(root, 'old', 'ORD');
+  const run1 = JSON.parse(fs.readFileSync(file, 'utf8'));
+  run1.scenarios['ORD-001'].pickles[0].data = { error: '実行前の snapshot()：no such column: totl' };
+  fs.writeFileSync(file, JSON.stringify(run1));
+  assert.match(gaps(root, ord(root)).problems.join('\n'), /ORD-001: the data was not read \(.*totl\); fix snapshot\(\)/);
+});
+
 test('gaps: entry points by address and method, and 結果 steps that check nothing', () => {
   assert.equal(entryPattern('夜間バッチ'), null);
   assert.ok(entryPattern('/orders/*').re.test('/orders/12'));
@@ -1176,8 +1302,8 @@ async function recordingTemplate() {
       support.test.specRelayRecord[0]({ $bddContext, $testInfo: { status: 'passed' }, evidence }, async () => {
         if (!methods) return;
         const handlers = {};
-        const page = { on: (name, fn) => { handlers[name] = fn; }, isClosed: () => true };
-        await support.test.page({ page, evidence }, async () => {
+        const context = { on: (name, fn) => { handlers[name] = fn; } };
+        await support.test.context({ context, evidence }, async () => {
           for (const method of methods) {
             handlers.request({ method: () => method, url: () => 'http://localhost/app/orders?op=save&secret=x&id=1', resourceType: () => 'xhr' });
           }
@@ -1370,6 +1496,42 @@ CREATE TABLE tmp (a int); DROP TABLE IF EXISTS tmp;`);
   const taxed = compareDdl(parseDdl('CREATE TABLE orders (id int, tax int); CREATE TABLE items (id int, tax int);'), parseDdl('CREATE TABLE orders (id int); CREATE TABLE items (id int);'), allowedChanges('## データベース\n\n| a | b | c |\n|---|---|---|\n| `orders.tax` | | |\n'));
   assert.deepEqual(taxed.problems, ['items.tax: not in the new schema', 'items: 2 column(s) on the old system, 1 on the new']);
   assert.equal(ddl(tempDir(), { new: ['x'] }).code, 2);
+});
+
+test('ddl: the same name in two schemas is two tables, and a column may be called key or index', () => {
+  const both = 'CREATE TABLE dbo.orders (id int, no int);\nGO\nCREATE TABLE [history].[orders] (id int);\nGO\nALTER TABLE history.orders ADD moved date;';
+  const old = parseDdl(both);
+  assert.deepEqual([...old].map(([k, t]) => [k, t.columns]), [['orders', ['id', 'no']], ['history.orders', ['id', 'moved']]]);
+  const compare = (sql, design = '') => compareDdl(old, parseDdl(sql), allowedChanges(`## データベース\n\n| a | b |\n|---|---|\n${design}`)).problems;
+  assert.deepEqual(compare('CREATE TABLE orders (id int, no int);'), ['table history.orders: not in the new schema']);
+  assert.deepEqual(compare('CREATE TABLE orders (id int, no int);', '| `orders` | |\n'), ['table history.orders: not in the new schema'], 'a bare name does not say which');
+  assert.deepEqual(compare('CREATE TABLE orders (id int, no int);', '| `history.orders` | |\n'), []);
+  // The other order, and dbo called public: paired by schema, then by what is left.
+  assert.deepEqual(compare('CREATE TABLE history.orders (id int, moved date); CREATE TABLE public.orders (id int, no int);'), []);
+  assert.deepEqual(compare('CREATE TABLE history.orders (id int); CREATE TABLE public.orders (id int, no int);', '| `history.orders.moved` | |\n'), []);
+  assert.deepEqual([...parseDdl(`${both}\nDROP TABLE history.orders;`).keys()], ['orders']);
+  // key and index as columns, and as what MySQL and SQL Server write for an index.
+  const cols = (body) => parseDdl(`CREATE TABLE s (${body});`).get('s').columns;
+  assert.deepEqual(cols("key varchar(20) not null, index int, value text, key2 int"), ['key', 'index', 'value', 'key2']);
+  assert.deepEqual(cols('a int, key nvarchar(max), INDEX ix NONCLUSTERED (a), INDEX ix2 (a)'), ['a', 'key']);
+  assert.deepEqual(cols('a int, KEY (a), KEY `ix` (`a`), KEY ix3 USING BTREE (a), UNIQUE KEY u (a), FULLTEXT KEY f (a)'), ['a']);
+  assert.deepEqual(cols('key int primary key references other(id), a int'), ['key', 'a']);
+  assert.deepEqual(cols('a int, INDEX cci CLUSTERED COLUMNSTORE, INDEX ih NONCLUSTERED HASH (a) WITH (BUCKET_COUNT=1024)'), ['a']);
+  // One of the two written without a schema is still another table.
+  const audit = parseDdl('CREATE TABLE orders (id int, secret int); CREATE TABLE audit.orders (id int);');
+  assert.deepEqual(compareDdl(audit, parseDdl('CREATE TABLE audit.orders (id int); CREATE TABLE dbo.orders (id int);')).problems, ['orders.secret: not in the new schema', 'orders: 2 column(s) on the old system, 1 on the new']);
+  assert.deepEqual(compareDdl(audit, parseDdl('CREATE TABLE orders (id int, secret int);'), { gone: new Set(['orders']), added: new Set() }).problems, ['table audit.orders: not in the new schema']);
+  assert.deepEqual(compareDdl(audit, parseDdl('CREATE TABLE audit.orders (id int);'), { gone: new Set(['audit.orders']), added: new Set() }).problems, ['table orders: not in the new schema']);
+  assert.deepEqual(parseDdl('CREATE TABLE history.orders (id int); CREATE TABLE public.orders (id int); ALTER TABLE orders ADD total int;').get('orders').columns, ['id']);
+  assert.equal(parseDdl('CREATE TABLE dbo.orders (id int); DROP TABLE staging.orders;').size, 1);
+  assert.deepEqual(parseDdl('CREATE TABLE orders (id int); ALTER TABLE shop.orders ADD total int;').get('orders').columns, ['id', 'total']);
+  assert.deepEqual(parseDdl('CREATE TABLE archive.orders (id int); CREATE TABLE orders (id int); ALTER TABLE shop.orders ADD tax int;').get('dbo.orders').columns, ['id', 'tax']);
+  assert.equal(parseDdl('CREATE TABLE archive.orders (id int); DROP TABLE IF EXISTS dbo.orders; CREATE TABLE dbo.orders (id int);').size, 2);
+  // What cannot be told apart is said, not dropped.
+  const unsaid = [];
+  parseDdl('CREATE TABLE shop.orders (id int); CREATE TABLE archive.orders (id int); ALTER TABLE orders ADD tax int; CREATE TABLE tmp (id int); DROP TABLE shop.tmp;', new Map(), unsaid);
+  assert.deepEqual(unsaid.map((w) => w.split(':')[0]), ['ALTER TABLE orders not applied', 'DROP TABLE shop.tmp not applied']);
+  assert.deepEqual(parseDdl('CREATE TABLE sales.orders (id int); ALTER TABLE orders ADD total int;').get('orders').columns, ['id', 'total']);
 });
 
 test('--start: a launcher that returns 0 is waited for; a redirect is one command', async () => {
@@ -1596,7 +1758,7 @@ test('scenarios run on the old system, go through the review page and then judge
   assert.equal(page.code, 0, page.problems?.join('\n'));
   const reviewHtml = fs.readFileSync(page.file, 'utf8');
   assert.match(reviewHtml, /<svg viewBox="[^"]+" width="\d+" height="\d+" class="dia screens"[^>]*aria-label="「注文を確定する」の画面の流れ：カート、注文確認、注文完了"/);
-  assert.match(reviewHtml, /ほかのシステムへの連絡（テスト用の受け口で受けたもの）：<code>warehouse：POST \/shipments<\/code>、<code>mail：メール「ご注文ありがとうございます」<\/code>/);
+  assert.match(reviewHtml, /ほかのシステムへの連絡（テスト用の受け口で受けたもの）：<code>warehouse：POST \/shipments<\/code>、<code>mail：メール「ご注文ありがとうございます」（[^）]+）<\/code>/);
   assert.match(reviewHtml, /<span class="fl-sc first" title="\/cart\.php">カート<\/span><span class="fl-to" aria-hidden="true">→<\/span><span class="fl-sc" title="\/confirm\.php">注文確認<\/span>/);
   const { chromium } = createRequire(path.join(KIT, 'templates', 'bdd', 'package.json'))('@playwright/test');
   const channel = process.env.SPEC_RELAY_E2E_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
@@ -1680,6 +1842,103 @@ test('scenarios run on the old system, go through the review page and then judge
     }
     assert.deepEqual(errors, []);
   } finally { await viewer.close(); }
+});
+
+// What only a browser shows: windows, and what a page keeps between openings.
+test('pop-ups, a feature\'s own adapter and two mails of one subject judge the new system too; a page asks again after the tests changed', { skip: !REAL && 'set SPEC_RELAY_E2E_REAL=1 to run Playwright for real', timeout: 10 * 60 * 1000 }, async () => {
+  const root = tempDir('spec-relay-popup-');
+  init(root);
+  fs.symlinkSync(MODULES, path.join(root, 'tests', 'bdd', 'node_modules'), 'junction');
+  const smtpPort = await freePort();
+  process.env.SHOP_SMTP_PORT = String(smtpPort);
+  write(root, 'tests/bdd/stubs.json', JSON.stringify({ mail: { kind: 'mail', port: smtpPort } }));
+  write(root, `${FEATURES_DIR}/受注/承認/承認.feature`, '# language: ja\n@id:POP\n機能: 注文を承認する\n\n  @id:POP-001\n  シナリオ: 別の画面で承認する\n    もし 別の画面で承認する\n    ならば 承認済みと表示される\n');
+  write(root, 'tests/bdd/steps/POP.mjs', `import { When, Then, expect, at, adapter } from '../support.mjs';
+let popup;
+When('別の画面で承認する', async ({ page }) => {
+  await page.goto(at('/top'));
+  [popup] = await Promise.all([page.waitForEvent('popup'), page.getByRole('link').click()]);
+  await popup.getByRole('button').click();
+});
+Then('承認済みと表示される', async () => { await expect(popup.getByText(adapter.approved())).toBeVisible(); });
+`);
+  for (const side of ['old', 'new']) write(root, `tests/bdd/adapters/${side}/POP.mjs`, "export default { approved: () => '承認済み' };\n");
+  write(root, 'migration/plan.md', '## 機能\n\n| 順番 | ID | 機能 | コンテキスト | 入口 |\n|---|---|---|---|---|\n| 1 | POP | 承認 | 受注 | `/top`、`/approve`、`POST /approve/save` |\n');
+  const lines = [];
+  const say = { out: (l) => lines.push(l) };
+  const go = async (side, flavor = '') => {
+    const port = await freePort();
+    lines.length = 0;
+    const r = await run(root, side, parseArgs(['--base', `http://127.0.0.1:${port}`, '--start', `node "${path.join(KIT, 'tests/fixtures/popup.cjs')}" ${port} ${flavor}`]), say);
+    assert.equal(r.code, 0, [...r.problems, ...lines].join('\n'));
+  };
+  const pop = () => features(root).features[0];
+  await go('old');
+  const [p] = readRun(root, 'old', 'POP').scenarios['POP-001'].pickles;
+  assert.deepEqual(p.visits.map((v) => [v.path, v.title]), [['/top', '一覧'], ['/approve', '承認'], ['/approve/save', '済み']]);
+  assert.deepEqual(p.writeCounts, [{ method: 'POST', path: '/approve/save', count: 1 }]);
+  assert.deepEqual(gaps(root, pop()).problems, []);
+  assert.deepEqual(p.evidence.filter((e) => e.kind === 'mail').map((e) => e.to), ['customer@example.com', 'admin@example.com']);
+
+  const { chromium } = createRequire(path.join(MODULES, '..', 'package.json'))('@playwright/test');
+  const channel = process.env.SPEC_RELAY_E2E_CHANNEL || (process.platform === 'win32' ? 'msedge' : undefined);
+  const browser = await chromium.launch(process.env.SPEC_RELAY_E2E_EXECUTABLE ? { executablePath: process.env.SPEC_RELAY_E2E_EXECUTABLE } : { channel });
+  try {
+    const tab = await (await browser.newContext({ acceptDownloads: true })).newPage();
+    const open = async (options) => { const page = renderReview(root, 'POP', options); assert.equal(page.code, 0); await tab.goto(pathToFileURL(page.file).href); };
+    const checked = () => tab.locator('.ans input:checked').count();
+    // An answer on a draft page is not an answer to the page with the evidence.
+    const kept = fs.readFileSync(runFile(root, 'old', 'POP'));
+    fs.rmSync(runFile(root, 'old', 'POP'));
+    await open({ out: 'draft.html', draft: true });
+    await tab.fill('#reviewer', '佐藤');
+    await tab.locator('label.choice', { hasText: 'このままでよい' }).click();
+    await tab.locator('[data-comment="POP-001"]').fill('月末も同じ');
+    fs.writeFileSync(runFile(root, 'old', 'POP'), kept);
+    await open({ out: 'one.html' });
+    assert.equal(await checked(), 0);
+    assert.equal(await tab.locator('[data-comment="POP-001"]').inputValue(), '月末も同じ');
+    await tab.locator('label.choice', { hasText: 'このままでよい' }).click();
+    await tab.reload();
+    assert.equal(await checked(), 1, 'the same page opened again keeps the answer');
+    const [download] = await Promise.all([tab.waitForEvent('download'), tab.click('#export')]);
+    const file = path.join(tempDir(), 'answers.json');
+    await download.saveAs(file);
+    assert.equal(importAnswers(root, [file], quietly).code, 0);
+    // The tests change, the old system runs again: the page asks again.
+    fs.appendFileSync(path.join(root, 'tests/bdd/steps/POP.mjs'), '// changed\n');
+    await go('old');
+    await open({ out: 'two.html' });
+    assert.match(await tab.textContent('main'), /もう一度お答えください/);
+    assert.equal(await checked(), 0);
+    assert.equal(agree(root, 'POP', quietly).code, 1);
+  } finally { await browser.close(); }
+  // Later than the answer the page exported above, by the machine's clock.
+  take(root, { ...answers(root, '佐藤', { 'POP-001': 'keep' }, { feature: pop(), lock: testsLock(root, 'POP').hash }), exportedAt: new Date().toISOString() });
+  const agreed = agree(root, 'POP', quietly);
+  assert.equal(agreed.code, 0, agreed.problems?.join('\n'));
+  await go('new', 'double');
+  assert.match(check(root, pop()).differences.join('\n'), /POST \/approve\/save　旧1回・新2回/);
+  await go('new');
+  assert.deepEqual(check(root, pop()).differences, []);
+});
+
+test('the old system turns out not to run after a failed run: the feature goes on from the code', () => {
+  const root = repo();
+  fakeRun(root, 'old', { status: 'failed' });
+  const file = path.join(root, FEATURE);
+  write(root, 'migration/kit.json', JSON.stringify({ oldSystem: 'none' }));
+  assert.equal(renderReview(root, 'ORD', { out: 'x.html' }).code, 1, 'a scenario that still needs the old system is not let through');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/@id:(ORD-\d+)/g, '@id:$1 @元で未確認'));
+  const failed = JSON.parse(fs.readFileSync(runFile(root, 'old', 'ORD'), 'utf8'));
+  fs.writeFileSync(runFile(root, 'old', 'ORD'), JSON.stringify({ ...failed, execution: { status: 'failed', stage: 'start', reason: 'PROCESS_LAUNCH_ERROR' }, lock: 'other', scenarios: {} }));
+  const page = renderReview(root, 'ORD', { out: 'none.html' });
+  assert.equal(page.code, 0, page.problems?.join('\n'));
+  const meta = JSON.parse(fs.readFileSync(page.file, 'utf8').match(/id="meta">([\s\S]*?)<\/script>/)[1]);
+  assert.deepEqual([meta.lock, meta.draft], [testsLock(root, ord(root)).hash, false]);
+  take(root, answers(root, '佐藤', allKeep));
+  const agreed = agree(root, 'ORD', quietly);
+  assert.equal(agreed.code, 0, agreed.problems?.join('\n'));
 });
 
 test('a draft page made before the old run carries no tests lock, so its answers cannot agree', () => {

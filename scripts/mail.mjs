@@ -45,13 +45,16 @@ function splitHead(raw) {
   const head = text.slice(0, end);
   const body = raw.subarray(m ? end + m[0].length : raw.length);
   const headers = {};
+  // .NET's pickup folder writes one X-Receiver line per recipient, Bcc included.
+  const receivers = [];
   for (const line of head.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/)) {
     const i = line.indexOf(':');
     if (i <= 0) continue;
     const key = line.slice(0, i).trim().toLowerCase();
+    if (key === 'x-receiver') receivers.push(line.slice(i + 1).trim());
     if (!(key in headers)) headers[key] = line.slice(i + 1).trim();
   }
-  return { headers, body };
+  return { headers, body, receivers };
 }
 
 // A parameter of a header (charset, boundary, filename), with RFC 2231's
@@ -130,16 +133,24 @@ const addresses = (value) => {
   return parts.map((a) => { const m = a.match(/<([^>]+)>/); return (m ? m[1] : a.replace(/\([^)]*\)/g, '')).trim(); }).filter(Boolean);
 };
 
-// { from, to: [], cc: [], subject, body, attachments: [] }; envelope recipients
-// (RCPT TO) count as To when the header has none (a Bcc).
+// { from, to: [], cc: [], bcc: [], subject, body, attachments: [] }. A Bcc is
+// who got the mail without standing in To or Cc: from the envelope (RCPT TO),
+// from the X-Receiver lines of a .NET pickup folder, or from a Bcc header (PHP
+// hands it to sendmail as written). It counts as To when the header has none.
 export function parseMail(raw, { envelopeTo = [] } = {}) {
   unknown = new Set();
-  const { headers, body } = splitHead(Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), 'utf8'));
+  const { headers, body, receivers } = splitHead(Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), 'utf8'));
   const { text, attachments } = partText(headers, body);
   const to = addresses(headers.to);
   const cc = addresses(headers.cc);
   const listed = new Set([...to, ...cc].map((a) => a.toLowerCase()));
-  const bcc = envelopeTo.filter((a) => !listed.has(String(a).toLowerCase()));
+  const bcc = [];
+  for (const a of [...envelopeTo, ...receivers.flatMap(addresses), ...addresses(headers.bcc)]) {
+    const key = String(a).toLowerCase();
+    if (!listed.has(key)) { listed.add(key); bcc.push(a); }
+  }
+  // Their order says nothing, and each way of sending has its own.
+  bcc.sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : 1));
   return {
     from: addresses(headers.from)[0] ?? '',
     to: to.length ? to : bcc,

@@ -284,6 +284,8 @@ export function findGaps(feature, oldRun, entries = [], deps = [], options = {})
     const guessed = [...new Set(calls.filter((c) => [1, 2, 3].includes(level.get(c.name)) && GUESSED.has(c.answeredBy)).map((c) => `${c.name} (level ${level.get(c.name)}${c.answeredBy === 'recording of another call' ? ', a recording of another call' : ''})`))];
     if (guessed.length && !s.tags.includes(TAG.estimated)) problems.push(`${s.id}: got answers that are not the real system's from ${guessed.join(', ')} but has no ${TAG.estimated}; tag it, so the review shows them as guessed, or let the real or recorded system answer`);
     for (const c of calls.filter((x) => x.answeredBy === 'none')) problems.push(`${s.id}: ${c.name} had no reply for ${c.method} ${c.path}${c.query ?? ''} (it got 501); add one in tests/bdd/stubs/${c.name}/`);
+    const unread = (r.pickles ?? []).find((p) => p.data?.error)?.data.error;
+    if (unread) problems.push(`${s.id}: the data was not read (${unread}); fix snapshot() of the old adapter before the review, since a change after it sends the features back`);
     for (const p of r.pickles ?? []) if (p.outside?.error) notes.push(`${s.id}: the outside systems were not read (${p.outside.error})`);
   }
   // A guess or a scenario read from the code only says why, for the reviewers.
@@ -371,7 +373,7 @@ function stateDifferences(a, b) {
 
 // What the systems sent to the outside systems (calls and mails) and the other
 // did not: [{ name, kind, onlyOld: [label], onlyNew: [label] }].
-const outsideLabel = (item) => ('subject' in item ? `mail 「${item.subject}」 to ${(item.to ?? []).join(', ')}` : `${item.method} ${item.path}${item.query ?? ''}`);
+const outsideLabel = (item) => ('subject' in item ? `mail 「${item.subject}」 to ${(item.to ?? []).join(', ')}${item.cc?.length ? ` cc ${item.cc.join(', ')}` : ''}${item.bcc?.length ? ` bcc ${item.bcc.join(', ')}` : ''}` : `${item.method} ${item.path}${item.query ?? ''}`);
 export function outsideDifferences(po, pn) {
   const a = po?.outside; const b = pn?.outside;
   if (!a && !b) return [];

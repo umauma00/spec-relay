@@ -7,7 +7,7 @@
 // so that V1__, V2__ migrations apply in turn), from MySQL, PostgreSQL, SQL
 // Server, Oracle and SQLite, in UTF-8, UTF-16 (what SQL Server Management
 // Studio writes) or Shift_JIS. Names compare without quotes, brackets, schema
-// and case, Japanese names included. Types are not compared: the same meaning
+// and case, Japanese names included; the same name in two schemas is two tables. Types are not compared: the same meaning
 // has other names in another database. What it cannot read (CREATE TABLE ...
 // AS SELECT, LIKE, sp_rename) it names in its warnings, so that a person
 // writes those tables in design.md instead of trusting a silent pass.
@@ -29,6 +29,13 @@ const NAME = String.raw`${PART}(?:\s*\.\s*${PART})*`;
 const parts = (name) => String(name ?? '').trim().match(new RegExp(PART, 'gu')) ?? [''];
 // The last part of schema.table, without quotes: the name as both sides know it.
 export const bareName = (name) => { const p = parts(name); return unquote(p[p.length - 1]).toLowerCase(); };
+// Its schema (sales of sales.orders). The default one is '': orders, dbo.orders
+// (SQL Server) and public.orders (PostgreSQL) are the same table.
+const DEFAULT_SCHEMA = new Set(['dbo', 'public']);
+const schemaName = (name) => {
+  const p = parts(name); const s = p.length > 1 ? unquote(p[p.length - 2]).toLowerCase() : '';
+  return DEFAULT_SCHEMA.has(s) ? '' : s;
+};
 const re = (source) => new RegExp(source, 'iu');
 
 // The text without comments and string contents (a ';' or '(' inside a
@@ -95,10 +102,40 @@ function topLevel(body) {
 }
 
 const columnName = (def) => bareName(def.match(new RegExp(`^${PART}`, 'u'))?.[0] ?? '');
-const CONSTRAINT = /^(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE(?:\s+(?:KEY|INDEX))?\s*[(`"[\w]|UNIQUE\s*\(|KEY|INDEX|FULLTEXT|SPATIAL|CHECK|EXCLUDE|PERIOD\s+FOR)\b/i;
+const CONSTRAINT = /^(?:CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE(?:\s+(?:KEY|INDEX))?\s*[(`"[\w]|UNIQUE\s*\(|FULLTEXT|SPATIAL|CHECK|EXCLUDE|PERIOD\s+FOR)\b/i;
 
-// The tables of SQL text: Map(name -> { name, columns: [names] }), applied in
-// order; what could not be read goes in `warnings`.
+// KEY and INDEX start a constraint only with an index's list of columns after
+// them (KEY idx (a), INDEX ix NONCLUSTERED (a)): `key varchar(20)` is a column.
+const INDEX_WORDS = String.raw`(?:\s+(?:UNIQUE|CLUSTERED|NONCLUSTERED|COLUMNSTORE|USING\s+\w+))*`;
+const INDEX_LIST = new RegExp(String.raw`^(?:KEY|INDEX)\b(?:\s*${PART})?${INDEX_WORDS}\s*\(\s*(?!\d|'|max\b)`, 'iu');
+// SQL Server's INDEX cci CLUSTERED COLUMNSTORE has no list, and HASH stands before one.
+const INDEX_KIND = new RegExp(String.raw`^INDEX\s+${PART}\s+(?:UNIQUE\s+)?(?:CLUSTERED|NONCLUSTERED|HASH)\b`, 'iu');
+const isConstraint = (def) => (/^(?:KEY|INDEX)\b/i.test(def) ? INDEX_LIST.test(def) || INDEX_KIND.test(def) : CONSTRAINT.test(def));
+
+// The key of the table a DROP, ALTER or RENAME means, or undefined. Without one
+// in its schema, a statement that names no schema means the only table there is,
+// and one that names a schema the table written without (USE shop; CREATE TABLE
+// orders; ALTER TABLE shop.orders). A DROP does not go that far: a table gone by
+// mistake would hide a difference. What it leaves out it names in `warnings`.
+function keyOf(tables, name, warnings, { drop = false } = {}) {
+  const bare = bareName(name); const schema = schemaName(name); const named = parts(name).length > 1;
+  const same = [...tables].filter(([, t]) => t.bare === bare);
+  const found = same.find(([, t]) => t.schema === schema)
+    ?? (named ? (drop ? undefined : same.find(([, t]) => !t.named)) : same.length === 1 ? same[0] : undefined);
+  if (!found && same.length && !(drop && named && same.every(([, t]) => t.named))) warnings.push(`${drop ? 'DROP' : 'ALTER'} TABLE ${name.trim()} not applied: ${same.length === 1 ? 'the table of that name stands in another schema or in none' : 'several schemas have a table of that name'}; write the schema there, or the change in design.md`);
+  return found?.[0];
+}
+// Puts a table in. The same name in two schemas is two tables: the second has
+// its schema in its key.
+function putTable(tables, name, columns) {
+  const bare = bareName(name); const schema = schemaName(name);
+  const there = [...tables].filter(([, x]) => x.bare === bare);
+  const same = there.find(([, x]) => x.schema === schema);
+  tables.set(same ? same[0] : there.length ? `${schema || 'dbo'}.${bare}` : bare, { name: unquote(parts(name).pop()), bare, schema, named: parts(name).length > 1, columns });
+}
+
+// The tables of SQL text: Map(name -> { name, bare, schema, columns: [names] }),
+// applied in order; what could not be read goes in `warnings`.
 export function parseDdl(sql, tables = new Map(), warnings = []) {
   const text = clean(String(sql ?? '').replace(/^\uFEFF/, ''));
   for (const st of statements(text)) {
@@ -109,24 +146,24 @@ export function parseDdl(sql, tables = new Map(), warnings = []) {
       for (let i = open; i < st.length; i += 1) { if (st[i] === '(') depth += 1; if (st[i] === ')') { depth -= 1; if (depth === 0) { end = i; break; } } }
       const defs = topLevel(st.slice(open + 1, end < 0 ? st.length : end));
       if (defs.some((d) => /^LIKE\s/i.test(d))) { warnings.push(`CREATE TABLE ${unquote(parts(m[1]).pop())} (LIKE ...) not read: write its columns in design.md`); continue; }
-      const columns = defs.filter((d) => !CONSTRAINT.test(d)).map(columnName).filter(Boolean);
-      tables.set(bareName(m[1]), { name: unquote(parts(m[1]).pop()), columns });
+      const columns = defs.filter((d) => !isConstraint(d)).map(columnName).filter(Boolean);
+      putTable(tables, m[1], columns);
       continue;
     }
     if (m) { warnings.push(`CREATE TABLE ${unquote(parts(m[1]).pop())} without a column list (AS SELECT, LIKE, PARTITION OF) not read: write its columns in design.md`); continue; }
     m = st.match(re(String.raw`^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${NAME}(?:\s*,\s*${NAME})*)`));
-    if (m) { for (const t of m[1].split(/\s*,\s*/)) tables.delete(bareName(t)); continue; }
+    if (m) { for (const t of m[1].split(/\s*,\s*/)) tables.delete(keyOf(tables, t, warnings, { drop: true })); continue; }
     m = st.match(re(String.raw`^(?:ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+RENAME\s+TO\s+(${NAME})|RENAME\s+TABLE\s+(${NAME})\s+TO\s+(${NAME}))`));
     if (m) {
-      const from = bareName(m[1] ?? m[3]); const to = m[2] ?? m[4];
+      const from = keyOf(tables, m[1] ?? m[3], warnings); const to = m[2] ?? m[4];
       const t = tables.get(from);
-      if (t) { tables.delete(from); tables.set(bareName(to), { ...t, name: unquote(parts(to).pop()) }); }
+      if (t) { tables.delete(from); putTable(tables, schemaName(to) || !t.schema ? to : `"${t.schema}".${to}`, t.columns); }
       continue;
     }
     if (/^EXEC(?:UTE)?\s+sp_rename\b/i.test(st)) { warnings.push('sp_rename not read: write the renamed table or column in design.md'); continue; }
     m = st.match(re(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${NAME})\s+([\s\S]+)$`));
     if (m) {
-      const t = tables.get(bareName(m[1]));
+      const t = tables.get(keyOf(tables, m[1], warnings));
       if (!t) continue;
       // T-SQL lists several columns after one ADD or DROP COLUMN: "DROP COLUMN a, b".
       let last = null;
@@ -141,15 +178,15 @@ export function parseDdl(sql, tables = new Map(), warnings = []) {
         a = action.match(/^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?([\s\S]+)$/i);
         if (a) {
           last = null;
-          if (CONSTRAINT.test(a[1].trim())) continue;
+          if (isConstraint(a[1].trim())) continue;
           const inner = a[1].trim().replace(/^\(([\s\S]*)\)$/, '$1');
-          for (const def of topLevel(inner)) if (!CONSTRAINT.test(def)) { const c = columnName(def); if (c && !t.columns.includes(c)) t.columns.push(c); }
+          for (const def of topLevel(inner)) if (!isConstraint(def)) { const c = columnName(def); if (c && !t.columns.includes(c)) t.columns.push(c); }
           last = 'add';
           continue;
         }
         if (/^(?:ALTER|MODIFY)\b/i.test(action)) { last = null; continue; }
         if (last === 'drop') { const c = columnName(action); t.columns = t.columns.filter((x) => x !== c); continue; }
-        if (last === 'add' && !CONSTRAINT.test(action)) { const c = columnName(action); if (c && !t.columns.includes(c)) t.columns.push(c); }
+        if (last === 'add' && !isConstraint(action)) { const c = columnName(action); if (c && !t.columns.includes(c)) t.columns.push(c); }
       }
     }
   }
@@ -207,29 +244,67 @@ export function allowedChanges(designText) {
   return { gone, added };
 }
 
+// The tables of both sides beside each other: [{ bare, old, new, label, schema }].
+// A name that stands once on each side pairs whatever its schema. One that
+// stands in two schemas pairs by schema first (the default one of each product
+// is the same), then the ones left in order; its label names the schema.
+function pairTables(oldTables, newTables) {
+  const byBare = new Map();
+  for (const [side, tables] of [['old', oldTables], ['new', newTables]]) {
+    for (const t of tables.values()) {
+      if (!byBare.has(t.bare)) byBare.set(t.bare, { old: [], new: [] });
+      byBare.get(t.bare)[side].push(t);
+    }
+  }
+  const out = [];
+  for (const [bare, sides] of byBare) {
+    const several = sides.old.length > 1 || sides.new.length > 1;
+    const left = [...sides.new];
+    const take = (i) => (i < 0 ? undefined : left.splice(i, 1)[0]);
+    const pairs = sides.old.map((o) => ({ old: o, new: several ? take(left.findIndex((n) => n.schema === o.schema)) : take(0) }));
+    for (const p of pairs) p.new ??= take(0);
+    for (const n of left) pairs.push({ new: n });
+    for (const p of pairs) {
+      const t = p.old ?? p.new;
+      out.push({ ...p, bare, label: several && t.schema ? `${t.schema}.${t.name}` : t.name, several, schema: t.schema });
+    }
+  }
+  return out;
+}
+
 // What differs by name: { problems: [lines], allowed: [lines] }.
 // An exception names a table (`orders`, `dbo.orders`) or one column of one
-// table (`orders.tax`): a bare column name never excuses every table.
+// table (`orders.tax`): a bare column name never excuses every table. Of a name
+// that stands in two schemas, a table outside the default one is excused only
+// with its schema (`history.orders`, `history.orders.tax`).
 export function compareDdl(oldTables, newTables, allowed = { gone: new Set(), added: new Set() }) {
   const problems = []; const ok = [];
   const say = (allowedHere, line) => (allowedHere ? ok : problems).push(line);
-  const known = new Set([...oldTables.keys(), ...newTables.keys()]);
+  const pairs = pairTables(oldTables, newTables);
+  const known = new Set(pairs.map((p) => p.bare));
   const split = (entry) => entry.match(new RegExp(PART, 'gu'))?.map((x) => unquote(x).toLowerCase()) ?? [];
-  const tableIn = (set, table) => [...set].some((e) => { const p = split(e); return p[p.length - 1] === table && (p.length === 1 || !known.has(p[p.length - 2])); });
-  const columnIn = (set, table, column) => [...set].some((e) => { const p = split(e); return p.length >= 2 && p[p.length - 2] === table && p[p.length - 1] === column; });
-  const rule = (set) => ({ has: (k) => (k.includes('.') ? columnIn(set, ...k.split('.')) : tableIn(set, k)) });
+  const inSchema = (written, schema) => (DEFAULT_SCHEMA.has(written) ? '' : written ?? '') === schema;
+  const rule = (set) => {
+    const entries = [...set].map(split);
+    return {
+      table: ({ bare, schema, several }) => entries.some((p) => p[p.length - 1] === bare && (several ? inSchema(p[p.length - 2], schema) : p.length === 1 || !known.has(p[p.length - 2]))),
+      column: ({ bare, schema, several }, c) => entries.some((p) => p.length >= 2 && p[p.length - 1] === c && p[p.length - 2] === bare && (!several || inSchema(p[p.length - 3], schema))),
+    };
+  };
   const may = { gone: rule(allowed.gone), added: rule(allowed.added) };
-  for (const [key, t] of oldTables) {
-    const n = newTables.get(key);
-    if (!n) { say(may.gone.has(key), `table ${t.name}: not in the new schema`); continue; }
-    for (const c of t.columns) if (!n.columns.includes(c)) say(may.gone.has(`${key}.${c}`), `${t.name}.${c}: not in the new schema`);
-    for (const c of n.columns) if (!t.columns.includes(c)) say(may.added.has(`${key}.${c}`), `${t.name}.${c}: only in the new schema`);
+  const onlyNew = [];
+  for (const p of pairs) {
+    const { old: t, new: n, label } = p;
+    if (!t) { onlyNew.push(p); continue; }
+    if (!n) { say(may.gone.table(p), `table ${label}: not in the new schema`); continue; }
+    for (const c of t.columns) if (!n.columns.includes(c)) say(may.gone.column(p, c), `${label}.${c}: not in the new schema`);
+    for (const c of n.columns) if (!t.columns.includes(c)) say(may.added.column(p, c), `${label}.${c}: only in the new schema`);
     if (t.columns.length !== n.columns.length) {
-      const explained = t.columns.filter((c) => !n.columns.includes(c)).every((c) => may.gone.has(`${key}.${c}`))
-        && n.columns.filter((c) => !t.columns.includes(c)).every((c) => may.added.has(`${key}.${c}`));
-      say(explained, `${t.name}: ${t.columns.length} column(s) on the old system, ${n.columns.length} on the new`);
+      const explained = t.columns.filter((c) => !n.columns.includes(c)).every((c) => may.gone.column(p, c))
+        && n.columns.filter((c) => !t.columns.includes(c)).every((c) => may.added.column(p, c));
+      say(explained, `${label}: ${t.columns.length} column(s) on the old system, ${n.columns.length} on the new`);
     }
   }
-  for (const [key, n] of newTables) if (!oldTables.has(key)) say(may.added.has(key), `table ${n.name}: only in the new schema`);
+  for (const p of onlyNew) say(may.added.table(p), `table ${p.label}: only in the new schema`);
   return { problems, allowed: ok };
 }

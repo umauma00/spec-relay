@@ -17,17 +17,19 @@ system. Then, for a feature whose status says "implement":
 1. **Implementer task.** Give it the feature folder, the steps, the run
    record of the old run (`migration/runs/old/<ID>.json`), design.md,
    lessons.md, the code behind the entry points, and the paths it may write:
-   its module under the target root, and `tests/bdd/adapters/new.mjs` and
-   `tests/bdd/paths.json` when it holds them (one implementer at a time; see
-   [Working in parallel](parallel.md)). `adapters/new.mjs` gets the twin of every function
-   in `adapters/old.mjs`, `snapshot()` included, with the same table and column
-   names; `paths.json` lists every path the new system changed, form targets
+   its module under the target root, `tests/bdd/adapters/new/<ID>.mjs`, and
+   the shared `tests/bdd/adapters/new.mjs` and `tests/bdd/paths.json` when it
+   holds them (one implementer at a time; see
+   [Working in parallel](parallel.md)). Every function of `adapters/old.mjs`
+   gets its twin in `adapters/new.mjs`, and one of `adapters/old/<ID>.mjs` in
+   `adapters/new/<ID>.mjs`, `snapshot()` included, with the same table and
+   column names; `paths.json` lists every path the new system changed, form targets
    and redirects too, so that the runs compare screen by screen. `setNow`
    gets its twin too, and the new system reads its clock through something a
    test can set; `signIn` gets its twin, with a test-only way in when
    design.md ログインの扱い says so; in its test settings it calls the outside systems at the
    addresses of tests/bdd/stubs.json. It never changes the feature files, the steps,
-   `adapters/old.mjs` or anything else in `tests/bdd/`: they are what the
+   the old adapter or anything else in `tests/bdd/`: they are what the
    business agreed to. A change the skeleton needs (a shared table, a build
    setting) goes in its report, and you give it to the task that holds the
    skeleton.
@@ -42,13 +44,13 @@ system. Then, for a feature whose status says "implement":
    [Asking the person](asking.md) item 6), not a change it may make.
    When every scenario passes, one reviewer task reviews the feature's new
    code (implementation review: the module, `adapters/new.mjs`,
-   `paths.json`, design.md, lessons.md and the old code behind the entry
+   `adapters/new/<ID>.mjs`, `paths.json`, design.md, lessons.md and the old code behind the entry
    points; `migration/.work/<ID>/review-new.md`). Give its findings to one
    implementer fix task, run new again until every scenario passes, then
    start one recheck reviewer (`review-new-2.md`) as
    [Reviews at the checkpoints](reviews.md) says.
 3. Run `node "<kit>/scripts/bdd.mjs" check <ID>`. It names
-   `adapters/new.mjs` and `paths.json` every time: show the person their
+   the new system's adapter files and `paths.json` every time: show the person their
    current content in a few lines (an adapter only translates where data is;
    a function there that decides a result would let any system pass) and ask
    them to confirm.

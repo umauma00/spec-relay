@@ -115,7 +115,7 @@ read them as a reader:
 ## Implementation review
 
 One feature's new code under the target root, after its scenarios passed on
-the new system: the module, `tests/bdd/adapters/new.mjs`,
+the new system: the module, `tests/bdd/adapters/new.mjs` and `new/<ID>.mjs`,
 `tests/bdd/paths.json`, design.md and the old code behind the feature's
 entry points. Passing scenarios do not prove the work:
 - **Made to pass**: code that recognizes test data or a scenario's values

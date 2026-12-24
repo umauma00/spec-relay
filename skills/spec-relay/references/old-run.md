@@ -28,7 +28,7 @@ database server to be installed).
   something else, the scenario must say what it does.
 - If a scenario still fails after two rounds, start one reviewer task for
   the stuck review (the printed lines, the record, the scenario, its steps,
-  `adapters/old.mjs` and the code behind it;
+  the old adapter's two files and the code behind it;
   `migration/.work/<ID>/review-stuck-old.md`) and give its finding to the
   third round. If it still fails after three rounds, ask the person (an R
   question in migration/questions.md, [Asking the person](asking.md) item 6) whether it
@@ -64,17 +64,11 @@ reached on the old system (by address and method), calls to an outside
 system nothing answered, and
 scenarios without `@推定` that got answers not from the real system (level 3
 replies, or a reply file, a step or another call's recording for a level 1
-or 2 one). Give them to one analyst fix task, run old again, and run
+or 2 one), and scenarios whose data `snapshot()` could not read (the scenario
+itself still passes). Give them to one analyst fix task, run old again, and run
 `gaps` until it is clean. An entry that is not an address (a batch, a mail
 received) is listed with `?`: you or the checker confirm a scenario covers it.
 So is an address the old system cannot run (IE mode, ActiveX) when an
 `@元で未確認` or `@手動` scenario names it in its description.
 An entry that truly belongs to another feature moves there in plan.md, which
 the person approves again.
-
-When design.md says how to read the data (a test database), the analyst also
-writes `snapshot()` in `adapters/old.mjs`: an async function returning
-`{ table: [rows] }` with only the columns both systems must keep the same (no
-times, no generated numbers). The kit calls it after the reset and after each
-scenario and records what changed, so that the new system can be compared on
-data the steps do not check.

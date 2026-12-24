@@ -14,8 +14,16 @@
 
   let state = { reviewer: '', answers: {}, missing: '' };
   try { state = { ...state, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { /* storage may be off */ }
+  // What the reviewer saw when answering: the tests the evidence came from, and
+  // whether the page was a draft.
+  const SEEN = `${meta.lock ?? ''}${meta.draft ? ' draft' : ''}`;
   // An answer to an earlier text of a scenario does not count for the text now.
-  for (const id of Object.keys(state.answers)) if (!byId[id] || state.answers[id].hash !== byId[id].hash) delete state.answers[id];
+  // An answer given on a draft page, or before the scenario was run again with
+  // other tests, was to other evidence: its comment stays, the choice is asked again.
+  for (const [id, a] of Object.entries(state.answers)) {
+    if (!byId[id] || a.hash !== byId[id].hash) delete state.answers[id];
+    else if (a.choice && a.seen !== SEEN) delete a.choice;
+  }
   let warned = false;
   const save = () => {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {
@@ -60,7 +68,7 @@
     const t = e.target;
     if (t.matches('.ans input[type=radio]')) {
       const id = t.closest('.ans').dataset.id;
-      state.answers[id] = { ...(state.answers[id] || {}), choice: t.value, hash: byId[id].hash };
+      state.answers[id] = { ...(state.answers[id] || {}), choice: t.value, hash: byId[id].hash, seen: SEEN };
       save(); refresh();
       if (NEEDS_COMMENT.includes(t.value)) $(`[data-comment="${CSS.escape(id)}"]`).focus();
     }

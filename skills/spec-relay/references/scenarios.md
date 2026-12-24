@@ -23,9 +23,15 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    `tests/bdd/adapters/old.mjs`, `tests/bdd/stubs.json`) and the kit's
    `<kit>/docs/BDD.md`, and these paths to write:
    `migration/features/<context>/<feature>/<feature>.feature`,
-   `tests/bdd/steps/<ID>.mjs`, `tests/bdd/stubs/<name>/<ID>.json` for each
-   level 3 or 4 dependency the feature calls, and `tests/bdd/adapters/old.mjs`
-   or `tests/bdd/steps/common.mjs` only when this task holds them
+   `tests/bdd/steps/<ID>.mjs`, `tests/bdd/adapters/old/<ID>.mjs`,
+   `tests/bdd/stubs/<name>/<ID>.json` for each level 3 or 4 dependency the
+   feature calls, and, for the first feature only, the shared
+   `tests/bdd/adapters/old.mjs` and `tests/bdd/steps/common.mjs`: that task
+   settles there what every feature will need (`signIn`, `setNow`, and
+   `snapshot()` when design.md says how to read the data), since a change
+   after the first review sends every feature back; a later feature that is
+   the first to need `signIn` or `setNow` writes it in its own
+   `adapters/old/<ID>.mjs`
    ([Working in parallel](parallel.md)). It reads the code behind every entry point and writes:
    - the feature in Japanese Gherkin, first tag `@id:<ID>`, one `ルール` per
      business rule, scenarios with their own `@id:<ID>-NNN`, boundary values
@@ -34,6 +40,8 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
    - the steps, finding elements as a user does (`getByRole`, `getByLabel`,
      `getByText`), every ならば step checking with the `expect` of `../support.mjs` (the kit counts its calls), evidence with
      `evidence.shot` and friends, never branching on the side;
+   - `adapters/old/<ID>.mjs`: how this feature's test data gets in and how its
+     steps read what the system stored, as `export default { ... }`;
    - `@元で未確認` only where the old system cannot run that scenario (state
      it in the scenario's description), `@手動` only where no automatic
      check is possible;
@@ -42,18 +50,27 @@ For the next feature `bdd.mjs status` shows with "write the scenarios":
      that get level 3 replies, and 結果 steps that check what was sent with
      `outside.calls(name)` and `outside.mails(name)` of `../support.mjs`;
    - for signing in: the kit's step 「前提 「営業担当」としてログインしている」
-     and `signIn` in `adapters/old.mjs` as design.md ログインの扱い says;
+     and `signIn` in the shared adapter as design.md ログインの扱い says;
    - `@推定` where an expected result rests on what cannot be read (an
      outside API's logic, a library without source), and a description under
      every `@推定` and `@元で未確認` scenario saying what was guessed or why
      it cannot run;
    - for behavior that depends on the date: the kit's step
      「前提 今日は 2026年12月29日 である」 (or 現在は … 23:59 である) and
-     `setNow(date)` in `adapters/old.mjs` as design.md 日時の扱い says;
+     `setNow(date)` in the shared adapter as design.md 日時の扱い says;
+   - when design.md says how to read the data (a test database), `snapshot()`
+     in the shared adapter: an async function returning `{ table: [rows] }` of
+     every table survey/database.md says the entry points write, all features'
+     and not only this one's, with only the columns both systems must keep the
+     same (no times, no generated numbers). The kit calls it after the reset
+     and after each scenario and records what changed, so that the new system
+     can be compared on data the steps do not check. A table found later goes
+     in a `snapshot()` of that feature's `adapters/old/<ID>.mjs`, which the kit
+     adds to the shared one;
    - in its report: the questions only the business side can answer, and the
      behaviors it saw but could not turn into scenarios.
 2. **Checker and reviewer tasks**, at the same time. Give the checker the
-   feature folder, the step file and the entry points, never the analyst's
+   feature folder, the step file, the adapter files and the entry points, never the analyst's
    report or lessons.md. It writes `migration/.work/<ID>/check.md`: branches
    and rules of the code with no scenario, scenarios the code does not
    support, steps that check nothing. Give the reviewer the feature folder,

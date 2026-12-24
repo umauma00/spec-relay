@@ -25,9 +25,14 @@ export function baseUrl(text, allow = []) {
 
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
+// What fetch says when the server answered and only its certificate is not one
+// Node.js trusts: a development certificate (IIS Express, ASP.NET Core), which
+// Windows trusts and Node.js does not know.
+const CERTIFICATE = /^(?:DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT(?:_LOCALLY)?|CERT_HAS_EXPIRED|ERR_TLS_CERT_ALTNAME_INVALID)$/;
+
 // Whether anything answers at the URL (any status counts: it is listening).
 export async function answers(url, send = fetch) {
-  try { const r = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(2000) }); await r.arrayBuffer().catch(() => {}); return true; } catch { return false; }
+  try { const r = await send(url, { redirect: 'manual', signal: AbortSignal.timeout(2000) }); await r.arrayBuffer().catch(() => {}); return true; } catch (error) { return CERTIFICATE.test(error?.cause?.code ?? ''); }
 }
 
 // Starts the new system with its command and waits until it answers:
