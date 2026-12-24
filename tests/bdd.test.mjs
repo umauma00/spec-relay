@@ -771,6 +771,8 @@ test('主担当の重複と参照先の欠落を区別し、主担当だけに�
   assert.deepEqual(gaps(root, ord(root)).issues.map(i => [i.code, i.entry]), [['ENTRY_UNREACHED', '/cart.php']]);
   plan('', '`/confirm.php`');
   assert.deepEqual(status(root).steps.survey.changed, ['migration/plan.md']);
+  write(root, 'migration/kit.json', '{ "sourceRoot": "a\\src" }');
+  assert.match(status(root).problems.join('\n'), /kit\.json is not valid JSON/);
 });
 
 test('メソッドだけ大文字化し、指定なしとの重なりは注意に留める', () => {
@@ -1542,7 +1544,8 @@ test('--start: a launcher that returns 0 is waited for; a redirect is one comman
   const started = await startSystem('node -e "0"', tempDir(), new URL('http://127.0.0.1:1/'), { send: later, settleMs: 0, waitMs: 10000 });
   assert.equal(started.problem, undefined, started.problem);
   assert.equal(typeof started.tail, 'function');
-  await started.stop();
+  // The launcher is gone and something else still answers: the run says so.
+  assert.equal(await started.stop(), true);
   // A cold powershell.exe on a CI runner can take more than 10 seconds to start.
   const failing = await startSystem('node -e "process.exit(3)"', tempDir(), new URL('http://127.0.0.1:1/'), { send: async () => { throw new Error('no'); }, settleMs: 0, waitMs: 90000 });
   assert.match(failing.problem, /ended before .* answered \(exit code 3\)/, `output: ${failing.output}`);

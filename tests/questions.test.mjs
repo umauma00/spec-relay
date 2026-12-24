@@ -77,7 +77,7 @@ test('questions.json is the record: status, finish and the canvas read it, not t
   assert.match(finish(root).problems.join('\n'), /questions\.json 「進行中の質問」 not answered yet: R1/);
   assert.deepEqual(canvasQuestions(root).map((q) => [q.heading, q.open]), [['R1 シナリオ：帳票の印刷', true], ['R2 そのほか：切り替えの日', false]]);
   // The canvas tells the orchestrator to write the answer into the JSON.
-  const prompt = answersPrompt(root, [{ index: 0, heading: 'R1 シナリオ：帳票の印刷', choice: 'recommended', text: '' }]);
+  const prompt = answersPrompt(root, [{ key: canvasQuestions(root)[0].key, choice: 'recommended', text: '' }]);
   assert.equal(prompt.ok, true);
   assert.match(prompt.prompt, /questions\.json が正です/);
   // Answering in the JSON and syncing brings the view back.
@@ -412,7 +412,7 @@ test('validation nits: R0/R01 numeric duplicates, rule.ids whitespace/duplicates
   assert.match(html, /data-default="recommended"/);
   assert.match(html, /<span class="rec">なしのまま進める<\/span>/);
   assert.match(html, /questions\.json（sync で questions\.md に反映）/);
-  const prompt = answersPrompt(canvasRoot, [{ index: 0, heading: cs.questions[0].heading, choice: 'recommended' }]);
+  const prompt = answersPrompt(canvasRoot, [{ key: cs.questions[0].key, choice: 'recommended' }]);
   assert.equal(prompt.ok, true);
   assert.match(prompt.prompt, /- R10000（questions\.json の id "R10000"）：推奨どおり（推奨の中身は questions\.json から写す）/);
   assert.match(prompt.prompt, /design\.md と questions\.json は migration\//);

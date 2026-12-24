@@ -39,17 +39,29 @@ export const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ma
 // What the person said about running the old system (a test copy, never production).
 export const OLD_SYSTEM = ['runs', 'partly', 'none', 'unknown'];
 
-// The settings with defaults for what is missing, or null when the repository
-// was not set up (no migration/kit.json, or a file that is not JSON).
+// What is in migration/kit.json: { data }, { problem } when the file is there
+// but does not hold settings, or {} when there is none (not set up yet).
+/** @param {string} root @returns {{ data?: any, problem?: string }} */
+function loadConfig(root) {
+  let text;
+  try { text = fs.readFileSync(path.join(root, CONFIG), 'utf8'); } catch (error) {
+    return /** @type {any} */ (error).code === 'ENOENT' ? {} : { problem: `${CONFIG} cannot be read (${/** @type {Error} */ (error).message})` };
+  }
+  try {
+    const data = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return data && typeof data === 'object' && !Array.isArray(data) ? { data } : { problem: `${CONFIG} does not hold the settings ({ ... })` };
+  } catch (error) { return { problem: `${CONFIG} is not valid JSON (${/** @type {Error} */ (error).message}); a backslash in a path is written as / or \\\\` }; }
+}
+
+// The settings with defaults for what is missing, or null when there are none
+// to read; configProblem says when that is because the file is broken.
 /** @param {string} root @returns {any} */
 export function readConfig(root) {
-  let text;
-  try { text = fs.readFileSync(path.join(root, CONFIG), 'utf8'); } catch { return null; }
-  let data;
-  try { data = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return null; }
-  if (!data || typeof data !== 'object') return null;
-  return withRoles({ ...DEFAULTS, ...data });
+  const { data } = loadConfig(root);
+  return data ? withRoles({ ...DEFAULTS, ...data }) : null;
 }
+/** @param {string} root @returns {string | null} */
+export const configProblem = (root) => loadConfig(root).problem ?? null;
 
 // The settings with a model and an effort for every role: what kit.json holds,
 // the defaults for what it lacks (a kit.json made before 0.98.0 has no

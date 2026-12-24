@@ -10,7 +10,7 @@
 // version. Settings given again on the command line replace those in kit.json.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG, DEFAULTS, EFFORTS, KIT_ROOT, KIT_VERSION, OLD_SYSTEM, ROLES, folder, readConfig, withRoles } from './config.mjs';
+import { CONFIG, DEFAULTS, EFFORTS, KIT_ROOT, KIT_VERSION, OLD_SYSTEM, ROLES, configProblem, folder, readConfig, withRoles } from './config.mjs';
 import { findNpm, runCommand } from './command.mjs';
 import { checkInstallation } from './inventory/index.mjs';
 import { init as initBdd } from './bdd.mjs';
@@ -84,6 +84,9 @@ function newer(a, b) {
 // The settings to write: what kit.json holds, then what was given now.
 export function settings(opts, existing = readConfig(opts.target)) {
   const g = opts.given;
+  // Written over, a broken file would lose the person's settings.
+  const broken = configProblem(opts.target);
+  if (broken) throw new UsageError(`${broken}. Nothing was changed: ask the person to correct the file (or to restore it from git), then run setup again`);
   if (existing && newer(existing.kit, KIT_VERSION)) {
     throw new UsageError(`spec-relay ${existing.kit} set this repository up, a newer kit than this one (${KIT_VERSION}): update the kit (the plugin) instead of running this setup`);
   }

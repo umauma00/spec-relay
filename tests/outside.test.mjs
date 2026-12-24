@@ -8,7 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { tempDir, write } from './helpers.mjs';
 import { parseMail, decodeWords } from '../scripts/mail.mjs';
-import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys, bodyHash, bodyText, sortedQuery } from '../scripts/outside.mjs';
+import { readOutside, replyRules, ruleFits, recordingFor, startOutside, outsideKey, summarizeKeys, bodyHash, bodyText, sortedQuery, maskQuery, maskBody } from '../scripts/outside.mjs';
 import { outsideDifferences, findGaps, summarizeComparison, differenceLines } from '../scripts/bdd-trail.mjs';
 import { stepOwner } from '../scripts/bdd-model.mjs';
 
@@ -318,4 +318,83 @@ test('a Bcc counts however the mail came: a .NET pickup folder, a sendmail heade
   assert.equal(outsideKey(pickup), outsideKey(smtp));
   assert.equal(outsideKey(sendmail), outsideKey(smtp));
   assert.notEqual(outsideKey(none), outsideKey(smtp));
+});
+
+test('keys, tokens and passwords never reach a run record or a recording; another value is still a difference', async () => {
+  assert.equal(maskQuery('?key=abc&size=1&api_key=&accessToken=t%201'), `${maskQuery('?key=abc')}&size=1&api_key=&${maskQuery('accessToken=t%201')}`);
+  assert.match(maskQuery('?key=abc'), /^\?key=\*{3}[0-9a-f]{6}$/);
+  assert.equal(maskQuery(maskQuery('?key=abc')), maskQuery('?key=abc'), 'masking again changes nothing');
+  assert.notEqual(maskQuery('?token=a'), maskQuery('?token=b'));
+  assert.equal(maskQuery('?monkey=a&keyword=b&tokens=3'), '?monkey=a&keyword=b&tokens=3');
+  assert.doesNotMatch(maskBody('{"client_secret":"s3\\"x","password" : 12345,"key":"size","n":{"apiKey":"k9"}}', 'application/json'), /s3|x"|12345|k9/);
+  assert.match(maskBody('{"key":"size","password":"p"}', 'application/json'), /^\{"key":"size","password":"\*{3}[0-9a-f]{6}"\}$/);
+  assert.doesNotMatch(maskBody('grant_type=password&password=hunter2', 'application/x-www-form-urlencoded'), /hunter2/);
+  assert.match(maskBody('grant_type=password&password=hunter2', 'application/x-www-form-urlencoded'), /^grant_type=password&/);
+  assert.match(maskBody('<a:Password x="1">hunter2</a:Password><Name>n</Name>', 'text/xml'), /^<a:Password x="1">\*{3}[0-9a-f]{6}<\/a:Password><Name>n<\/Name>$/);
+  assert.doesNotMatch(maskBody('--b\r\nContent-Disposition: form-data; name="token"\r\n\r\nhunter2\r\n--b--', 'multipart/form-data; boundary=b'), /hunter2/);
+  // Names as frameworks write them, and bodies whose type says something else.
+  for (const name of ['user[password]', 'data[User][password]', 'password_confirmation', 'password2', 'pass', 'passwordConfirm', 'ctl00$Password', 'XApiKey', 'PassWord', 'パスワード']) assert.doesNotMatch(maskQuery(`?${encodeURIComponent(name)}=hunter2`), /hunter2/, name);
+  for (const name of ['compass', 'passed', 'tokens', 'signal', 'monkey', 'pass_count']) assert.match(maskQuery(`?${name}=v1`), /=v1$/, name);
+  for (const [body, type] of [
+    ['<r><Password><![CDATA[hunter2<]]></Password></r>', 'application/x-www-form-urlencoded'],
+    ['<login user="a" password="hunter2"/>', 'text/xml'],
+    ['{"password":["hunter2","hunter2"]}', 'application/json'],
+    ['--b\r\nContent-Disposition: form-data; name="token"\r\n\r\none\r\nhunter2\r\n--b--', 'multipart/form-data; boundary=b'],
+    ['user=a&password=hunter2', ''], ['password=hunter2', 'text/plain'],
+  ]) assert.doesNotMatch(maskBody(body, type), /hunter2/, body);
+  assert.equal(maskBody('--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--', 'multipart/form-data; boundary=b'), '--b\r\nContent-Disposition: form-data; name="memo"\r\n\r\none\r\ntwo\r\n--b--');
+  assert.equal(maskBody('<r><Name>n</Name><Token></Token></r>', 'text/xml'), '<r><Name>n</Name><Token></Token></r>');
+  assert.equal(maskQuery('?sig=a%2fb+c'), maskQuery('?sig=a%2Fb%20c'), 'one value written in two ways is one');
+  // Lists, objects and texts inside a text; what stands beside them stays as it is.
+  for (const [body, type, masked] of [
+    ['{"users":[{"name":"a","password":"hunter2"},{"n":1}],"z":[1]}', 'application/json', /^\{"users":\[\{"name":"a","password":"\*{3}[0-9a-f]{6}"\},\{"n":1\}\],"z":\[1\]\}$/],
+    ['{"password":["a]b","hunter2"],"n":[1]}', 'application/json', /^\{"password":"\*{3}[0-9a-f]{6}","n":\[1\]\}$/],
+    ['{"credentials":{"id":1,"pin":"hunter2"},"n":null,"token":null}', 'application/json', /^\{"credentials":"\*{3}[0-9a-f]{6}","n":null,"token":null\}$/],
+    ['<data><![CDATA[<password>hunter2</password>]]></data>', 'text/xml', /^<data><!\[CDATA\[<password>\*{3}[0-9a-f]{6}<\/password>\]\]><\/data>$/],
+    ['<a password="hunter2>x" b="c"/>', 'text/xml', /^<a password="\*{3}[0-9a-f]{6}" b="c"\/>$/],
+    ['key=hunter2\nsize=10\nname=x', 'text/plain', /^key=\*{3}[0-9a-f]{6}\nsize=10\nname=x$/],
+    ['--b\r\nContent-Type: text/xml\r\n\r\n<Password>hunter2</Password>\r\n--b--', 'multipart/related; boundary=b', /<Password>\*{3}[0-9a-f]{6}<\/Password>\r\n--b--$/],
+    ['--b\r\nContent-Disposition: form-data; name="password"\r\n\r\nhunt--er2\r\n--b--', 'multipart/form-data; boundary=b', /\r\n\r\n\*{3}[0-9a-f]{6}\r\n--b--$/],
+  ]) { assert.match(maskBody(body, type), masked, body); assert.doesNotMatch(maskBody(body, type), /hunt/, body); }
+  for (const same of ['<r>\n<Password />\n</r>\n', '{"a":"say \\"password\\": no","b":[{"c":1}]}', '<r><token>\n  <x>1</x></token></r>']) assert.equal(maskBody(same, ''), same);
+  // Where the record cuts the body, the cut value is masked too; a big body takes no time.
+  const pad = 'x'.repeat(7960);
+  for (const [body, type] of [[`{"a":"${pad}","password":"hunter2hunter2`, 'application/json'], [`<r><a>${pad}</a><password>hunter2`, 'text/xml'], [`a=${pad}&password=hunter2`, 'application/x-www-form-urlencoded']]) assert.doesNotMatch(maskBody(`${body}${'hunter2'.repeat(200)}`, type), /hunter/, type);
+  const began = Date.now();
+  assert.match(maskQuery(`?token${'1'.repeat(5000)}x=1`), /x=1$/);
+  for (const [unit, type] of [['a', 'application/x-www-form-urlencoded'], ['name="a" ', 'text/xml'], ['\\"', 'application/json'], ['<a>', 'text/xml'], ['"a":[', 'application/json'], ['--', 'multipart/form-data'], ['token1111111111', 'application/x-www-form-urlencoded'], ['<token>', 'text/xml'], ['"token":', 'application/json'], [' a="', 'text/xml']]) maskBody(`"${unit.repeat(3e6)}`.slice(unit === '\\"' ? 0 : 1), type);
+  assert.ok(Date.now() - began < 5000, `${Date.now() - began} ms`);
+
+  const call = { method: 'GET', path: '/a', status: 200, answeredBy: 'target' };
+  assert.equal(outsideKey({ ...call, query: '?key=abc' }), outsideKey({ ...call, query: maskQuery('?key=abc') }));
+
+  const root = tempDir();
+  const bdd = path.join(root, 'tests', 'bdd');
+  const seenByTarget = [];
+  const target = http.createServer((req, res) => { seenByTarget.push(req.url); res.end('ok'); });
+  await new Promise((resolve) => { target.listen(0, '127.0.0.1', resolve); });
+  try {
+    const port = await freePort();
+    const deps = [{ name: 'pay', kind: 'http', port, level: 2, target: `http://127.0.0.1:${target.address().port}` }];
+    const send = () => fetch(`http://127.0.0.1:${port}/charge?api_key=SECRETQ&n=1`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"password":"SECRETB","pad":"${'x'.repeat(9000)}"}` });
+    for (const record of [true, false]) {
+      const o = await startOutside(root, deps, { bddDir: bdd, record });
+      try {
+        await post(o.control, '/begin', { feature: 'ORD', scenario: 'ORD-001' });
+        assert.equal(await (await send()).text(), 'ok');
+        const step = await post(o.control, '/calls');
+        assert.equal(step.calls.pay[0].query, '?api_key=SECRETQ&n=1', 'a step sees the call as it came');
+        assert.match(step.calls.pay[0].body, /SECRETB/);
+        const end = await post(o.control, '/end');
+        assert.doesNotMatch(JSON.stringify(end), /SECRET/);
+        assert.match(end.calls.pay[0].body, /^.{8000,8100}…$/);
+        assert.equal(end.calls.pay[0].answeredBy, record ? 'target' : 'recording');
+        if (record) {
+          const [file] = o.writeRecordings(['ORD']);
+          assert.doesNotMatch(fs.readFileSync(path.join(root, file), 'utf8'), /SECRET/);
+        }
+      } finally { await o.stop(); }
+    }
+    assert.deepEqual(seenByTarget, ['/charge?api_key=SECRETQ&n=1'], 'the target gets the real key');
+  } finally { target.close(); }
 });

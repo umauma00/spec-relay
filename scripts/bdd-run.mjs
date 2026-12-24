@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { chainProblem, killTree, track } from './run.mjs';
 import { answers as systemAnswers, baseUrl, startSystem } from './system.mjs';
 import { readOutside, startOutside } from './outside.mjs';
-import { OLD_SYSTEM, readConfig } from './config.mjs';
+import { OLD_SYSTEM, configProblem, readConfig } from './config.mjs';
 import { posix } from './util.mjs';
 import {
   BDD_DIR, FEATURES_DIR, RUNS_DIR, excludedOn, executionProblem, featureInput, gherkinLib, lockChanges, openFiles,
@@ -88,6 +88,8 @@ export function newRunProblems(root, feature, lock, context) {
 export async function run(root, side, opts, { out = console.log, execute = runNode } = {}) {
   const problems = [];
   if (side !== 'old' && side !== 'new') return { code: 2, problems: ['run old or run new'] };
+  const settings = configProblem(root);
+  if (settings) problems.push(settings);
   if (!opts.base) problems.push('--base is required: the address of the running system');
   for (const [flag, command] of [['--start', opts.start], ['--reset', opts.reset]]) {
     const chained = command ? chainProblem(command) : null;
@@ -138,7 +140,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   };
   const timeoutMs = Math.max(1, Number(opts.timeoutMinutes) || 60) * 60 * 1000;
   const outcomes = new Map();
-  let outside; let system;
+  let outside; let system; let stillAnswers = false;
   const start = async () => {
     if (outsideDeps.deps.length) {
       outside = await startOutside(root, outsideDeps.deps, { record: Boolean(opts.record), bddDir });
@@ -178,7 +180,7 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
       }
     }
   } finally {
-    await system?.stop?.();
+    stillAnswers = Boolean(await system?.stop?.());
     await outside?.stop?.();
   }
   // 強制終了で書きかけの証拠が残っても、他の例の結果は保存する。
@@ -196,6 +198,8 @@ export async function run(root, side, opts, { out = console.log, execute = runNo
   fs.rmSync(work, { recursive: true, force: true });
   const timedOut = results.some((r) => r.execution.timedOut);
   const lines = [];
+  // The next run would find it and stop, or judge the code as it was now.
+  if (stillAnswers) lines.push(`Something still answers at ${base.url.origin} after the system was stopped: --start left a server running outside its own command (docker compose up -d, Start-Process, a service). Stop it before the next run.`);
   for (const r of results) {
     lines.push(`${r.feature} (${side}):`);
     const issue = executionProblem(r);

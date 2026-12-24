@@ -197,6 +197,90 @@ export function bodyText(bytes, contentType = '') {
   return utf8(bytes) ?? new TextDecoder('shift_jis').decode(bytes);
 }
 
+// Values a run record must not hold: the record is committed, and the review and
+// compare pages show it. A key, token or password becomes *** and the start of
+// its hash, so that another value still shows as a difference. Both sides of a
+// name count: user[password], ctl00$Password, passwordConfirm.
+const SECRET = /(?:^|_)(?:(?:api|access|private|secret|subscription|auth|client|app|shared|encryption|signing)_?key|token|secret|pass_?word|passwd|pwd|pass|passphrase|signature|sig|authorization|credentials?)(?:_?(?:\d|confirm(?:ation)?|current|new|old))*$/;
+const isSecret = (name) => /パスワード|暗証番号/.test(name) || SECRET.test(String(name)
+  .replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2').toLowerCase()
+  .replace(/[^a-z0-9]+/g, '_').replace(/_$/, ''));
+// The same value written in another way (%2F and %2f) has the same hash.
+const masked = (value, plain = value) => (value === '' || /^\*{3}[0-9a-f]{6}$/.test(value) ? value : `***${crypto.createHash('sha256').update(plain).digest('hex').slice(0, 6)}`);
+export const maskQuery = (search) => String(search ?? '').split('&').map((part, i) => {
+  const at = part.indexOf('=');
+  if (at < 0) return part;
+  const name = formPart(part.slice(i === 0 && part[0] === '?' ? 1 : 0, at));
+  const value = part.slice(at + 1);
+  return isSecret(name) || /^key$/i.test(name) ? `${part.slice(0, at)}=${masked(value, formPart(value))}` : part;
+}).join('&');
+// Where the string, number, list or object that starts at `from` ends.
+function jsonEnd(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '"') { for (i += 1; i < text.length && text[i] !== '"'; i += 1) if (text[i] === '\\') i += 1; } else if (c === '[' || c === '{') depth += 1;
+    else if (c === ']' || c === '}') { depth -= 1; if (depth < 0) return i; } else if (depth === 0 && /[,\s<&;]/.test(c)) return i;
+    if (depth === 0 && /["\]}]/.test(c)) return Math.min(i + 1, text.length);
+  }
+  return text.length;
+}
+// JSON members, XML elements and attributes with a secret name, wherever they
+// stand: a JSON text inside a form field, an XML text inside CDATA.
+function maskMarkup(text) {
+  let json = '';
+  let done = 0;
+  const string = /"((?:[^"\\]|\\.)*)"(\s*:\s*)?/g;
+  for (let m = string.exec(text); m; m = string.exec(text)) {
+    const from = string.lastIndex;
+    if (m[2] === undefined || from >= text.length || !isSecret(m[1])) continue;
+    const to = jsonEnd(text, from);
+    const raw = text.slice(from, to);
+    if (/^(?:null|true|false)?$/.test(raw)) continue;
+    json += `${text.slice(done, from)}"${masked(/^".*"$/s.test(raw) ? raw.slice(1, -1) : raw.replace(/^"/, ''))}"`;
+    done = to;
+    string.lastIndex = to;
+  }
+  const xml = json + text.slice(done);
+  let out = '';
+  done = 0;
+  for (const m of xml.matchAll(/<(?:[\w.-]+:)?([\w.-]+)(?:\s[^<>]*)?>/g)) {
+    const from = m.index + m[0].length;
+    if (m.index < done || m[0].endsWith('/>') || !isSecret(m[1])) continue;
+    const value = /^(?:<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|[^<])*/.exec(xml.slice(from))[0];
+    if (!value.trim()) continue;
+    out += xml.slice(done, from) + masked(value);
+    done = from + value.length;
+  }
+  return (out + xml.slice(done))
+    .replace(/(\s)([\w.:-]+)=(["'])((?:(?!\3)[\s\S])*)(?:\3|$)/g, (all, space, name, quote, value) => (isSecret(name) ? `${space}${name}=${quote}${masked(value)}${quote}` : all));
+}
+// The start of a body, masked. It may stop in the middle of a value, so each
+// kind of value also ends where the text ends. Only the start: some of these
+// patterns are slow on a long text.
+export function maskBody(whole, contentType = '') {
+  const text = clip(whole);
+  const start = /^\s*([[{<"])/.exec(text)?.[1];
+  if (/x-www-form-urlencoded/i.test(contentType) && !start) return maskQuery(text);
+  const boundary = /multipart\//i.test(contentType) || /^--\S+\r?\ncontent-/i.test(text) ? /(?:^|\n)(--[^\r\n]+)/.exec(text)?.[1] : null;
+  if (boundary) {
+    // Each part begins with the end of the boundary's line; the line break before the next boundary is the boundary's.
+    return text.split(boundary).map((part) => {
+      const head = /\r?\n\r?\n/.exec(part);
+      if (!head) return part;
+      const from = head.index + head[0].length;
+      const end = /\r?\n$/.exec(part.slice(from));
+      const to = end ? from + end.index : part.length;
+      const name = /\bname="([^"\r\n]*)"/i.exec(part.slice(0, from))?.[1];
+      const value = part.slice(from, to);
+      return part.slice(0, from) + (name !== undefined && isSecret(name) ? masked(value) : maskMarkup(value)) + part.slice(to);
+    }).join(boundary);
+  }
+  // A form without its type, or one name=value a line.
+  if (!start && /^[^\s=&]+=/.test(text)) return text.split(/(\r?\n)/).map((line) => maskQuery(line)).join('');
+  return maskMarkup(text);
+}
+
 export function ruleFits(rule, call, scenario) {
   if (rule.scenario && String(rule.scenario).toLowerCase() !== String(scenario ?? '').toLowerCase()) return false;
   if (rule.method && String(rule.method).toUpperCase() !== call.method) return false;
@@ -214,7 +298,7 @@ export function ruleFits(rule, call, scenario) {
 // identical call gets the second answer). Otherwise, marked as not its own,
 // the same call with another body, then the same call in another scenario.
 export function recordingFor(recorded, call, scenario, seq = 0) {
-  const same = (r) => r.method === call.method && r.path === call.path && sortedQuery(r.query) === sortedQuery(call.query);
+  const same = (r) => r.method === call.method && r.path === call.path && sortedQuery(maskQuery(r.query)) === sortedQuery(maskQuery(call.query));
   const exact = recorded.filter((r) => same(r) && r.scenario === scenario && r.bodyHash === call.bodyHash);
   if (exact.length) return { reply: exact.find((r) => (r.seq ?? 0) === seq) ?? exact[exact.length - 1], own: true };
   const near = recorded.find((r) => same(r) && r.scenario === scenario) ?? recorded.find((r) => same(r));
@@ -222,6 +306,10 @@ export function recordingFor(recorded, call, scenario, seq = 0) {
 }
 
 const clip = (text) => (text.length > BODY_KEPT ? `${text.slice(0, BODY_KEPT)}…` : text);
+// A call as the run record keeps it; a step gets it as it came (outside.calls).
+// The body is masked before it is clipped, so that no value is cut in half.
+const maskedBodies = new WeakMap();
+const forRecord = (c) => ({ ...c, ...(c.query ? { query: maskQuery(c.query) } : {}), ...(maskedBodies.has(c) ? { body: maskedBodies.get(c) } : {}) });
 const listen = (server, port, host) => new Promise((resolve) => {
   server.once('error', (error) => resolve(error));
   server.listen(port, host, () => { server.removeAllListeners('error'); resolve(null); });
@@ -305,8 +393,10 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
           const call = { method: req.method, path: q < 0 ? raw : raw.slice(0, q), query: q < 0 ? '' : raw.slice(q), bodyHash: bodyHash(bytes, contentType) };
           const scenario = scn?.scenario ?? null;
           const feature = scn?.feature ?? null;
-          const item = { method: call.method, path: call.path, ...(call.query ? { query: call.query } : {}), ...(bytes.length ? { body: clip(bodyText(bytes, contentType)), contentType, bodyHash: call.bodyHash } : {}), status: 0, answeredBy: '' };
-          keep(scn, 'calls', dep.name, item, `${call.method} ${call.path}${call.query}`);
+          const text = bytes.length ? bodyText(bytes, contentType) : '';
+          const item = { method: call.method, path: call.path, ...(call.query ? { query: call.query } : {}), ...(bytes.length ? { body: clip(text), contentType, bodyHash: call.bodyHash } : {}), status: 0, answeredBy: '' };
+          if (text) maskedBodies.set(item, maskBody(text, contentType));
+          keep(scn, 'calls', dep.name, item, `${call.method} ${call.path}${maskQuery(call.query)}`);
           const seqKey = `${dep.name} ${call.method} ${call.path} ${sortedQuery(call.query)} ${call.bodyHash}`;
           // biome-ignore lint/suspicious/noAssignInExpressions: increments and returns the per-request sequence counter.
           const seq = scn ? (scn.seq[seqKey] = (scn.seq[seqKey] ?? -1) + 1) : 0;
@@ -335,7 +425,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
                 rec.scenarios.add(scenario);
                 // An error of the test environment is not a reply to keep for ever.
                 if (r.status >= 500) note(`${dep.name}: ${call.method} ${call.path} got ${r.status} from ${dep.target}; not recorded (record again when it answers)`);
-                else rec.list.push({ scenario, seq, method: call.method, path: call.path, query: call.query, bodyHash: call.bodyHash, ...reply });
+                else rec.list.push({ scenario, seq, method: call.method, path: call.path, query: maskQuery(call.query), bodyHash: call.bodyHash, ...reply });
                 recordings.set(key, rec);
               }
             } catch (error) {
@@ -343,7 +433,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
             }
           }
           if (!reply) {
-            note(`${dep.name}: nothing answers ${call.method} ${call.path}${call.query}${scenario ? ` (${scenario})` : ''}; it got 501. Add a reply in tests/bdd/${STUBS_DIR}/${dep.name}/${dep.level === 2 ? ' or record it with run old --record' : ''}`);
+            note(`${dep.name}: nothing answers ${call.method} ${call.path}${maskQuery(call.query)}${scenario ? ` (${scenario})` : ''}; it got 501. Add a reply in tests/bdd/${STUBS_DIR}/${dep.name}/${dep.level === 2 ? ' or record it with run old --record' : ''}`);
             reply = { status: 501, body: `spec-relay: no reply for ${call.method} ${call.path}` };
             item.answeredBy = 'none';
           }
@@ -487,7 +577,7 @@ export async function startOutside(root, deps, { record = false, bddDir = path.j
         if (scn?.keys[kind].size) totals[kind] = Object.fromEntries([...scn.keys[kind]].map(([name, counts]) => [name, summarizeCounts(counts)]));
       }
       return answer({
-        calls: scn?.calls ?? {}, mails: scn?.mails ?? {},
+        calls: Object.fromEntries(Object.entries(scn?.calls ?? {}).map(([name, list]) => [name, list.map(forRecord)])), mails: scn?.mails ?? {},
         ...(Object.keys(totals).length ? { totals } : {}),
         ...(scn?.cut ? { cut: true } : {}),
         ...(scn?.error ? { error: scn.error } : {}),
@@ -594,7 +684,7 @@ export function smtpSession(socket, { mail, active = () => {} }) {
 export function outsideKey(item) {
   if ('subject' in item) return JSON.stringify([item.from ?? '', item.to ?? [], item.cc ?? [], item.bcc ?? [], item.subject, item.body, item.attachments ?? []]);
   const body = item.bodyHash ?? (item.body ? bodyHash(Buffer.from(item.body), item.contentType) : '');
-  return JSON.stringify([item.method, item.path, sortedQuery(item.query), body, item.status ?? 0, item.answeredBy ?? '']);
+  return JSON.stringify([item.method, item.path, sortedQuery(maskQuery(item.query)), body, item.status ?? 0, item.answeredBy ?? '']);
 }
 
 // Keep one entry per distinct key, including calls beyond the display limit.

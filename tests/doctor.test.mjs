@@ -217,6 +217,22 @@ test('after setup: a newer kit, the source root, the toolchain, the trial and ol
   fs.writeFileSync(support, kept.replace(/\n/g, '\r\n'));
   assert.equal(byId(await run(), 'bdd-support'), undefined);
 
+  // Windows PowerShell 5.1 needs a BOM only where there is Japanese.
+  write(dir, 'migration/scripts/ascii.ps1', 'Write-Host "ok"\n');
+  write(dir, 'migration/scripts/bom.ps1', '\uFEFFWrite-Host "済み"\n');
+  assert.equal(byId(await run(), 'script-bom'), undefined);
+  write(dir, 'migration/scripts/no-bom.ps1', 'Write-Host "済み"\n');
+  const bom = byId(await run(), 'script-bom');
+  assert.equal(bom.level, 'warn');
+  assert.match(bom.message, /migration\/scripts\/no-bom\.ps1/);
+  assert.doesNotMatch(bom.message, /ascii|\/bom/);
+
+  fs.writeFileSync(config, '{ "sourceRoot": "legacy\\src" }');
+  const broken = await run();
+  assert.equal(byId(broken, 'setup').level, 'fail');
+  assert.equal(broken.ok, false);
+  fs.writeFileSync(config, JSON.stringify(saved));
+
   fs.rmSync(path.join(dir, 'src'), { recursive: true });
   assert.equal(byId(await run(), 'source-root').level, 'fail');
 

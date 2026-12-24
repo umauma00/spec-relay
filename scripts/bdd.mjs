@@ -121,6 +121,7 @@ import { compareRuns, comparisonText, differenceLines, structuredDifferences, en
 import { compareSchemas, readSchemaJson } from './schema-compare.mjs';
 import { allowedChanges, compareDdl, readDdl } from './ddl.mjs';
 import { readOutside } from './outside.mjs';
+import { configProblem } from './config.mjs';
 import { OLD_SYSTEM_JA, newRunProblems, oldSystem, run } from './bdd-run.mjs';
 import { invokedDirectly, posix } from './util.mjs';
 import { HEADING_ID, QUESTIONS_JSON, QUESTIONS_VIEW_COMMENT, isOpenQuestion, questionsIn, runningQuestions, runningQuestionsFrom, renderQuestionsMarkdown, validateQuestionsJson, writeQuestionsJson } from './questions.mjs';
@@ -1508,6 +1509,8 @@ function projectStatus(root, options, saved, context, { recheckAnalysis = false 
   if (lib.problem && fs.existsSync(path.join(root, BDD_DIR, 'package.json'))) problems.push(lib.problem);
   const globalLock = lib.problem ? null : testsLock(root, null, context);
   if (globalLock) problems.push(...globalLock.problems);
+  const settings = configProblem(root);
+  if (settings) problems.push(settings);
   // The records as they are on disk: one changed after the kit wrote it is a
   // problem here and everywhere it would decide; one from before seals is
   // named in `records.legacy` and accepted as it is.

@@ -30,7 +30,7 @@
 // instead of blocking every tool (Copilot denies on a non-zero exit).
 import fs from 'node:fs';
 import path from 'node:path';
-import { KIT_ROOT, findRoot, folder, hooksOn, readConfig } from './config.mjs';
+import { KIT_ROOT, configProblem, findRoot, folder, hooksOn, readConfig } from './config.mjs';
 import { featureDirs, safeName } from './bdd-model.mjs';
 import { invokedDirectly } from './util.mjs';
 
@@ -65,7 +65,11 @@ const OPTION = String.raw`--[\w-]+(?:=\S+|\s+(?!--)(?:"[^"]*"|'[^']*'|\S+))?`;
 const DECISION = new RegExp(String.raw`bdd\.mjs["']?(?:\s+${OPTION})*\s+["']?(?:approve|import|resolution|decision|accept|agree|reopen)\b`, 'i');
 export const recordsDecision = (command) => DECISION.test(command);
 
-export const enforced = (root) => hooksOn(readConfig(root));
+export const enforced = (root) => {
+  const broken = configProblem(root);
+  if (broken) throw new Error(`${broken}; the hook is off until it is corrected`);
+  return hooksOn(readConfig(root));
+};
 
 function parsedArgs(raw) {
   if (typeof raw !== 'string') return raw && typeof raw === 'object' ? raw : {};

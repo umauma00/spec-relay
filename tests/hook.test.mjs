@@ -193,6 +193,12 @@ test('main prints an ASCII deny, nothing otherwise, and survives bad input', () 
   // Run as a process, it exits 0 either way.
   const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'scripts/hook.mjs')], { input: 'garbage', encoding: 'utf8' });
   assert.equal(r.status, 0);
+  // Broken settings cannot say whether the hook is on: it says so instead of staying silent.
+  write(dir, 'migration/kit.json', '{ "hooks": "on", "sourceRoot": "a\\src" }');
+  const broken = spawnSync(process.execPath, [path.join(KIT_ROOT, 'scripts/hook.mjs')], { input: JSON.stringify({ cwd: dir, toolName: 'edit', toolArgs: { path: 'index.php' } }), encoding: 'utf8' });
+  assert.equal(broken.status, 0);
+  assert.equal(broken.stdout, '');
+  assert.match(broken.stderr, /kit\.json is not valid JSON.*the hook is off until it is corrected/);
 });
 
 test('agents cannot edit the inventory settings, decisions or sealed manifest', () => {

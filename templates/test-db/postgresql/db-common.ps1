@@ -3,6 +3,8 @@
 # Windows PowerShell 5.1 と PowerShell 7 で動く（日本語を含むので BOM つき UTF-8 で保存する）。SQL に " を書かない（5.1 は引数の " を正しく渡せない）。
 # 接続は環境変数 TEST_DB_HOST・TEST_DB_PORT（省略時 5432）・TEST_DB_USER・TEST_DB_PASSWORD（値はファイルに書かない。pgpass を使うなら空でよい）。
 $ErrorActionPreference = 'Stop'
+# git の出すパスや表の名前など、日本語の出力を文字化けさせない。
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 $Db = 'sales_spec_relay'                                 # _spec_relay で終わる新しいデータベース（英小文字・数字・_）
 $Ddl = @('db/schema.sql')                                # テーブルの作り方（リポジトリの根からのパス、順に）
 $Seed = @('db/demo-data.sql', 'migration/scripts/seed-old.sql')  # 初期データ（順に）
